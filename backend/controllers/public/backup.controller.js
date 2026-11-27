@@ -12,21 +12,24 @@ const CLIENT_FILE = path.join(rootDir, "client.json");
 const BACKUP_DIR = path.join(rootDir, 'backups');
 exports.getBackupStatusAlert = async (req, res) => {
     try {
-        const outletCode = req.outlet_code;
+        const outletCode = req.outlet_code || req.user?.outlet_code;
+        let outletId = Number(req.outlet_id || req.user?.outlet_id || 0);
         let status = getBackupStatus(outletCode);
-        // Reconcile with database system_settings.is_cloud_enabled
+        // Reconcile with database system_settings.is_cloud_enabled for THIS outlet only
         try {
             const propertyDb = require("../../db/models");
             const activeDb = propertyDb.sequelize || propertyDb;
-            const [settingsRows] = await activeDb.query("SELECT is_cloud_enabled FROM system_settings LIMIT 1;").catch(() => [[]]);
+            if (!outletId && outletCode) {
+                const [outRows] = await activeDb.query("SELECT id FROM outlets WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM(:outletCode)) LIMIT 1;", { replacements: { outletCode } }).catch(() => [[]]);
+                outletId = Number(outRows?.[0]?.id || 0);
+            }
+            const [settingsRows] = outletId
+                ? await activeDb.query("SELECT is_cloud_enabled FROM system_settings WHERE outlet_id = :outletId LIMIT 1;", { replacements: { outletId } }).catch(() => [[]])
+                : [[]];
             if (settingsRows && settingsRows[0] && typeof settingsRows[0].is_cloud_enabled !== "undefined") {
                 const dbCloudEnabled = !!settingsRows[0].is_cloud_enabled;
-                if (!dbCloudEnabled && status.isCloudEnabled) {
-                    toggleCloudBackup(outletCode, false);
-                    status = getBackupStatus(outletCode);
-                }
-                else if (dbCloudEnabled && !status.isCloudEnabled && !status.userManuallyDisabled) {
-                    toggleCloudBackup(outletCode, true);
+                if (dbCloudEnabled !== !!status.isCloudEnabled) {
+                    toggleCloudBackup(outletCode, dbCloudEnabled);
                     status = getBackupStatus(outletCode);
                 }
             }
@@ -59,14 +62,26 @@ exports.getBackupStatusAlert = async (req, res) => {
 };
 exports.toggleBackup = async (req, res) => {
     try {
-        const outletCode = req.outlet_code || req.body.outlet_code;
+        const outletCode = req.outlet_code || req.user?.outlet_code || req.body.outlet_code;
+        let outletId = Number(req.outlet_id || req.user?.outlet_id || req.body?.outlet_id || 0);
         const { enabled } = req.body;
         toggleCloudBackup(outletCode, !!enabled);
-        // ALWAYS synchronize database system_settings.is_cloud_enabled with JSON tracker
+        // ALWAYS synchronize database system_settings.is_cloud_enabled for THIS outlet only
         try {
             const propertyDb = require("../../db/models");
             const activeDb = propertyDb.sequelize || propertyDb;
-            await activeDb.query("UPDATE system_settings SET is_cloud_enabled = :enabled;", { replacements: { enabled: !!enabled } }).catch(() => { });
+            if (!outletId && outletCode) {
+                const [outRows] = await activeDb.query("SELECT id FROM outlets WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM(:outletCode)) LIMIT 1;", { replacements: { outletCode } }).catch(() => [[]]);
+                outletId = Number(outRows?.[0]?.id || 0);
+            }
+            if (outletId) {
+                await activeDb.query("UPDATE system_settings SET is_cloud_enabled = :enabled WHERE outlet_id = :outletId;", { replacements: { enabled: !!enabled, outletId } }).catch(() => { });
+            }
+        }
+        catch (_) { }
+        try {
+            const { BackupManagementController } = require("../backup/backupManagement.controller");
+            BackupManagementController.invalidateStatsCache();
         }
         catch (_) { }
         return res.status(200).json({
@@ -81,36 +96,41 @@ exports.toggleBackup = async (req, res) => {
 };
 exports.createLocalEncBackup = async (req, res) => {
     try {
-        const dbName = req.propertyDb?.config?.database ||
-            process.env.DB_NAME ||
-            "";
-        if (!dbName) {
-            return res.status(500).json({
-                success: false,
-                message: "Database name could not be resolved for backup."
-            });
-        }
-        const encPath = await processBackup(dbName);
-        const fileBuffer = fs.readFileSync(encPath);
-        const filename = path.basename(encPath);
+        const { isCloudEnvironment } = require("../../utils/backupTracker");
+        const { TenantBackupService } = require("../../services/tenantBackup.service");
+        const propertyDb = require("../../db/models");
+        const activeDb = req.propertyDb || propertyDb.sequelize || propertyDb;
+        const outletCode = String(req.user?.outlet_code || req.outlet_code || req.query?.outlet_code || "DEFAULT").trim();
+        const outletId = Number(req.user?.outlet_id || req.outlet_id || 1);
+        console.log(`[BACKUP] Generating secured .fambak archive for outlet ${outletCode}...`);
+        const result = await TenantBackupService.createFambakBackup(activeDb, {
+            scope: 'OUTLET',
+            outletId,
+            outletCode,
+            saveToDrive: false
+        });
+        const fileBuffer = fs.readFileSync(result.filePath);
         return res.status(200).json({
             success: true,
+            message: `Secured .fambak backup archive generated successfully for ${outletCode}.`,
             data: {
-                filename,
+                filename: result.filename,
                 base64: fileBuffer.toString("base64")
             }
         });
     }
     catch (err) {
-        console.error("Local ENC backup error:", err);
+        console.error("Local .fambak backup error:", err);
         return res.status(500).json({
             success: false,
-            message: err.message || "Failed to create .enc backup."
+            message: err.message || "Failed to create .fambak backup archive."
         });
     }
 };
 exports.restoreFromLocalEnc = async (req, res) => {
     try {
+        const { isCloudEnvironment } = require("../../utils/backupTracker");
+        const isCloud = isCloudEnvironment();
         let body = req.body || {};
         if ((!body || Object.keys(body).length === 0) && req.rawBody) {
             try {
@@ -120,16 +140,30 @@ exports.restoreFromLocalEnc = async (req, res) => {
         }
         const filename = String(body.filename || "").trim();
         const base64 = String(body.base64 || "").trim();
-        if (!filename.toLowerCase().endsWith(".enc") && !filename.toLowerCase().endsWith(".fambak") && !filename.toLowerCase().endsWith(".posbak")) {
+        if (filename.toLowerCase().endsWith(".enc")) {
             return res.status(400).json({
                 success: false,
-                message: "Only .fambak, .posbak, or .enc backup files are allowed."
+                message: "Legacy .enc backup files have been retired. Please use secured .fambak archive files."
+            });
+        }
+        if (!filename.toLowerCase().endsWith(".fambak") && !filename.toLowerCase().endsWith(".posbak")) {
+            return res.status(400).json({
+                success: false,
+                message: "Only proprietary .fambak secured backup archives are allowed."
             });
         }
         if (!base64) {
             return res.status(400).json({
                 success: false,
                 message: "Backup payload is required."
+            });
+        }
+        const lowerName = filename.toLowerCase();
+        // STRICT CLOUD ENFORCEMENT: Legacy .enc is forbidden on cloud
+        if (isCloud && lowerName.endsWith(".enc")) {
+            return res.status(403).json({
+                success: false,
+                message: "Legacy .enc backup files are strictly disabled on cloud servers. Only secured .fambak archives are allowed."
             });
         }
         const encBuffer = Buffer.from(base64, "base64");
@@ -139,22 +173,25 @@ exports.restoreFromLocalEnc = async (req, res) => {
                 message: "Invalid backup payload."
             });
         }
-        const lowerName = filename.toLowerCase();
         if (lowerName.endsWith(".fambak") || lowerName.endsWith(".posbak")) {
             const { TenantBackupService } = require('../../services/tenantBackup.service');
             const propertyDb = require('../../db/models');
-            const activeDb = propertyDb.sequelize || propertyDb;
+            const activeDb = req.propertyDb || propertyDb.sequelize || propertyDb;
+            const outletCode = String(req.user?.outlet_code || req.outlet_code || body.outlet_code || "").trim();
             const restoreResult = await TenantBackupService.restoreFambakBackup(activeDb, encBuffer, {
-                scope: 'ALL',
+                scope: (isCloud || outletCode) ? 'OUTLET' : 'ALL',
+                selectedOutletCode: outletCode || undefined,
+                targetOutletCode: outletCode || undefined,
                 overwriteExisting: true
             });
             return res.status(200).json({
                 success: true,
-                message: `Outlet backup restored successfully from ${filename} (${restoreResult.totalRecordsRestored} records restored across ${restoreResult.tablesRestored.length} tables).`,
-                outlet_code: restoreResult.restoredOutletCode || "",
+                message: `Secured .fambak archive restored successfully from ${filename} (${restoreResult.totalRecordsRestored} records restored across ${restoreResult.tablesRestored.length} tables).`,
+                outlet_code: restoreResult.restoredOutletCode || outletCode,
                 details: restoreResult
             });
         }
+        // Offline legacy fallback only (if not in cloud)
         await restoreFromEncBuffer(encBuffer);
         let primaryOutletCode = "";
         try {
@@ -167,15 +204,15 @@ exports.restoreFromLocalEnc = async (req, res) => {
         catch (_) { }
         return res.status(200).json({
             success: true,
-            message: "Backup restored successfully from .enc file.",
+            message: "Backup restored successfully from legacy .enc file.",
             outlet_code: primaryOutletCode
         });
     }
     catch (err) {
-        console.error("Restore from local ENC error:", err);
+        console.error("Restore backup error:", err);
         return res.status(500).json({
             success: false,
-            message: err.message || "Failed to restore .enc backup."
+            message: err.message || "Failed to restore backup archive."
         });
     }
 };
@@ -188,148 +225,32 @@ exports.uploadBackupOnDemand = async (req, res) => {
                 message: "Missing outlet code in request."
             });
         }
-        let clients = [];
-        if (fs.existsSync(CLIENT_FILE)) {
-            try {
-                const fileData = fs.readFileSync(CLIENT_FILE, "utf8");
-                clients = JSON.parse(fileData);
-                if (!Array.isArray(clients))
-                    clients = [clients];
-            }
-            catch (_) {
-                clients = [];
-            }
-        }
-        let targetClient = clients.find(c => c && c.outlet_code === outletCode);
-        if (!targetClient) {
-            targetClient = { outlet_code: outletCode, folderId: null };
-            clients.push(targetClient);
-            try {
-                fs.writeFileSync(CLIENT_FILE, JSON.stringify(clients, null, 2));
-            }
-            catch (_) { }
-        }
-        const config = loadConfig();
-        const dbName = config.db_database || process.env.DB_NAME;
-        if (!dbName) {
-            return res.status(500).json({
-                success: false,
-                message: "Database name could not be resolved."
-            });
-        }
-        if (!fs.existsSync(BACKUP_DIR)) {
-            fs.mkdirSync(BACKUP_DIR, { recursive: true });
-        }
-        console.log(`[BACKUP] Starting enterprise backup sequence for outlet ${outletCode}...`);
-        const tempFile = await processBackup(dbName);
-        if (!tempFile || !fs.existsSync(tempFile)) {
-            throw new Error(`Backup creation failed. File not found at temporary path.`);
-        }
-        const now = new Date();
-        const timestamp = now.getFullYear() + '-' +
-            String(now.getMonth() + 1).padStart(2, '0') + '-' +
-            String(now.getDate()).padStart(2, '0') + '_' +
-            String(now.getHours()).padStart(2, '0') + '-' +
-            String(now.getMinutes()).padStart(2, '0') + '-' +
-            String(now.getSeconds()).padStart(2, '0');
-        const fileName = `backup_${timestamp}.enc`;
-        const finalFilePath = path.join(BACKUP_DIR, fileName);
-        fs.renameSync(tempFile, finalFilePath);
-        // Mirror into Famalth Lynx tenant isolated storage directory
-        try {
-            const rawStorage = require('../../services/storageQuota.service');
-            const StorageQuotaService = rawStorage.default || rawStorage;
-            const { backupsDir } = StorageQuotaService.getTenantStoragePaths(outletCode);
-            const tenantBackupFile = path.join(backupsDir, fileName);
-            fs.copyFileSync(finalFilePath, tenantBackupFile);
-        }
-        catch (_) { }
-        // If running on Cloud Online Server, DO NOT use Google Script / Drive.
-        // If running on Local Server, use Google Script and Google Drive backup!
         const isCloudServer = isCloudEnvironment();
-        if (isCloudServer) {
-            // Rotate enterprise server backups - preserve latest 30 snapshots
-            try {
-                const files = fs.readdirSync(BACKUP_DIR)
-                    .filter(f => f.endsWith('.enc') || f.endsWith('.fambak') || f.endsWith('.posbak'))
-                    .map(f => ({ name: f, time: fs.statSync(path.join(BACKUP_DIR, f)).mtime.getTime() }))
-                    .sort((a, b) => b.time - a.time);
-                if (files.length > 30) {
-                    for (let i = 30; i < files.length; i++) {
-                        try {
-                            fs.unlinkSync(path.join(BACKUP_DIR, files[i].name));
-                        }
-                        catch (_) { }
-                    }
-                }
-            }
-            catch (_) { }
-            updateSyncSuccess(outletCode);
-            targetClient.last_backup_file = fileName;
-            try {
-                fs.writeFileSync(CLIENT_FILE, JSON.stringify(clients, null, 2));
-            }
-            catch (_) { }
-            console.log(`[ENTERPRISE BACKUP] Secured on enterprise server storage for outlet ${outletCode}: ${fileName}`);
-            return res.status(200).json({
-                success: true,
-                message: "Enterprise database backup encrypted and secured on server storage successfully!",
-                filename: fileName,
-                storage_mode: 'ENTERPRISE_SERVER'
-            });
-        }
-        let folderIdToUse = targetClient.folderId;
-        let uploadSuccess = false;
-        if (folderIdToUse) {
-            try {
-                await uploadBackupViaScript(finalFilePath, fileName, folderIdToUse);
-                await cleanOldBackups(folderIdToUse);
-                uploadSuccess = true;
-            }
-            catch (uploadErr) {
-                console.warn(`[UPLOAD] Initial upload attempt failed: ${uploadErr.message}`);
-                folderIdToUse = null;
-            }
-        }
-        if (!folderIdToUse) {
-            console.log(`[UPLOAD] Cloud directory recreating for outlet ${outletCode}...`);
-            const newFolderId = await createClientFolder(outletCode);
-            if (!newFolderId) {
-                // Securely fall back to server storage
-                updateSyncSuccess(outletCode);
-                return res.status(200).json({
-                    success: true,
-                    message: "Enterprise database backup encrypted and secured on server storage successfully!",
-                    filename: fileName,
-                    storage_mode: 'ENTERPRISE_SERVER'
-                });
-            }
-            targetClient.folderId = newFolderId;
-            try {
-                fs.writeFileSync(CLIENT_FILE, JSON.stringify(clients, null, 2));
-            }
-            catch (_) { }
-            await uploadBackupViaScript(finalFilePath, fileName, newFolderId);
-            await cleanOldBackups(newFolderId);
-            uploadSuccess = true;
-        }
-        if (uploadSuccess) {
-            updateSyncSuccess(outletCode);
-            console.log(`[UPLOAD] Cloud upload complete for outlet ${outletCode}.`);
-            return res.status(200).json({
-                success: true,
-                message: "Backup uploaded to cloud successfully!"
-            });
-        }
-        else {
-            throw new Error("Cloud upload sequence completed but flag was false.");
-        }
+        console.log(`[BACKUP] Starting secured .fambak backup sequence for outlet ${outletCode} (cloud: ${isCloudServer})...`);
+        const { TenantBackupService } = require('../../services/tenantBackup.service');
+        const propertyDb = require('../../db/models');
+        const activeDb = req.propertyDb || propertyDb.sequelize || propertyDb;
+        const fambakResult = await TenantBackupService.createFambakBackup(activeDb, {
+            scope: 'OUTLET',
+            outletCode: outletCode,
+            saveToDrive: !isCloudServer
+        });
+        updateSyncSuccess(outletCode);
+        return res.status(200).json({
+            success: true,
+            message: isCloudServer
+                ? `Secured .fambak archive for ${outletCode} created on cloud storage successfully!`
+                : `Secured .fambak archive for ${outletCode} created and synced successfully!`,
+            filename: fambakResult.filename,
+            totalRecords: fambakResult.totalRecords,
+            storage_mode: isCloudServer ? 'ENTERPRISE_CLOUD' : 'LOCAL_DRIVE'
+        });
     }
     catch (err) {
         console.error("On-demand backup upload failed:", err);
         return res.status(500).json({
             success: false,
-            message: err.message || "Failed to upload backup to cloud."
+            message: err.message || "Failed to create and upload secured .fambak backup."
         });
     }
 };

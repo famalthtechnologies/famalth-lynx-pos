@@ -140,7 +140,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
 
   // Multi-Industry Modules & Telemetry
   bool _isRestaurantEnabled = TokenStorage.isRestaurantModuleActiveSync();
-  bool _isClinicEnabled = TokenStorage.isClinicModuleActiveSync();
+  bool _isClinicEnabled = false;
   bool _isHrmsEnabled = TokenStorage.isHrmsModuleActiveSync();
   bool _isClinicOnly = false;
   bool _isHrmsOnly = TokenStorage.isHrmsOnlySync();
@@ -202,14 +202,15 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
     try {
       final mod = await TokenStorage.getBusinessModule();
       final isRest = ModuleCapability.hasRestaurant(mod);
-      final isClinic = ModuleCapability.hasClinic(mod);
+      // Clinic features are intentionally hidden in the Mobile Billing App
+      const bool isClinic = false;
       final isHrms = ModuleCapability.hasHrms(mod);
-      final isClinicOnly = ModuleCapability.isClinicOnly(mod);
+      const bool isClinicOnly = false;
       final isHrmsOnly = ModuleCapability.isHrmsOnly(mod);
 
       String view = 'RETAIL';
-      if (isClinicOnly || (isClinic && !isRest)) {
-        view = 'CLINIC';
+      if (ModuleCapability.hasRetail(mod)) {
+        view = 'RETAIL';
       } else if (isRest) {
         view = 'RESTAURANT';
       } else {
@@ -5286,32 +5287,6 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                     ),
                   ),
                 ],
-              ),
-              InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AttendanceScreen()),
-                  ).then((_) => _loadHrmsData(silent: true));
-                },
-                borderRadius: BorderRadius.circular(8),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'View Log',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF4F46E5),
-                        ),
-                      ),
-                      Icon(Icons.chevron_right_rounded, size: 14, color: Color(0xFF4F46E5)),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),

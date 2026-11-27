@@ -107,6 +107,9 @@ class ApiEndpoints {
 
   static const stockTransferReport = '/api/reports/stock-transfer';
 
+  static const monthlyStockClosingReport = '/api/reports/monthly-stock-closing';
+  static const monthlyStockClosingRun = '/api/reports/monthly-stock-closing/run';
+
   static const supplierAvailableCredit = '/api/suppliers';
   static const supplierBills = '/api/suppliers/bills/list';
   static const supplierBillDetails = '/api/suppliers/bills';
@@ -208,6 +211,7 @@ class ApiEndpoints {
   static const hrmsShifts = '/api/hrms/shifts';
   static const hrmsLeaveTypes = '/api/hrms/leave-types';
   static const hrmsDesignations = '/api/hrms/designations';
+  static const hrmsDepartments = '/api/hrms/departments';
   static const hrmsPayStructures = '/api/hrms/pay-structures';
   static const hrmsSalaryComponents = '/api/hrms/salary-components';
   static const hrmsLoans = '/api/hrms/loans';

@@ -1,4 +1,4 @@
-import { DataTypes } from 'sequelize';
+import { DataTypes, Op } from 'sequelize';
 import propertyDb from '../propertyDb';
 const { contextStorage } = require('../../utils/context');
 
@@ -239,6 +239,8 @@ models.assembly_items =
 // HRMS
 models.hr_offices =
     require('../../models/property/hrOffice.model')(propertyDb, DataTypes);
+models.hr_departments =
+    require('../../models/property/hrDepartment.model')(propertyDb, DataTypes);
 models.hr_salary_components =
     require('../../models/property/hrSalaryComponent.model')(propertyDb, DataTypes);
 models.hr_pay_structures =
@@ -279,6 +281,8 @@ models.hr_payroll_runs =
     require('../../models/property/hrPayrollRun.model')(propertyDb, DataTypes);
 models.hr_payroll_details =
     require('../../models/property/hrPayrollDetail.model')(propertyDb, DataTypes);
+models.hr_penalties =
+    require('../../models/property/hrPenalty.model')(propertyDb, DataTypes);
 
 // RESTAURANT & CORE ADDONS
 models.floors =
@@ -364,18 +368,57 @@ function hasOutletIdCondition(where: any): boolean {
     return false;
 }
 
-function applyOutletFilter(options: any, outletId: string | number) {
+const SHARED_MASTER_TABLES = new Set([
+    'hr_designations',
+    'hr_shifts',
+    'hr_leave_types',
+    'hr_salary_components',
+    'hr_pay_structures',
+    'hr_pay_structure_components',
+    'hr_offices',
+    'hr_departments'
+]);
+
+function applyOutletFilter(options: any, outletId: string | number, isInclude: boolean = false) {
     if (!options) return;
     if (options.bypassOutletFilter) return;
 
-    if (options.model && options.model.rawAttributes && options.model.rawAttributes.outlet_id) {
+    const rawModel = options.model;
+    const modelName = (rawModel?.name || rawModel?.tableName || '').toLowerCase();
+    const isSharedMaster = SHARED_MASTER_TABLES.has(modelName);
+
+    if (isInclude && isSharedMaster) {
+        // Do not force outlet filter on shared master includes (they are linked via FK)
+        return;
+    }
+
+    if (rawModel && rawModel.rawAttributes && rawModel.rawAttributes.outlet_id) {
         if (!hasOutletIdCondition(options.where)) {
-            if (!options.where) {
-                options.where = { outlet_id: outletId };
-            } else if (Array.isArray(options.where)) {
-                options.where.push({ outlet_id: outletId });
-            } else if (typeof options.where === 'object') {
-                options.where.outlet_id = outletId;
+            if (isSharedMaster) {
+                const sharedWhere = {
+                    [Op.or]: [
+                        { outlet_id: outletId },
+                        { outlet_id: 1 },
+                        { outlet_id: null }
+                    ]
+                };
+                if (!options.where) {
+                    options.where = sharedWhere;
+                } else if (Array.isArray(options.where)) {
+                    options.where.push(sharedWhere);
+                } else if (typeof options.where === 'object') {
+                    options.where = {
+                        [Op.and]: [options.where, sharedWhere]
+                    };
+                }
+            } else {
+                if (!options.where) {
+                    options.where = { outlet_id: outletId };
+                } else if (Array.isArray(options.where)) {
+                    options.where.push({ outlet_id: outletId });
+                } else if (typeof options.where === 'object') {
+                    options.where.outlet_id = outletId;
+                }
             }
         }
     }
@@ -384,7 +427,7 @@ function applyOutletFilter(options: any, outletId: string | number) {
         const includes = Array.isArray(options.include) ? options.include : [options.include];
         includes.forEach(inc => {
             if (typeof inc === 'object') {
-                applyOutletFilter(inc, outletId);
+                applyOutletFilter(inc, outletId, true);
             }
         });
     }

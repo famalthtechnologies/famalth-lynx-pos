@@ -279,11 +279,17 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
     final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
     bool isMarkedToday(dynamic employeeId) {
-      return _attendancePunches.any((p) => p['employee_id']?.toString() == employeeId?.toString() && p['punch_date'].toString().startsWith(todayStr));
+      return _attendancePunches.any((p) {
+        if (p['employee_id']?.toString() != employeeId?.toString()) return false;
+        final pd = p['punch_date']?.toString() ?? '';
+        return pd == todayStr || pd.startsWith(todayStr);
+      });
     }
 
     final query = _searchCtrl.text.toLowerCase().trim();
     final filteredEmployees = _employeesList.where((emp) {
+      final status = (emp['status'] ?? '').toString().toLowerCase().trim();
+      if (status == 'terminated' || status == 'inactive' || emp['is_active'] == false) return false;
       if (_selectedOffice != 'All' && emp['office_id']?.toString() != _selectedOffice) return false;
       final name = (emp['full_name'] ?? '').toString().toLowerCase();
       final code = (emp['employee_code'] ?? '').toString().toLowerCase();
@@ -471,14 +477,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
   Widget _buildHeatmapCell(int day, int employeeId) {
     final dateStr = '${_currentMonth.year}-${_currentMonth.month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
     final punch = _attendancePunches.firstWhere(
-      (p) => p['employee_id']?.toString() == employeeId.toString() && p['punch_date'].toString().startsWith(dateStr),
+      (p) {
+        if (p['employee_id']?.toString() != employeeId.toString()) return false;
+        final pd = p['punch_date']?.toString() ?? '';
+        return pd == dateStr || pd.startsWith(dateStr);
+      },
       orElse: () => {},
     );
     
     String status = '';
     if (punch.isNotEmpty) {
-      final s = punch['status']?.toString().toLowerCase() ?? '';
-      if (s == 'present') {
+      final s = punch['status']?.toString().toLowerCase().trim() ?? '';
+      if (punch['punch_in'] != null || s == 'present' || s == 'late') {
         status = 'P';
       } else if (s == 'absent') {
         status = 'A';
@@ -490,6 +500,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
         status = 'F';
       } else if (s == 'weekly off' || s == 'weekly-off') {
         status = 'W';
+      } else {
+        status = 'P';
       }
     } else {
       final emp = _employeesList.firstWhere((e) => e['id'] == employeeId, orElse: () => {});
@@ -571,14 +583,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
 
   Widget _buildAttendanceLogTab() {
     final filteredPunches = _attendancePunches.where((p) {
+      final emp = _employeesList.firstWhere(
+        (e) => e['id']?.toString() == p['employee_id']?.toString(),
+        orElse: () => {},
+      );
+      final status = (emp['status'] ?? p['employee']?['status'] ?? '').toString().toLowerCase().trim();
+      if (status == 'terminated' || status == 'inactive' || emp['is_active'] == false) return false;
       if (_selectedEmployee != 'All' && p['employee_id']?.toString() != _selectedEmployee) {
         return false;
       }
       if (_selectedOffice != 'All') {
-        final emp = _employeesList.firstWhere(
-          (e) => e['id']?.toString() == p['employee_id']?.toString(),
-          orElse: () => {},
-        );
         final offId = p['office_id']?.toString() ?? emp['office_id']?.toString();
         if (offId != _selectedOffice) return false;
       }
@@ -624,7 +638,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                     isExpanded: true,
                     items: [
                       const DropdownMenuItem<String>(value: 'All', child: Text('👤 All Employees')),
-                      ..._employeesList.map((e) => DropdownMenuItem<String>(
+                      ..._employeesList.where((e) => (e['status'] ?? '').toString().toLowerCase() != 'terminated').map((e) => DropdownMenuItem<String>(
                             value: e['id'].toString(),
                             child: Text('${e['full_name']} (${e['employee_code']})'),
                           )),
@@ -727,7 +741,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                                         final inDt = DateTime.tryParse(punch['punch_in'].toString())?.toLocal();
                                         final outDt = DateTime.tryParse(punch['punch_out'].toString())?.toLocal();
                                         if (inDt != null && outDt != null) {
-                                          hrs = outDt.difference(inDt).inMinutes / 60.0;
+                                          var diff = outDt.difference(inDt).inMinutes / 60.0;
+                                          if (diff < 0) diff += 24.0;
+                                          hrs = diff;
                                         }
                                       } else {
                                         hrs = double.tryParse(punch['hours_worked']?.toString() ?? '0') ?? 0.0;
@@ -740,7 +756,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                                         final inDt = DateTime.tryParse(punch['punch_in'].toString())?.toLocal();
                                         final outDt = DateTime.tryParse(punch['punch_out'].toString())?.toLocal();
                                         if (inDt != null && outDt != null) {
-                                          hrs = outDt.difference(inDt).inMinutes / 60.0;
+                                          var diff = outDt.difference(inDt).inMinutes / 60.0;
+                                          if (diff < 0) diff += 24.0;
+                                          hrs = diff;
                                         }
                                       } else {
                                         hrs = double.tryParse(punch['hours_worked']?.toString() ?? '0') ?? 0.0;
@@ -767,7 +785,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                                         final inDt = DateTime.tryParse(punch['punch_in'].toString())?.toLocal();
                                         final outDt = DateTime.tryParse(punch['punch_out'].toString())?.toLocal();
                                         if (inDt != null && outDt != null) {
-                                          hrs = outDt.difference(inDt).inMinutes / 60.0;
+                                          var diff = outDt.difference(inDt).inMinutes / 60.0;
+                                          if (diff < 0) diff += 24.0;
+                                          hrs = diff;
                                         }
                                       } else {
                                         hrs = double.tryParse(punch['hours_worked']?.toString() ?? '0') ?? 0.0;
@@ -829,7 +849,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
 
   Widget _buildApprovalsTab() {
     final pendingLeaves = _leaveRequests.where((l) => l['status'].toString().toLowerCase() == 'pending').toList();
-    final pendingLoans = _loanRequests.where((l) => l['status'].toString().toLowerCase() == 'pending' || l['status'].toString().toLowerCase() == 'active').toList();
+    final historyLeaves = _leaveRequests.where((l) => l['status'].toString().toLowerCase() != 'pending').toList();
+    final pendingLoans = _loanRequests.where((l) {
+      final st = (l['status'] ?? '').toString().toLowerCase();
+      return st == 'pending' || st == 'pending approval' || st == 'pending_approval';
+    }).toList();
+    final historyLoans = _loanRequests.where((l) {
+      final st = (l['status'] ?? '').toString().toLowerCase();
+      return st != 'pending' && st != 'pending approval' && st != 'pending_approval';
+    }).toList();
 
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -905,6 +933,67 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
             );
           }),
         
+        if (historyLeaves.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _sectionHeader('Leave Decisions & Approvals (${historyLeaves.length})'),
+          ...historyLeaves.map((l) {
+            final empName = _lookupEmployeeName(l['employee_id']);
+            final leaveTypeName = l['leaveType'] != null ? (l['leaveType']['name'] ?? 'Leave') : 'Leave';
+            final totalDays = l['total_days'] ?? 0;
+            final st = (l['status'] ?? 'Approved').toString();
+            final isApp = st.toLowerCase() == 'approved';
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(empName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
+                              child: Text(leaveTypeName, style: const TextStyle(color: Color(0xFF475569), fontSize: 10, fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text('${l['start_date']} to ${l['end_date']} • $totalDays day(s)', style: const TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isApp ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: isApp ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA)),
+                    ),
+                    child: Text(
+                      isApp ? 'Approved' : 'Rejected',
+                      style: TextStyle(
+                        color: isApp ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+
         const SizedBox(height: 16),
         _sectionHeader('Loan & Advance Requests needing Approval (${pendingLoans.length})'),
         if (pendingLoans.isEmpty)
@@ -977,6 +1066,57 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
               ),
             );
           }),
+
+        if (historyLoans.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _sectionHeader('Loan Decisions & History (${historyLoans.length})'),
+          ...historyLoans.map((loan) {
+            final empName = loan['employee']?['full_name']?.toString() ?? _lookupEmployeeName(loan['employee_id']);
+            final amount = double.tryParse(loan['loan_amount']?.toString() ?? '0') ?? 0;
+            final remaining = double.tryParse(loan['remaining_balance']?.toString() ?? '0') ?? 0;
+            final st = (loan['status'] ?? 'Approved').toString();
+            final isApp = st.toLowerCase() == 'approved' || st.toLowerCase() == 'active' || st.toLowerCase() == 'closed';
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(empName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        const SizedBox(height: 4),
+                        Text('Loan: ${CurrencyService.format(amount)} • Balance: ${CurrencyService.format(remaining)}', style: const TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isApp ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: isApp ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA)),
+                    ),
+                    child: Text(
+                      st,
+                      style: TextStyle(
+                        color: isApp ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
       ],
     );
   }
@@ -1089,7 +1229,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                   const SizedBox(height: 6),
                   DropdownButtonFormField<int>(
                     value: selectedEmpId,
-                    items: _employeesList.map((e) {
+                    items: _employeesList.where((e) {
+                      final st = (e['status'] ?? 'Active').toString().toLowerCase();
+                      final isActiveFlag = e['is_active'] != false;
+                      return isActiveFlag && st != 'terminated' && st != 'inactive';
+                    }).map((e) {
                       return DropdownMenuItem<int>(
                         value: e['id'] as int,
                         child: Text(e['full_name'] ?? ''),
@@ -1319,6 +1463,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
   void _showHolidaysDialog() {
     final nameCtrl = TextEditingController();
     DateTime? selectedDate = DateTime.now();
+    int? selectedOfficeId; // null = All Offices
     
     showDialog(
       context: context,
@@ -1333,8 +1478,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
             ],
           ),
           content: SizedBox(
-            width: 400,
-            height: 400,
+            width: 420,
+            height: 450,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1349,6 +1494,27 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                   ),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int?>(
+                  value: selectedOfficeId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Applicable Office',
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('All Offices (Company-wide)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
+                    ..._offices.map((o) => DropdownMenuItem<int?>(
+                      value: int.tryParse(o['id'].toString()),
+                      child: Text('${o['office_code'] ?? ''} - ${o['office_name'] ?? ''}', style: const TextStyle(fontSize: 12.5)),
+                    )),
+                  ],
+                  onChanged: (v) => setD(() => selectedOfficeId = v),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -1384,6 +1550,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                           await ApiClient.post('/api/hrms/holidays', {
                             'name': nameCtrl.text.trim(),
                             'holiday_date': DateFormat('yyyy-MM-dd').format(selectedDate!),
+                            'office_id': selectedOfficeId,
                           });
                           nameCtrl.clear();
                           // Reload
@@ -1407,10 +1574,21 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                           separatorBuilder: (c, i) => const Divider(height: 1),
                           itemBuilder: (c, idx) {
                             final h = _holidaysList[idx];
+                            final hOfficeId = h['office_id'];
+                            String officeLabel = 'All Offices';
+                            if (hOfficeId != null) {
+                              final match = _offices.firstWhere(
+                                (o) => o['id'].toString() == hOfficeId.toString(),
+                                orElse: () => <String, dynamic>{},
+                              );
+                              officeLabel = match.isNotEmpty
+                                  ? '${match['office_name'] ?? match['office_code'] ?? 'Office #$hOfficeId'}'
+                                  : 'Office #$hOfficeId';
+                            }
                             return ListTile(
                               contentPadding: EdgeInsets.zero,
                               title: Text(h['name'] ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                              subtitle: Text(h['holiday_date'] ?? '', style: const TextStyle(fontSize: 11)),
+                              subtitle: Text('${h['holiday_date'] ?? ''}  •  $officeLabel', style: const TextStyle(fontSize: 11)),
                               trailing: IconButton(
                                 icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
                                 onPressed: () async {
@@ -1453,7 +1631,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
     else status = 'Present';
 
     final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final isToday = (dateStr == todayStr);
     final bool hasPunchIn = (existingPunch['punch_in'] != null);
     final bool hasPunchOut = (existingPunch['punch_out'] != null);
     final bool isBothAdded = hasPunchIn && hasPunchOut;
@@ -1512,8 +1689,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
     final defaultInTime = parseTimeStr(shiftStartTimeStr, const TimeOfDay(hour: 9, minute: 0));
     final defaultOutTime = parseTimeStr(shiftEndTimeStr, const TimeOfDay(hour: 17, minute: 0));
 
-    TimeOfDay? punchInTime;
-    TimeOfDay? punchOutTime;
+    TimeOfDay punchInTime = defaultInTime;
+    TimeOfDay punchOutTime = defaultOutTime;
 
     if (existingPunch['punch_in'] != null) {
       final dt = DateTime.tryParse(existingPunch['punch_in'].toString())?.toLocal();
@@ -1523,9 +1700,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
       final dt = DateTime.tryParse(existingPunch['punch_out'].toString())?.toLocal();
       if (dt != null) punchOutTime = TimeOfDay.fromDateTime(dt);
     }
-
-    punchInTime ??= defaultInTime;
-    punchOutTime ??= defaultOutTime;
 
     final hoursWorkedCtrl = TextEditingController(text: (existingPunch['hours_worked'] ?? '8.0').toString());
     final overtimeCtrl = TextEditingController(text: (existingPunch['overtime_hours'] ?? '0.0').toString());
@@ -1612,7 +1786,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
     }
 
     // Call calculations immediately on open
-    runCalculations(punchInTime!, punchOutTime!, (fn) => fn(), isInit: true);
+    runCalculations(punchInTime, punchOutTime, (fn) => fn(), isInit: true);
 
     // Initial Lateness calculation if only punch_in exists
     if (hasPunchIn && existingPunch['punch_out'] == null) {
@@ -1906,7 +2080,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                     final day = int.parse(parts[2]);
 
                     final inDt = DateTime(year, month, day, punchInTime!.hour, punchInTime!.minute);
-                    final outDt = DateTime(year, month, day, punchOutTime!.hour, punchOutTime!.minute);
+                    DateTime outDt = DateTime(year, month, day, punchOutTime!.hour, punchOutTime!.minute);
+                    if (outDt.isBefore(inDt)) {
+                      outDt = outDt.add(const Duration(days: 1));
+                    }
 
                     final payload = {
                       'employee_id': employeeId,

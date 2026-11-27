@@ -52,6 +52,12 @@ const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.
 dotenv.config({
     path: path.join(rootDir, '.env')
 });
+if (fs.existsSync(path.join(rootDir, 'backend', '.env'))) {
+    dotenv.config({ path: path.join(rootDir, 'backend', '.env'), override: true });
+}
+if (fs.existsSync(path.join(__dirname, '.env'))) {
+    dotenv.config({ path: path.join(__dirname, '.env'), override: true });
+}
 
 import { securityHeadersMiddleware } from './middlewares/security.middleware';
 import { requestIdMiddleware } from './middlewares/requestId.middleware';
@@ -640,36 +646,74 @@ if (isCloudMode) {
         // Note: Model sync disabled to prevent duplicate PostgreSQL constraint index generation. Database migrations manage table schema.
         // await propertyDb.sync({ alter: false });
 
-        function initializeAllBackups() {
-    console.log("🔄 Initializing background backups for all registered outlets...");
-    if (!fs.existsSync(CLIENT_FILE)) {
-        console.log("⚠️ Client file not found. Bypassing backup initialization.");
-        return;
-    }
+        async function initializeAllBackups() {
+    console.log("🔄 Initializing background backups for all registered outlets (DB + Local)...");
     const config = loadConfig();
     try {
-        const fileData = fs.readFileSync(CLIENT_FILE, "utf8");
-        let clients = JSON.parse(fileData);
-        if (!Array.isArray(clients)) {
-            clients = [clients];
+        const outletMap = new Map<string, any>();
+
+        // 1. Load active outlets from PostgreSQL (works on Render / cloud & multi-outlet DB)
+        try {
+            const dbOutlets = await propertyDb.models.outlets.findAll({
+                where: { is_active: true },
+                attributes: ['id', 'outlet_code', 'outlet_name'],
+                raw: true,
+                bypassOutletFilter: true
+            });
+            for (const o of dbOutlets) {
+                if (o && o.outlet_code) {
+                    const key = String(o.outlet_code).trim().toLowerCase();
+                    outletMap.set(key, {
+                        outlet_code: String(o.outlet_code).trim(),
+                        outlet_name: o.outlet_name,
+                        outlet_id: o.id
+                    });
+                }
+            }
+        } catch (dbErr: any) {
+            console.warn(`⚠️ Could not load outlets from DB for backup scheduling: ${dbErr.message}`);
         }
+
+        // 2. Merge with local client.json if present (Windows / desktop installs)
+        if (fs.existsSync(CLIENT_FILE)) {
+            const fileData = fs.readFileSync(CLIENT_FILE, "utf8");
+            let fileClients = JSON.parse(fileData);
+            if (!Array.isArray(fileClients)) {
+                fileClients = [fileClients];
+            }
+            for (const client of fileClients) {
+                if (client && client.outlet_code) {
+                    const key = String(client.outlet_code).trim().toLowerCase();
+                    if (!outletMap.has(key)) {
+                        outletMap.set(key, client);
+                    }
+                }
+            }
+        }
+
+        const clients = Array.from(outletMap.values()).sort((a, b) =>
+            String(a.outlet_code).localeCompare(String(b.outlet_code))
+        );
+
         if (clients.length === 0) {
-            console.log("⚠️ No outlets found in client file. Bypassing backups.");
+            console.log("⚠️ No active outlets found in PostgreSQL or client.json. Bypassing backups.");
             return;
         }
-        clients.forEach((client: any) => {
-            if (client && client.outlet_code) {
-                const status = getBackupStatus(client.outlet_code);
-                console.log(`▶️ Scheduling backups for outlet: [${client.outlet_code}] | Cloud Sync: ${status.isCloudEnabled ? 'ON' : 'OFF'}`);
-                startBackupJob(client, config);
-            }
+
+        // Distribute cron minutes evenly across 0..59 to avoid simultaneous DB/CPU spikes
+        const total = clients.length;
+        clients.forEach((client: any, idx: number) => {
+            const staggerMinute = Math.floor((idx * 60) / total) % 60;
+            const status = getBackupStatus(client.outlet_code);
+            console.log(`▶️ Scheduling backups for outlet: [${client.outlet_code}] | Minute: :${String(staggerMinute).padStart(2, '0')} | Cloud Sync: ${status.isCloudEnabled ? 'ON' : 'OFF'}`);
+            startBackupJob({ ...client, staggerMinute }, config);
         });
     } catch (error: any) {
         console.error(`❌ Failed to initialize backups: ${error.message}`);
     }
 }
 
-        initializeAllBackups();
+        await initializeAllBackups();
         startLoyaltyExpiryJob(propertyDb);
         startAnalyticsRefreshJob(propertyDb);
         startSubscriptionDeliveryJob(propertyDb);
@@ -689,6 +733,10 @@ if (isCloudMode) {
 
         // Start background License Expiry & 10-Day Renewal Invoice notification dispatcher
         startLicenseExpiryNotificationJob(propertyDb);
+
+        // Start background Monthly Stock Closing worker (auto-closes previous month & preserves opening balance)
+        const { startMonthlyStockClosingJob } = require('./jobs/monthlyStockClosingJob');
+        startMonthlyStockClosingJob(propertyDb);
 
         // Auto-sync client properties to Master Control Plane
         await syncClientsJsonToMaster(propertyDb);
@@ -757,16 +805,13 @@ app.use('/api/v1/control-plane', require('./routes/control_plane.routes'));
 app.use('/api/clinic', require('./routes/clinic.routes'));
 app.use('/api/backup', require('./routes/backup.routes'));
 app.use('/api/transport', require('./routes/transport.routes'));
+app.use('/api/driver', require('./routes/transport.routes'));
 
 // Google-style Unsubscribe Landing Route
 const { renderUnsubscribePage } = require('./controllers/public/unsubscribe.controller');
 app.get(['/unsubscribe', '/api/v1/unsubscribe', '/api/unsubscribe'], renderUnsubscribePage);
 
-// Customer Self-Ordering Dining Portal & Mobile Web App
-const { renderDiningWebPortal } = require('./controllers/restaurant/diningWeb.controller');
-app.get(['/dining', '/table', '/dining.html', '/table.html', '/menu', '/menu.html'], renderDiningWebPortal);
-
-// Web SPA static file serving (Only active if public/ directory exists)
+// Web SPA static file serving candidate paths
 const candidatePaths = [
     path.join(rootDir, 'public'),
     path.join(rootDir, 'backend', 'public'),
@@ -783,6 +828,24 @@ for (const p of candidatePaths) {
         break;
     }
 }
+
+// Customer Self-Ordering Dining Portal & Mobile Web App fallback
+const { renderDiningWebPortal } = require('./controllers/restaurant/diningWeb.controller');
+app.get(['/dining.html', '/table.html', '/menu.html'], renderDiningWebPortal);
+app.get(['/dining', '/table', '/menu'], (req: Request, res: Response, next: NextFunction) => {
+    // If explicit html mode is requested or web SPA build does not exist, render server-side HTML
+    if (req.query.mode === 'html' || !fs.existsSync(path.join(webBuildPath, 'index.html'))) {
+        return renderDiningWebPortal(req, res);
+    }
+    // Otherwise serve Flutter Web app so TableDiningScreen handles full OTP verification & dining flow
+    return res.sendFile(path.join(webBuildPath, 'index.html'));
+});
+
+// Dedicated Truck Driver Portal route
+app.get(['/driver', '/driver{/*path}', '/transport-driver'], (req: Request, res: Response) => {
+    return res.sendFile(path.join(webBuildPath, 'index.html'));
+});
+
 if (fs.existsSync(webBuildPath)) {
     app.use(express.static(webBuildPath));
     app.use((req: Request, res: Response, next: NextFunction) => {
@@ -791,9 +854,6 @@ if (fs.existsSync(webBuildPath)) {
             !req.path.startsWith('/health') && 
             !req.path.startsWith('/uploads') && !req.path.startsWith('/storage') && 
             !req.path.startsWith('/webhooks') &&
-            !req.path.startsWith('/dining') &&
-            !req.path.startsWith('/table') &&
-            !req.path.startsWith('/menu') &&
             !req.path.startsWith('/unsubscribe')) {
             return res.sendFile(path.join(webBuildPath, 'index.html'));
         }
@@ -810,7 +870,7 @@ app.use((req: Request, res: Response) => {
 // error
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     console.error(err);
-    res.status(500).json({ success: false, message: 'Server error' });
+    res.status(500).json({ success: false, message: err.message || 'Server error' });
 });
 
 // Dynamic server port resolution supporting Cloud environments, multi-instance setups, and custom local ports

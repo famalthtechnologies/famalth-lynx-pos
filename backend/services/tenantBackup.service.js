@@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TenantBackupService = void 0;
+exports.encryptFambakBuffer = encryptFambakBuffer;
+exports.decryptFambakBuffer = decryptFambakBuffer;
 const fs_1 = __importDefault(require("fs"));
 const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
@@ -11,10 +13,58 @@ const zlib_1 = __importDefault(require("zlib"));
 const crypto_1 = __importDefault(require("crypto"));
 const sequelize_1 = require("sequelize");
 const postRestoreHealing_1 = require("../utils/postRestoreHealing");
+const masterDedupe_1 = require("../utils/masterDedupe");
 const archiver = require('archiver');
 const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
 const canonicalRootDir = path_1.default.basename(rootDir) === 'backend' ? path_1.default.dirname(rootDir) : rootDir;
 const BACKUP_BASE_DIR = path_1.default.join(canonicalRootDir, 'backups');
+const FAMBAK_MAGIC = Buffer.from('FAMBAK_SECURED_V3\n', 'utf8');
+const FAMBAK_SECRET = process.env.BACKUP_SECRET || 'my_super_secret_key';
+function getFambakKey() {
+    return crypto_1.default.createHash('sha256').update(FAMBAK_SECRET).digest();
+}
+/**
+ * Encrypt a gzipped JSON buffer into a secured proprietary .fambak archive
+ */
+function encryptFambakBuffer(gzBuffer) {
+    const key = getFambakKey();
+    const iv = crypto_1.default.randomBytes(16);
+    const cipher = crypto_1.default.createCipheriv('aes-256-cbc', key, iv);
+    const encrypted = Buffer.concat([cipher.update(gzBuffer), cipher.final()]);
+    return Buffer.concat([FAMBAK_MAGIC, iv, encrypted]);
+}
+/**
+ * Decrypt a secured proprietary .fambak buffer or backward-compatible unencrypted archive
+ */
+function decryptFambakBuffer(inputBuffer) {
+    if (!inputBuffer || inputBuffer.length === 0) {
+        throw new Error('Empty backup archive payload.');
+    }
+    // 1. Check for proprietary secured FAMBAK_SECURED_V3 header
+    if (inputBuffer.length > FAMBAK_MAGIC.length + 16 && inputBuffer.subarray(0, FAMBAK_MAGIC.length).equals(FAMBAK_MAGIC)) {
+        try {
+            const iv = inputBuffer.subarray(FAMBAK_MAGIC.length, FAMBAK_MAGIC.length + 16);
+            const ciphertext = inputBuffer.subarray(FAMBAK_MAGIC.length + 16);
+            const key = getFambakKey();
+            const decipher = crypto_1.default.createDecipheriv('aes-256-cbc', key, iv);
+            const decryptedGz = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+            return zlib_1.default.gunzipSync(decryptedGz).toString('utf8');
+        }
+        catch (secErr) {
+            throw new Error(`Failed to decrypt secured .fambak archive: ${secErr.message}. Ensure this backup was produced by Famalth Lynx.`);
+        }
+    }
+    // 2. Check for standard gzip (magic bytes 0x1f, 0x8b) for seamless backward compatibility
+    if (inputBuffer.length >= 2 && inputBuffer[0] === 0x1f && inputBuffer[1] === 0x8b) {
+        return zlib_1.default.gunzipSync(inputBuffer).toString('utf8');
+    }
+    // 3. Plain UTF-8 JSON text fallback
+    const str = inputBuffer.toString('utf8');
+    if (str.trim().startsWith('{')) {
+        return str;
+    }
+    throw new Error('Invalid or unreadable backup archive. Proprietary .fambak archives are secured and can only be read by Famalth Lynx.');
+}
 function getBackupSearchRoots() {
     const current = process.cwd();
     const roots = [
@@ -674,24 +724,84 @@ class TenantBackupService {
         }
         return null;
     }
-    static async deleteBackup(filename, outletCode, isSuperAdmin = false) {
+    static async ensureCloudSnapshotTable(activeDb) {
+        if (!activeDb)
+            return;
+        await activeDb.query(`
+      CREATE TABLE IF NOT EXISTS cloud_backup_snapshots (
+        id SERIAL PRIMARY KEY,
+        outlet_id INTEGER NOT NULL DEFAULT 0,
+        outlet_code VARCHAR(64) NOT NULL,
+        filename VARCHAR(255) NOT NULL UNIQUE,
+        scope VARCHAR(20) NOT NULL DEFAULT 'OUTLET',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        file_base64 TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `).catch(() => { });
+    }
+    static async readBackupBuffer(activeDb, filename, outletCode, isSuperAdmin = false) {
         const filePath = this.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-        if (!filePath) {
-            return { success: false, message: 'Backup snapshot not found on disk or permission denied.' };
+        if (filePath && fs_1.default.existsSync(filePath)) {
+            return await promises_1.default.readFile(filePath);
         }
+        // Fallback to PostgreSQL cloud_backup_snapshots (survives Render ephemeral disk resets)
+        if (!activeDb)
+            return null;
+        const sanitized = path_1.default.basename(filename);
+        const isEnterpriseFile = sanitized.includes('enterprise') || sanitized.includes('system_full') || sanitized.includes('_all_');
+        if (isEnterpriseFile && !isSuperAdmin)
+            return null;
+        try {
+            await this.ensureCloudSnapshotTable(activeDb);
+            const whereClause = isSuperAdmin
+                ? `filename = $1`
+                : `filename = $1 AND LOWER(TRIM(outlet_code)) = LOWER(TRIM($2))`;
+            const bind = isSuperAdmin ? [sanitized] : [sanitized, String(outletCode || '').trim()];
+            const rows = await activeDb.query(`SELECT file_base64 FROM cloud_backup_snapshots WHERE ${whereClause} LIMIT 1;`, { bind, type: sequelize_1.QueryTypes.SELECT });
+            if (Array.isArray(rows) && rows.length > 0 && rows[0]?.file_base64) {
+                return Buffer.from(rows[0].file_base64, 'base64');
+            }
+        }
+        catch (_) { }
+        return null;
+    }
+    static async deleteBackup(filename, outletCode, isSuperAdmin = false, activeDb) {
+        const sanitized = path_1.default.basename(filename);
+        const filePath = this.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
         if (!isSuperAdmin && outletCode) {
-            const isAllowed = filePath.includes(path_1.default.join('outlets', outletCode)) || filename.includes(outletCode);
+            const isAllowed = (filePath && filePath.includes(path_1.default.join('outlets', outletCode))) || sanitized.includes(outletCode);
             if (!isAllowed) {
                 return { success: false, message: 'Access denied: You can only delete your own outlet backups.' };
             }
         }
-        try {
-            await promises_1.default.unlink(filePath);
-            return { success: true };
+        let deletedAny = false;
+        if (filePath && fs_1.default.existsSync(filePath)) {
+            try {
+                await promises_1.default.unlink(filePath);
+                deletedAny = true;
+            }
+            catch (err) {
+                return { success: false, message: err.message || 'File deletion failed.' };
+            }
         }
-        catch (err) {
-            return { success: false, message: err.message || 'File deletion failed.' };
+        if (activeDb) {
+            try {
+                await this.ensureCloudSnapshotTable(activeDb);
+                const whereClause = isSuperAdmin
+                    ? `filename = $1`
+                    : `filename = $1 AND LOWER(TRIM(outlet_code)) = LOWER(TRIM($2))`;
+                const bind = isSuperAdmin ? [sanitized] : [sanitized, String(outletCode || '').trim()];
+                const [, meta] = await activeDb.query(`DELETE FROM cloud_backup_snapshots WHERE ${whereClause};`, { bind });
+                if ((meta?.rowCount || 0) > 0)
+                    deletedAny = true;
+            }
+            catch (_) { }
         }
+        if (!deletedAny) {
+            return { success: false, message: 'Backup snapshot not found or permission denied.' };
+        }
+        return { success: true };
     }
     /**
      * 6. Generate Complete Full-System Data Backup
@@ -1015,7 +1125,9 @@ class TenantBackupService {
         let allPublicTables = [];
         try {
             const tableRows = await activeDb.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name;", { type: sequelize_1.QueryTypes.SELECT });
-            allPublicTables = tableRows.map((r) => r.table_name || r.TABLE_NAME).filter(Boolean);
+            allPublicTables = tableRows
+                .map((r) => r.table_name || r.TABLE_NAME)
+                .filter((t) => Boolean(t) && t !== 'cloud_backup_snapshots');
         }
         catch (_) {
             allPublicTables = [];
@@ -1106,17 +1218,24 @@ class TenantBackupService {
                 'customers', 'customer_advances', 'customer_repayments', 'sales_headers', 'restaurant_tables',
                 'table_reservations', 'kot_headers', 'purchase_orders', 'goods_receipts', 'supplier_master',
                 'supplier_bills', 'supplier_payments', 'clinic_appointments',
-                // Complete HR Master & Scoped Tables
-                'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
+                // Complete HR Master & Scoped Tables (including Offices)
+                'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
                 'hr_pay_structures', 'hr_employees', 'hr_biometric_devices', 'hr_attendance_punches',
                 'hr_leave_applications', 'hr_leave_balances', 'hr_salary_revisions', 'hr_arrears',
                 'hr_loans', 'hr_sales_commissions', 'hr_cashier_handovers', 'hr_payroll_runs',
                 'expenses', 'accounting_vouchers', 'bank_accounts', 'cash_ledger',
                 'milk_subscriptions', 'milk_subscription_consumptions', 'user_notes', 'numbering_settings'
             ];
+            const hrSharedMasterSet = new Set([
+                'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types',
+                'hr_salary_components', 'hr_pay_structures'
+            ]);
             for (const tbl of outletScopedTables) {
                 try {
-                    const rows = await activeDb.query(`SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
+                    const sql = hrSharedMasterSet.has(tbl)
+                        ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR outlet_id = 1 OR outlet_id IS NULL;`
+                        : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`;
+                    const rows = await activeDb.query(sql, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
                     const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
                     backupData[tbl] = rowList;
                     totalRecords += rowList.length;
@@ -1203,14 +1322,65 @@ class TenantBackupService {
         };
         const jsonString = JSON.stringify(payload);
         const compressedBuffer = zlib_1.default.gzipSync(Buffer.from(jsonString, 'utf8'), { level: 9 });
+        const securedBuffer = encryptFambakBuffer(compressedBuffer);
         const filePath = path_1.default.join(targetDirectory, filename);
-        await promises_1.default.writeFile(filePath, compressedBuffer);
+        await promises_1.default.writeFile(filePath, securedBuffer);
         // Also place in root BACKUP_BASE_DIR for quick access
         const rootPath = path_1.default.join(BACKUP_BASE_DIR, filename);
         try {
             await promises_1.default.copyFile(filePath, rootPath);
         }
         catch (_) { }
+        // Persist encrypted .fambak snapshot in PostgreSQL (capped at 3 latest per outlet & max 10MB to prevent DB bloat)
+        const MAX_DB_SNAPSHOT_BYTES = 10 * 1024 * 1024;
+        if (securedBuffer.length <= MAX_DB_SNAPSHOT_BYTES) {
+            try {
+                const snapOutletCode = isAll ? 'ALL' : (options.outletCode || `OUT_${options.outletId || 1}`);
+                await TenantBackupService.ensureCloudSnapshotTable(activeDb);
+                await activeDb.query(`INSERT INTO cloud_backup_snapshots (outlet_id, outlet_code, filename, scope, size_bytes, file_base64, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+         ON CONFLICT (filename) DO UPDATE SET
+           size_bytes = EXCLUDED.size_bytes,
+           file_base64 = EXCLUDED.file_base64,
+           created_at = CURRENT_TIMESTAMP;`, {
+                    bind: [
+                        isAll ? 0 : (options.outletId || 1),
+                        snapOutletCode,
+                        filename,
+                        isAll ? 'ALL' : 'OUTLET',
+                        securedBuffer.length,
+                        securedBuffer.toString('base64'),
+                    ],
+                });
+                // Smart Retention Policy:
+                // - Today: keep up to 12 hourly snapshots
+                // - Past 10 completed days: keep only 1 final (latest) snapshot per day
+                // - Older than 10 days: auto-delete
+                await activeDb.query(`DELETE FROM cloud_backup_snapshots
+           WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM($1))
+             AND id NOT IN (
+               (
+                 SELECT id FROM cloud_backup_snapshots
+                 WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM($1))
+                   AND created_at::date = CURRENT_DATE
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 12
+               )
+               UNION
+               (
+                 SELECT DISTINCT ON (created_at::date) id
+                 FROM cloud_backup_snapshots
+                 WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM($1))
+                   AND created_at::date < CURRENT_DATE
+                   AND created_at::date >= CURRENT_DATE - INTERVAL '10 days'
+                 ORDER BY created_at::date DESC, created_at DESC, id DESC
+               )
+             );`, { bind: [snapOutletCode] });
+            }
+            catch (dbSnapErr) {
+                console.warn('⚠️ Could not persist .fambak snapshot to PostgreSQL:', dbSnapErr.message);
+            }
+        }
         let driveStatus;
         if (options.saveToDrive) {
             try {
@@ -1239,21 +1409,23 @@ class TenantBackupService {
      */
     static async inspectBackupManifest(fileBuffer) {
         let jsonText = '';
-        if (fileBuffer.length >= 2 && fileBuffer[0] === 0x1f && fileBuffer[1] === 0x8b) {
-            jsonText = zlib_1.default.gunzipSync(fileBuffer).toString('utf8');
+        try {
+            jsonText = decryptFambakBuffer(fileBuffer);
         }
-        else if (fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B) {
-            const unzipper = require('unzipper');
-            const directory = await unzipper.Open.buffer(fileBuffer);
-            for (const f of directory.files) {
-                if (f.path === 'database.json' || f.path === 'manifest.json') {
-                    jsonText = (await f.buffer()).toString('utf8');
-                    break;
+        catch (dErr) {
+            if (fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B) {
+                const unzipper = require('unzipper');
+                const directory = await unzipper.Open.buffer(fileBuffer);
+                for (const f of directory.files) {
+                    if (f.path === 'database.json' || f.path === 'manifest.json') {
+                        jsonText = (await f.buffer()).toString('utf8');
+                        break;
+                    }
                 }
             }
-        }
-        else {
-            jsonText = fileBuffer.toString('utf8');
+            else {
+                throw new Error(`Secured backup inspection failed: ${dErr.message}`);
+            }
         }
         let payload;
         try {
@@ -1312,21 +1484,23 @@ class TenantBackupService {
     static async restoreFambakBackup(activeDb, fileBuffer, options = {}) {
         const manifest = await this.inspectBackupManifest(fileBuffer);
         let jsonText = '';
-        if (fileBuffer.length >= 2 && fileBuffer[0] === 0x1f && fileBuffer[1] === 0x8b) {
-            jsonText = zlib_1.default.gunzipSync(fileBuffer).toString('utf8');
+        try {
+            jsonText = decryptFambakBuffer(fileBuffer);
         }
-        else if (fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B) {
-            const unzipper = require('unzipper');
-            const directory = await unzipper.Open.buffer(fileBuffer);
-            for (const f of directory.files) {
-                if (f.path === 'database.json') {
-                    jsonText = (await f.buffer()).toString('utf8');
-                    break;
+        catch (dErr) {
+            if (fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B) {
+                const unzipper = require('unzipper');
+                const directory = await unzipper.Open.buffer(fileBuffer);
+                for (const f of directory.files) {
+                    if (f.path === 'database.json') {
+                        jsonText = (await f.buffer()).toString('utf8');
+                        break;
+                    }
                 }
             }
-        }
-        else {
-            jsonText = fileBuffer.toString('utf8');
+            else {
+                throw new Error(`Secured backup restore failed: ${dErr.message}`);
+            }
         }
         const payload = JSON.parse(jsonText);
         const tables = payload.tables || {};
@@ -1380,9 +1554,12 @@ class TenantBackupService {
         const masterEntityTables = new Set([
             'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
             'system_settings', 'app_branding', 'paymentMethod', 'saleSource', 'numbering_settings',
-            'stock_locations', 'item_master', 'item_modifiers', 'item_boms',
-            'customers', 'supplier_master', 'restaurant_tables', 'table_reservations',
-            'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components', 'hr_pay_structures', 'hr_employees', 'hr_biometric_devices', 'bank_accounts'
+            'stock_locations', 'item_master', 'item_modifiers', 'item_boms', 'product_templates', 'item_attributes',
+            'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors', 'kitchen_stations', 'kot_printers', 'table_reservations',
+            'taxes_master', 'tax_profiles', 'document_sequences', 'bill_value_promos', 'sales_schemes',
+            'clinic_doctors', 'clinic_services', 'clinic_patients',
+            'transport_vehicles', 'transport_drivers',
+            'hr_offices', 'hr_departments', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components', 'hr_pay_structures', 'hr_employees', 'hr_biometric_devices', 'bank_accounts'
         ]);
         // Topological dependency order: Independent Masters -> Purchases -> Sales -> Sales-Dependents -> Ledgers
         const restoreOrder = [
@@ -1391,7 +1568,7 @@ class TenantBackupService {
             'system_settings', 'app_branding', 'paymentMethod', 'saleSource', 'numbering_settings',
             'stock_locations', 'item_master', 'item_modifiers', 'item_boms',
             'customers', 'supplier_master', 'bank_accounts', 'restaurant_tables', 'table_reservations',
-            'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
+            'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
             'hr_pay_structures', 'hr_pay_structure_components', 'hr_employees', 'hr_biometric_devices',
             // 2. Purchases & GRN
             'purchase_orders', 'purchase_order_items',
@@ -1509,14 +1686,19 @@ class TenantBackupService {
                         { tbl: 'hr_designations', q: `DELETE FROM "hr_designations" WHERE outlet_id = :destOutletId` },
                         { tbl: 'hr_biometric_devices', q: `DELETE FROM "hr_biometric_devices" WHERE outlet_id = :destOutletId` },
                         { tbl: 'hr_employees', q: `DELETE FROM "hr_employees" WHERE outlet_id = :destOutletId` },
+                        { tbl: 'hr_offices', q: `DELETE FROM "hr_offices" WHERE outlet_id = :destOutletId` },
                         { tbl: 'user_notes', q: `DELETE FROM "user_notes" WHERE outlet_id = :destOutletId` }
                     ];
                     for (const item of safeChildDeletes) {
                         if (existingTables.size === 0 || existingTables.has(item.tbl)) {
                             try {
+                                await activeDb.query('SAVEPOINT sp_del', { transaction: t });
                                 await activeDb.query(item.q, { replacements: { destOutletId }, transaction: t });
+                                await activeDb.query('RELEASE SAVEPOINT sp_del', { transaction: t });
                             }
-                            catch (_) { }
+                            catch (_) {
+                                await activeDb.query('ROLLBACK TO SAVEPOINT sp_del', { transaction: t }).catch(() => {});
+                            }
                         }
                     }
                 }
@@ -1530,7 +1712,7 @@ class TenantBackupService {
                     if (colMap.size > 0 && !validColMap)
                         continue;
                     const pks = pkMap.get(tbl) || [];
-                    // Filter rows for this specific outlet
+                    // Filter rows strictly for this specific outlet (never pull or overwrite another outlet's rows)
                     const scopedRows = rawRows.filter(row => {
                         if (!row || typeof row !== 'object')
                             return false;
@@ -1544,10 +1726,31 @@ class TenantBackupService {
                         continue;
                     for (const row of scopedRows) {
                         const rowCopy = { ...row };
-                        if ('outlet_id' in rowCopy)
+                        if ('outlet_id' in rowCopy) {
                             rowCopy.outlet_id = destOutletId;
+                        }
                         if ('outlet_code' in rowCopy)
                             rowCopy.outlet_code = destOutletCode;
+                        // If restoring employee, nullify dangling foreign keys to avoid PostgreSQL constraint violations
+                        if (tbl === 'hr_employees') {
+                            if (rowCopy.level1_approver_id)
+                                rowCopy.level1_approver_id = null;
+                            if (rowCopy.level2_approver_id)
+                                rowCopy.level2_approver_id = null;
+                        }
+                        // Prevent duplicate masters when IDs differ from auto-created records
+                        const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
+                        if (masterDedupe_1.MASTER_NATURAL_KEYS[tbl]) {
+                            const existingMasterId = await (0, masterDedupe_1.findExistingMasterByNaturalKey)(activeDb, tbl, rowCopy, validColMap, t);
+                            if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                                if (shouldUpsert && pks.includes('id')) {
+                                    rowCopy.id = existingMasterId;
+                                }
+                                else {
+                                    continue;
+                                }
+                            }
+                        }
                         const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
                         if (cols.length === 0)
                             continue;
@@ -1565,7 +1768,6 @@ class TenantBackupService {
                             return val;
                         });
                         // Upsert strategy: Overwrite on Rollback, or Merge upsert for Entity Masters
-                        const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
                         let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
                         if (shouldUpsert && pks.length > 0) {
                             const nonPkCols = cols.filter(c => !pks.includes(c));
@@ -1581,10 +1783,15 @@ class TenantBackupService {
                             sql += ` ON CONFLICT DO NOTHING;`;
                         }
                         try {
-                            await activeDb.query(sql, { bind: values, transaction: t });
-                            totalRecordsRestored++;
+                            await activeDb.query('SAVEPOINT sp_row', { transaction: t });
+                            const qRes = await activeDb.query(sql, { bind: values, transaction: t });
+                            await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
+                            const affected = Number(qRes?.[1]?.rowCount ?? 1);
+                            totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
-                        catch (_) { }
+                        catch (_) {
+                            await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => {});
+                        }
                     }
                     tablesRestored.push(tbl);
                 }
@@ -1631,13 +1838,26 @@ class TenantBackupService {
                         continue;
                     const pks = pkMap.get(tbl) || [];
                     for (const row of rows) {
-                        const cols = Object.keys(row).filter(c => !validColMap || validColMap.has(c));
+                        const rowCopy = { ...row };
+                        const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
+                        if (masterDedupe_1.MASTER_NATURAL_KEYS[tbl]) {
+                            const existingMasterId = await (0, masterDedupe_1.findExistingMasterByNaturalKey)(activeDb, tbl, rowCopy, validColMap, t);
+                            if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                                if (shouldUpsert && pks.includes('id')) {
+                                    rowCopy.id = existingMasterId;
+                                }
+                                else {
+                                    continue;
+                                }
+                            }
+                        }
+                        const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
                         if (cols.length === 0)
                             continue;
                         const colList = cols.map(c => `"${c}"`).join(', ');
                         const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
                         const values = cols.map(c => {
-                            const val = row[c];
+                            const val = rowCopy[c];
                             const dtype = validColMap ? validColMap.get(c) : null;
                             if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
                                 return JSON.stringify(val);
@@ -1647,7 +1867,6 @@ class TenantBackupService {
                             }
                             return val;
                         });
-                        const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
                         let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
                         if (shouldUpsert && pks.length > 0) {
                             const nonPkCols = cols.filter(c => !pks.includes(c));
@@ -1663,10 +1882,15 @@ class TenantBackupService {
                             sql += ` ON CONFLICT DO NOTHING;`;
                         }
                         try {
-                            await activeDb.query(sql, { bind: values, transaction: t });
-                            totalRecordsRestored++;
+                            await activeDb.query('SAVEPOINT sp_row', { transaction: t });
+                            const qRes = await activeDb.query(sql, { bind: values, transaction: t });
+                            await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
+                            const affected = Number(qRes?.[1]?.rowCount ?? 1);
+                            totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
-                        catch (_) { }
+                        catch (_) {
+                            await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => {});
+                        }
                     }
                     tablesRestored.push(tbl);
                 }
@@ -1702,7 +1926,7 @@ class TenantBackupService {
     /**
      * 13. List Cloud Snapshots & Remote Backups
      */
-    static async listCloudSnapshots(outletCode, isSuperAdmin = false) {
+    static async listCloudSnapshots(outletCode, isSuperAdmin = false, activeDb) {
         const searchRoots = getBackupSearchRoots();
         const allowed = ['.fambak', '.posbak', '.enc', '.zip'];
         const collected = [];
@@ -1743,6 +1967,35 @@ class TenantBackupService {
                     downloadUrl: `/api/backup/download/${encodeURIComponent(f.name)}`,
                 });
             }
+        }
+        // Merge snapshots persisted in PostgreSQL (survives Render ephemeral disk resets)
+        if (activeDb) {
+            try {
+                await this.ensureCloudSnapshotTable(activeDb);
+                const queryAll = isSuperAdmin && (!outletCode || outletCode === 'ALL');
+                const dbRows = queryAll
+                    ? await activeDb.query(`SELECT filename, outlet_code, scope, size_bytes, created_at FROM cloud_backup_snapshots ORDER BY created_at DESC LIMIT 100;`, { type: sequelize_1.QueryTypes.SELECT })
+                    : await activeDb.query(`SELECT filename, outlet_code, scope, size_bytes, created_at FROM cloud_backup_snapshots WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM($1)) ORDER BY created_at DESC LIMIT 100;`, { bind: [String(outletCode || '').trim()], type: sequelize_1.QueryTypes.SELECT });
+                for (const r of dbRows) {
+                    if (!r?.filename || seenFiles.has(r.filename))
+                        continue;
+                    seenFiles.add(r.filename);
+                    const created = r.created_at ? new Date(r.created_at) : new Date();
+                    const sizeBytes = Number(r.size_bytes || 0);
+                    collected.push({
+                        filename: r.filename,
+                        sizeBytes,
+                        sizePretty: formatBytes(sizeBytes),
+                        createdAt: created.toISOString(),
+                        timeAgo: timeSince(created),
+                        scope: r.scope || 'OUTLET',
+                        outletCode: r.outlet_code || outletCode || 'OUTLET',
+                        storageLocation: 'CLOUD_POSTGRES',
+                        downloadUrl: `/api/backup/download/${encodeURIComponent(r.filename)}`,
+                    });
+                }
+            }
+            catch (_) { }
         }
         return collected.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }

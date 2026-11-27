@@ -5501,6 +5501,245 @@ COMMIT;
         UPDATE hr_employees SET office_id = (SELECT id FROM hr_offices ORDER BY id ASC LIMIT 1) WHERE office_id IS NULL;
       `);
     }
+  },
+  {
+    version: 130,
+    description: 'Ensure 100% column parity across HRMS device binding, punch tracking, inventory rates, PO approvals, returns, and clinic settings',
+    up: async (db) => {
+      await db.query(`
+        -- 1. HRMS Punches & Devices
+        ALTER TABLE hr_attendance_punches ADD COLUMN IF NOT EXISTS device_id VARCHAR(255);
+        ALTER TABLE hr_attendance_punches ADD COLUMN IF NOT EXISTS device_info TEXT;
+        ALTER TABLE hr_attendance_punches ADD COLUMN IF NOT EXISTS remarks TEXT;
+        ALTER TABLE hr_attendance_punches ADD COLUMN IF NOT EXISTS biometric_device_id INTEGER;
+
+        -- 2. HRMS Employees & Device Binding & Security
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS bound_device_id VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS bound_device_info TEXT;
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS office_id INTEGER;
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS reset_otp VARCHAR(10);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS reset_otp_expires_at TIMESTAMPTZ;
+
+        -- 3. Item Master Rates & Costing
+        ALTER TABLE item_master ADD COLUMN IF NOT EXISTS average_rate DECIMAL(12, 2) DEFAULT 0.00;
+        ALTER TABLE item_master ADD COLUMN IF NOT EXISTS opening_rate DECIMAL(12, 2) DEFAULT NULL;
+        ALTER TABLE item_master ADD COLUMN IF NOT EXISTS is_recipe_based BOOLEAN DEFAULT FALSE;
+        ALTER TABLE item_master ADD COLUMN IF NOT EXISTS is_tax_inclusive BOOLEAN DEFAULT FALSE;
+
+        -- 4. Purchase Orders Approval Workflow
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) DEFAULT 'APPROVED';
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS approved_by INTEGER;
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS rejected_by INTEGER;
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;
+        ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+
+        -- 5. Inventory Returns, Stock Taking & Brand tracking
+        ALTER TABLE return_items ADD COLUMN IF NOT EXISTS tax DECIMAL(5, 2) DEFAULT 0.00;
+        ALTER TABLE return_items ADD COLUMN IF NOT EXISTS tax_amount DECIMAL(12, 2) DEFAULT 0.00;
+        ALTER TABLE return_items ADD COLUMN IF NOT EXISTS amount DECIMAL(12, 2);
+        ALTER TABLE return_items ADD COLUMN IF NOT EXISTS total_after_tax DECIMAL(12, 2);
+        ALTER TABLE stock_taking ADD COLUMN IF NOT EXISTS brand VARCHAR(150);
+        ALTER TABLE supplier_return_items ADD COLUMN IF NOT EXISTS brand VARCHAR(150);
+        ALTER TABLE supplier_return_items ADD COLUMN IF NOT EXISTS tax DECIMAL(5, 2) DEFAULT 0.00;
+        ALTER TABLE supplier_return_items ADD COLUMN IF NOT EXISTS tax_amount DECIMAL(12, 2) DEFAULT 0.00;
+        ALTER TABLE supplier_return_items ADD COLUMN IF NOT EXISTS total_after_tax DECIMAL(12, 2);
+
+        -- 6. System Settings & Clinic Operations
+        ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS clinic_closed_today BOOLEAN DEFAULT FALSE;
+        ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS clinic_closed_date VARCHAR(20) DEFAULT '';
+        ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS clinic_closed_reason TEXT DEFAULT '';
+
+        -- 7. Customers Email Verification
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_email_verified BOOLEAN DEFAULT FALSE;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+
+        -- 8. Restaurant, Sales & KOT Revisions
+        ALTER TABLE sales_items ADD COLUMN IF NOT EXISTS original_qty DECIMAL(12, 4);
+        ALTER TABLE kot_headers ADD COLUMN IF NOT EXISTS guest_count INTEGER;
+        ALTER TABLE kot_revisions ADD COLUMN IF NOT EXISTS reason VARCHAR(255);
+        ALTER TABLE kot_revisions ADD COLUMN IF NOT EXISTS snapshot JSONB;
+        ALTER TABLE property_info ADD COLUMN IF NOT EXISTS business_module VARCHAR(50) DEFAULT 'ALL';
+        ALTER TABLE property_info ADD COLUMN IF NOT EXISTS outlet_module VARCHAR(50) DEFAULT 'ALL';
+
+        -- 9. Supplier Bills & Inventory Issues
+        ALTER TABLE supplier_bills ADD COLUMN IF NOT EXISTS remarks TEXT;
+        ALTER TABLE milk_subscription_consumptions ADD COLUMN IF NOT EXISTS notes TEXT;
+        ALTER TABLE issue_items ADD COLUMN IF NOT EXISTS item_code VARCHAR(100);
+
+        -- 10. HRMS Additional Tables & Columns
+        ALTER TABLE hr_salary_components ADD COLUMN IF NOT EXISTS created_by INTEGER;
+        ALTER TABLE hr_leave_types ADD COLUMN IF NOT EXISTS created_by INTEGER;
+        ALTER TABLE hr_leave_applications ADD COLUMN IF NOT EXISTS created_by INTEGER;
+        ALTER TABLE hr_payroll_runs ADD COLUMN IF NOT EXISTS created_by INTEGER;
+        ALTER TABLE hr_cashier_handovers ADD COLUMN IF NOT EXISTS created_by INTEGER;
+        ALTER TABLE hr_loan_transactions ADD COLUMN IF NOT EXISTS outlet_id INTEGER;
+        ALTER TABLE outlet_settings ADD COLUMN IF NOT EXISTS settings JSONB DEFAULT '{}';
+      `);
+    }
+  },
+  {
+    version: 131,
+    description: 'Add driver credentials, password, tracking, and multi-challan fleet support',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS email VARCHAR(100);
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255);
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS last_latitude NUMERIC(10, 6);
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS last_longitude NUMERIC(10, 6);
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS last_location_address TEXT;
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS last_location_updated TIMESTAMP;
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS reset_otp VARCHAR(10);
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS reset_otp_expires_at TIMESTAMPTZ;
+        ALTER TABLE transport_drivers ADD COLUMN IF NOT EXISTS total_consignments_completed INTEGER DEFAULT 0;
+
+        CREATE TABLE IF NOT EXISTS transport_driver_locations (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          driver_id INTEGER NOT NULL,
+          trip_id VARCHAR(50),
+          latitude NUMERIC(10, 6) NOT NULL,
+          longitude NUMERIC(10, 6) NOT NULL,
+          address TEXT,
+          battery_level INTEGER,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_driver_locations_driver ON transport_driver_locations(driver_id, created_at);
+      `);
+    }
+  },
+  {
+    version: 132,
+    description: 'Add hr_departments, hr_employees department columns, hr_penalties, and outlet_storage_quotas',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS hr_departments (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          office_id INTEGER,
+          department_name VARCHAR(100) NOT NULL,
+          department_code VARCHAR(50),
+          description TEXT,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          created_by INTEGER,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_hr_departments_outlet ON hr_departments(outlet_id);
+
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS department_id INTEGER;
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS department VARCHAR(100);
+
+        CREATE TABLE IF NOT EXISTS hr_penalties (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          employee_id INTEGER NOT NULL,
+          amount NUMERIC(12, 2) NOT NULL,
+          reason VARCHAR(255),
+          category VARCHAR(100) DEFAULT 'Disciplinary',
+          penalty_date DATE NOT NULL DEFAULT CURRENT_DATE,
+          pay_period VARCHAR(20),
+          status VARCHAR(50) NOT NULL DEFAULT 'Pending',
+          created_by INTEGER,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_hr_penalties_outlet_emp ON hr_penalties(outlet_id, employee_id);
+
+        CREATE TABLE IF NOT EXISTS outlet_storage_quotas (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          outlet_code VARCHAR(64) NOT NULL UNIQUE,
+          base_quota_bytes BIGINT NOT NULL DEFAULT 16106127360,
+          addon_quota_bytes BIGINT NOT NULL DEFAULT 0,
+          promotional_bonus_bytes BIGINT NOT NULL DEFAULT 0,
+          total_allocated_bytes BIGINT NOT NULL DEFAULT 16106127360,
+          current_backups_bytes BIGINT NOT NULL DEFAULT 0,
+          current_uploads_bytes BIGINT NOT NULL DEFAULT 0,
+          current_db_bytes BIGINT NOT NULL DEFAULT 0,
+          total_used_bytes BIGINT NOT NULL DEFAULT 0,
+          warning_threshold_pct INTEGER NOT NULL DEFAULT 80,
+          is_frozen BOOLEAN NOT NULL DEFAULT FALSE,
+          active_plan_code VARCHAR(64) NOT NULL DEFAULT 'STARTER_15GB',
+          plan_expires_at TIMESTAMP,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+    }
+  },
+  {
+    version: 133,
+    description: 'Normalize legacy Famalth Inventory product_name to FAMALTH LYNX in app_branding',
+    up: async (db) => {
+      await db.query(`
+        UPDATE app_branding
+        SET product_name = 'FAMALTH LYNX'
+        WHERE LOWER(TRIM(product_name)) = 'famalth inventory';
+      `);
+    }
+  },
+  {
+    version: 134,
+    description: 'Add office_id column to hr_holidays for office-specific or all-office holidays',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE hr_holidays ADD COLUMN IF NOT EXISTS office_id INTEGER;
+      `);
+    }
+  },
+  {
+    version: 135,
+    description: 'Add cloud_backup_snapshots table to persist .fambak backups in PostgreSQL across redeploys',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS cloud_backup_snapshots (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL DEFAULT 0,
+          outlet_code VARCHAR(64) NOT NULL,
+          filename VARCHAR(255) NOT NULL UNIQUE,
+          scope VARCHAR(20) NOT NULL DEFAULT 'OUTLET',
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          file_base64 TEXT NOT NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_cloud_backup_snapshots_outlet ON cloud_backup_snapshots(outlet_code, created_at DESC);
+      `);
+    }
+  },
+  {
+    version: 136,
+    description: 'Add monthly_stock_closings table for month-on-month auto stock closing and purge protection',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS monthly_stock_closings (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          item_code VARCHAR(100) NOT NULL,
+          month_key VARCHAR(7) NOT NULL,
+          opening_qty DECIMAL(14, 4) NOT NULL DEFAULT 0,
+          total_in DECIMAL(14, 4) NOT NULL DEFAULT 0,
+          total_out DECIMAL(14, 4) NOT NULL DEFAULT 0,
+          closing_qty DECIMAL(14, 4) NOT NULL DEFAULT 0,
+          closing_value DECIMAL(14, 4) NOT NULL DEFAULT 0,
+          closed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE (outlet_id, item_code, month_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_monthly_stock_closings_outlet_month ON monthly_stock_closings(outlet_id, month_key DESC);
+      `);
+    }
+  },
+  {
+    version: 137,
+    description: 'Add pan_number, esi_number, pf_uan_number columns to hr_employees',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS pan_number VARCHAR(30);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS esi_number VARCHAR(50);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS pf_uan_number VARCHAR(50);
+      `);
+    }
   }
 ];
 

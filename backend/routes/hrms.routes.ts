@@ -6,7 +6,7 @@ const auth = typeof authRaw === 'function' ? authRaw : (authRaw.authMiddleware |
 const propRaw = require('../middlewares/propertyContext.middleware');
 const propertyContext = typeof propRaw === 'function' ? propRaw : (propRaw.propertyContextMiddleware || propRaw.default || ((req: any, _res: any, next: any) => next()));
 
-const ctrl = require('../controllers/hrms/hrms.controller.ts');
+const ctrl = require('../controllers/hrms/hrms.controller');
 
 router.use(propertyContext);
 
@@ -38,6 +38,12 @@ router.get('/offices', ctrl.getOffices);
 router.post('/offices', ctrl.createOffice);
 router.put('/offices/:id', ctrl.updateOffice);
 router.delete('/offices/:id', ctrl.deleteOffice);
+
+// Departments Master
+router.get('/departments', ctrl.getDepartments);
+router.post('/departments', ctrl.createDepartment);
+router.put('/departments/:id', ctrl.updateDepartment);
+router.delete('/departments/:id', ctrl.deleteDepartment);
 
 // Masters
 router.get('/salary-components', ctrl.getSalaryComponents);
@@ -72,6 +78,7 @@ router.get('/employees/:id', ctrl.getEmployee);
 router.post('/employees', ctrl.createEmployee);
 router.put('/employees/:id', ctrl.updateEmployee);
 router.post('/employees/:id/terminate', ctrl.terminateEmployee);
+router.post('/employees/:id/unbind-device', ctrl.unbindEmployeeDevice);
 router.post('/employees/:id/revise-salary', ctrl.reviseSalary);
 router.post('/employees/:id/bonus', ctrl.addBonus);
 router.get('/employees/:id/revisions', ctrl.getEmployeeRevisions);
@@ -102,6 +109,10 @@ router.put('/leaves/:id/reject', ctrl.rejectLeave);
 router.get('/loans', ctrl.getLoans);
 router.post('/loans', ctrl.createLoan);
 router.put('/loans/:id/status', ctrl.updateLoanStatus);
+// Penalties
+router.get('/penalties', ctrl.getPenalties);
+router.post('/penalties', ctrl.createPenalty);
+router.delete('/penalties/:id', ctrl.deletePenalty);
 
 // Payroll
 router.get('/payroll/settings', ctrl.getPayrollSettings);
@@ -112,6 +123,7 @@ router.post('/payroll/bulk-revise', ctrl.bulkRevise);
 router.post('/payroll/bulk-bonus', ctrl.bulkBonus);
 router.get('/payroll/revisions', ctrl.getRevisions);
 router.get('/payroll/bonuses', ctrl.getBonuses);
+router.post('/payroll/bonuses', ctrl.createBonusOrArrear);
 router.get('/payroll/approvals', ctrl.getApprovals);
 router.put('/payroll/revisions/:id/approve', ctrl.approveRevision);
 router.put('/payroll/revisions/:id/reject', ctrl.rejectRevision);

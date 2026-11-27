@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BackupManagementController = void 0;
+const sequelize_1 = require("sequelize");
 const tenantBackup_service_1 = __importDefault(require("../../services/tenantBackup.service"));
 const dataRetention_service_1 = __importDefault(require("../../services/dataRetention.service"));
 const storageQuota_service_1 = __importDefault(require("../../services/storageQuota.service"));
@@ -14,6 +15,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const { sendMail } = require('../../services/email.service');
 const jwtUtil = require('../../utils/jwt.util');
 const { isCloudEnvironment } = require('../../utils/backupTracker');
+const { getBaseUrl } = require('../../utils/urlHelper');
 function formatBytes(bytes, decimals = 2) {
     if (bytes === 0)
         return '0 Bytes';
@@ -24,8 +26,7 @@ function formatBytes(bytes, decimals = 2) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 const storageStatsCache = new Map();
-const STATS_CACHE_TTL_MS = 60 * 1000;
-
+const STATS_CACHE_TTL_MS = 60 * 1000; // 60s memory cache to guarantee instant sub-second response
 class BackupManagementController {
     static invalidateStatsCache() {
         storageStatsCache.clear();
@@ -47,7 +48,7 @@ class BackupManagementController {
                 'DEFAULT');
             const outletId = Number(req.outlet_id || req.user?.outlet_id || 1);
             const cacheKey = `${outletCode}_${outletId}_${isSuperAdmin}`;
-
+            // Fast in-memory cache hit
             const cached = storageStatsCache.get(cacheKey);
             if (cached && Date.now() < cached.expiry) {
                 return res.json({
@@ -55,31 +56,33 @@ class BackupManagementController {
                     data: cached.data,
                 });
             }
-
+            // Parallelize disk scan and quota audit with Promise.allSettled to eliminate 15s timeouts
             const [statsRes, quotaRes] = await Promise.allSettled([
                 tenantBackup_service_1.default.getStorageStats(activeDb, outletCode, isSuperAdmin),
                 storageQuota_service_1.default.calculateTenantStorage(activeDb, outletId, outletCode)
             ]);
-
             const stats = statsRes.status === 'fulfilled' ? statsRes.value : {
                 disk: { total: 0, free: 0, used: 0, totalPretty: '0 GB', freePretty: '0 GB', usedPretty: '0 GB', usagePct: 0 },
                 backups: { count: 0, totalSize: 0, totalPretty: '0 MB', latest: null, items: [] },
                 uploads: { count: 0, totalSize: 0, totalPretty: '0 MB' },
                 database: { totalSize: 0, totalPretty: '0 MB' },
             };
-
             if (quotaRes.status === 'fulfilled') {
                 stats.quota = quotaRes.value;
             }
-
             stats.isEnterpriseConsole = isSuperAdmin;
             stats.canManageAll = isSuperAdmin;
-
+            let isCloudEnabled = false;
+            try {
+                const [settingsRow] = await activeDb.query(`SELECT is_cloud_enabled FROM system_settings WHERE outlet_id = :outletId LIMIT 1;`, { replacements: { outletId }, type: sequelize_1.QueryTypes.SELECT });
+                isCloudEnabled = settingsRow?.is_cloud_enabled === true;
+            }
+            catch (_) { }
+            stats.isCloudEnabled = isCloudEnabled;
             storageStatsCache.set(cacheKey, {
                 data: stats,
                 expiry: Date.now() + STATS_CACHE_TTL_MS,
             });
-
             return res.json({
                 success: true,
                 data: stats,
@@ -150,18 +153,18 @@ class BackupManagementController {
             if (!filename) {
                 return res.status(400).json({ success: false, message: 'Filename required.' });
             }
+            const activeDb = req.propertyDb;
             const userRole = String(req.user?.role || '').toUpperCase();
             const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
             const outletCode = String(req.outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
-            const filePath = tenantBackup_service_1.default.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-            if (!filePath || !fs_1.default.existsSync(filePath)) {
+            const fileBuffer = await tenantBackup_service_1.default.readBackupBuffer(activeDb, filename, outletCode, isSuperAdmin);
+            if (!fileBuffer || fileBuffer.length === 0) {
                 return res.status(404).json({ success: false, message: 'Backup file not found or access denied.' });
             }
-            const safeFilename = path_1.default.basename(filePath);
+            const safeFilename = path_1.default.basename(filename);
             res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
             res.setHeader('Content-Type', 'application/octet-stream');
-            const fileStream = fs_1.default.createReadStream(filePath);
-            return fileStream.pipe(res);
+            return res.send(fileBuffer);
         }
         catch (err) {
             console.error('downloadBackup error:', err);
@@ -188,10 +191,7 @@ class BackupManagementController {
                 fileBuffer = Buffer.from(base64, 'base64');
             }
             else if (filename) {
-                const filePath = tenantBackup_service_1.default.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-                if (filePath && fs_1.default.existsSync(filePath)) {
-                    fileBuffer = await promises_1.default.readFile(filePath);
-                }
+                fileBuffer = await tenantBackup_service_1.default.readBackupBuffer(req.propertyDb, filename, outletCode, isSuperAdmin);
             }
             if (!fileBuffer || fileBuffer.length === 0) {
                 return res.status(400).json({
@@ -227,7 +227,8 @@ class BackupManagementController {
             const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
             const outletCode = String(req.outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
             BackupManagementController.invalidateStatsCache();
-            const result = await tenantBackup_service_1.default.deleteBackup(filename, outletCode, isSuperAdmin);
+            const activeDb = req.propertyDb;
+            const result = await tenantBackup_service_1.default.deleteBackup(filename, outletCode, isSuperAdmin, activeDb);
             if (!result.success) {
                 return res.status(404).json({ success: false, message: result.message || 'Backup file not found or access denied.' });
             }
@@ -319,17 +320,18 @@ class BackupManagementController {
             const isMasterAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
             const isCloud = isCloudEnvironment();
             const scope = (String(req.body?.scope || 'OUTLET').toUpperCase() === 'ALL') ? 'ALL' : 'OUTLET';
-            if (isCloud && scope === 'ALL') {
+            // On cloud-hosted servers, ALL outlets backup is restricted to Enterprise Super Admins - store terminals can only backup their own outlet
+            if (isCloud && scope === 'ALL' && !isMasterAdmin) {
                 return res.status(403).json({
                     success: false,
-                    message: 'When hosted on cloud, only your own outlet backup (.fambak) is allowed. Multi-outlet system backups are disabled on cloud instances.',
+                    message: 'When hosted on cloud, store terminals can only backup their own outlet (.fambak). Multi-outlet system backups are restricted to Enterprise Admins.',
                 });
             }
             const isLanClient = !isLoopback && !isCloud && (ip.includes('192.168.') || ip.includes('10.') || ip.includes('172.'));
             if (scope === 'ALL' && !isLoopback && !isMasterAdmin) {
                 return res.status(403).json({
                     success: false,
-                    message: 'All Outlets (Enterprise DB) backups can only be created directly on the Local Server PC. Cloud servers and client terminals are restricted to their own outlet backup.',
+                    message: 'All Outlets (Enterprise DB) backups can only be created by Enterprise Super Admins or directly on the Local Server PC. Client terminals are restricted to their own outlet backup.',
                 });
             }
             const outletId = Number(req.body?.outletId || req.outlet_id || req.user?.outlet_id || 1);
@@ -394,10 +396,7 @@ class BackupManagementController {
                 fileBuffer = Buffer.from(base64, 'base64');
             }
             else if (filename) {
-                const filePath = tenantBackup_service_1.default.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-                if (filePath && fs_1.default.existsSync(filePath)) {
-                    fileBuffer = await promises_1.default.readFile(filePath);
-                }
+                fileBuffer = await tenantBackup_service_1.default.readBackupBuffer(req.propertyDb, filename, outletCode, isSuperAdmin);
             }
             if (!fileBuffer || fileBuffer.length === 0) {
                 return res.status(400).json({
@@ -438,21 +437,15 @@ class BackupManagementController {
             const isLocalServerSuperAdmin = isMasterAdmin && isLoopback;
             const isCloud = isCloudEnvironment();
             const requestedScope = String(req.body?.scope || '').toUpperCase();
-            if (isCloud && requestedScope === 'ALL') {
-                return res.status(403).json({
-                    success: false,
-                    message: 'When hosted on cloud, only your own outlet restoration (.fambak) is allowed. Full system restoration across all outlets is disabled on cloud instances.',
-                });
-            }
             const isLanClient = !isLoopback && !isCloud && (ip.includes('192.168.') || ip.includes('10.') || ip.includes('172.'));
-            if (requestedScope === 'ALL' && !isLoopback && !isMasterAdmin) {
+            if (requestedScope === 'ALL' && isLanClient && !isMasterAdmin) {
                 return res.status(403).json({
                     success: false,
-                    message: 'Complete enterprise database restoration can only be performed directly on the Local Server PC.',
+                    message: 'Full system database restoration cannot be performed from a Client PC. Please restore on the Main Server PC.',
                 });
             }
             const userOutletCode = String(req.outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
-            if (requestedScope === 'ALL' && !isLoopback && !isMasterAdmin) {
+            if (requestedScope === 'ALL' && !isLoopback && !isCloud && !isMasterAdmin) {
                 return res.status(403).json({
                     success: false,
                     message: 'Complete enterprise database restoration can only be performed directly on the Local Server PC.',
@@ -464,10 +457,7 @@ class BackupManagementController {
                 fileBuffer = Buffer.from(base64, 'base64');
             }
             else if (filename) {
-                const filePath = tenantBackup_service_1.default.resolveBackupFilePath(filename, userOutletCode, isSuperAdmin);
-                if (filePath && fs_1.default.existsSync(filePath)) {
-                    fileBuffer = await promises_1.default.readFile(filePath);
-                }
+                fileBuffer = await tenantBackup_service_1.default.readBackupBuffer(activeDb, filename, userOutletCode, isSuperAdmin);
             }
             if (!fileBuffer || fileBuffer.length === 0) {
                 return res.status(400).json({
@@ -475,8 +465,45 @@ class BackupManagementController {
                     message: 'No backup file payload or valid filename provided for restore.',
                 });
             }
-            const effectiveTargetId = Number(targetOutletId || req.outlet_id || req.user?.outlet_id || 1);
-            const effectiveTargetCode = String(targetOutletCode || userOutletCode || `OUT_${effectiveTargetId}`);
+            const userOutletId = Number(req.outlet_id || req.user?.outlet_id || 0);
+            if (!isSuperAdmin && requestedScope === 'ALL') {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Only Super Admins can restore all outlets at once.',
+                });
+            }
+            if (!isSuperAdmin && targetOutletId && Number(targetOutletId) !== userOutletId) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Cross-outlet restore denied: you can only restore into your own outlet.',
+                });
+            }
+            if (!isSuperAdmin && targetOutletCode && userOutletCode && String(targetOutletCode).trim().toLowerCase() !== userOutletCode.trim().toLowerCase()) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Cross-outlet restore denied: you can only restore into your own outlet.',
+                });
+            }
+            let effectiveTargetCode = isSuperAdmin
+                ? String(targetOutletCode || userOutletCode || '').trim()
+                : userOutletCode.trim();
+            let effectiveTargetId = isSuperAdmin
+                ? Number(targetOutletId || userOutletId)
+                : userOutletId;
+            if (effectiveTargetCode && !effectiveTargetId) {
+                try {
+                    const [oRow] = await activeDb.query(`SELECT id, outlet_code FROM outlets WHERE outlet_code = :code LIMIT 1;`, { replacements: { code: effectiveTargetCode }, type: sequelize_1.QueryTypes.SELECT });
+                    if (oRow?.id) {
+                        effectiveTargetId = Number(oRow.id);
+                        effectiveTargetCode = String(oRow.outlet_code || effectiveTargetCode);
+                    }
+                }
+                catch (_) { }
+            }
+            if (!effectiveTargetId)
+                effectiveTargetId = 1;
+            if (!effectiveTargetCode)
+                effectiveTargetCode = `OUT_${effectiveTargetId}`;
             BackupManagementController.invalidateStatsCache();
             const result = await tenantBackup_service_1.default.restoreFambakBackup(activeDb, fileBuffer, {
                 scope: scope ? (String(scope).toUpperCase() === 'ALL' ? 'ALL' : 'OUTLET') : undefined,
@@ -525,7 +552,7 @@ class BackupManagementController {
                 '');
             // On Cloud server or remote client, always force outletCode isolation
             const targetOutlet = (isLocalServerSuperAdmin && requestedScope === 'ALL') ? 'ALL' : outletCode;
-            const snapshots = await tenantBackup_service_1.default.listCloudSnapshots(targetOutlet, isLocalServerSuperAdmin);
+            const snapshots = await tenantBackup_service_1.default.listCloudSnapshots(targetOutlet, isLocalServerSuperAdmin, req.propertyDb);
             return res.json({
                 success: true,
                 data: snapshots,
@@ -585,9 +612,8 @@ class BackupManagementController {
             sizeBytes: stat.size,
             checksum,
         }, { expiresIn: '7d' });
-        const host = req.get('host') || 'localhost:3000';
-        const protocol = req.protocol || 'http';
-        const downloadUrl = `${protocol}://${host}/api/backup/email-download?token=${encodeURIComponent(downloadToken)}`;
+        const baseUrl = getBaseUrl(req);
+        const downloadUrl = `${baseUrl}/api/backup/email-download?token=${encodeURIComponent(downloadToken)}`;
         let offsiteS3Status = false;
         let offsiteDriveStatus = null;
         try {

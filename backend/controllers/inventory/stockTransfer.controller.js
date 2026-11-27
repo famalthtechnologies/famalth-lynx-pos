@@ -301,11 +301,15 @@ const getOverallProgress = async (req, res) => {
 exports.getOverallProgress = getOverallProgress;
 const getIndividualOutletProgress = async (req, res) => {
     try {
-        const outletId = req.params.outlet_id || req.outlet?.id || req.user?.outlet_id;
+        const currentOutletId = Number(req.outlet?.id || req.user?.outlet_id || 0);
+        const outletId = Number(req.params.outlet_id || currentOutletId);
         const models = req.propertyDb.models;
         const outlet = await models.outlets.findByPk(outletId, { bypassOutletFilter: true });
         if (!outlet) {
             return res.status(404).json({ success: false, message: 'Outlet not found' });
+        }
+        if (currentOutletId && Number(outlet.id) !== currentOutletId && Number(outlet.parent_outlet_id) !== currentOutletId) {
+            return res.status(403).json({ success: false, message: 'Access denied: outlet is not linked to your current store' });
         }
         const outgoingRaw = await models.stock_transfer_headers.findAll({
             where: { source_outlet_id: outletId },
@@ -355,15 +359,24 @@ exports.getIndividualOutletProgress = getIndividualOutletProgress;
 const listTransfers = async (req, res) => {
     try {
         const { outlet_id, status } = req.query;
+        const currentOutletId = Number(req.outlet?.id || req.user?.outlet_id || 0);
         const models = req.propertyDb.models;
         const whereClause = {};
         if (status) {
             whereClause.status = status;
         }
-        if (outlet_id) {
+        let targetOutletId = currentOutletId;
+        if (outlet_id && Number(outlet_id) !== currentOutletId) {
+            const requestedOutlet = await models.outlets.findByPk(Number(outlet_id), { bypassOutletFilter: true });
+            if (!requestedOutlet || Number(requestedOutlet.parent_outlet_id) !== currentOutletId) {
+                return res.status(403).json({ success: false, message: 'Access denied for requested outlet' });
+            }
+            targetOutletId = Number(outlet_id);
+        }
+        if (targetOutletId) {
             whereClause[Op.or] = [
-                { source_outlet_id: outlet_id },
-                { destination_outlet_id: outlet_id }
+                { source_outlet_id: targetOutletId },
+                { destination_outlet_id: targetOutletId }
             ];
         }
         const transfersRaw = await models.stock_transfer_headers.findAll({
@@ -383,10 +396,14 @@ exports.listTransfers = listTransfers;
 const getTransferDetails = async (req, res) => {
     try {
         const transferId = req.params.id;
+        const currentOutletId = Number(req.outlet?.id || req.user?.outlet_id || 0);
         const models = req.propertyDb.models;
         const header = await models.stock_transfer_headers.findByPk(transferId, { bypassOutletFilter: true });
         if (!header) {
             return res.status(404).json({ success: false, message: 'Stock transfer not found' });
+        }
+        if (currentOutletId && Number(header.source_outlet_id) !== currentOutletId && Number(header.destination_outlet_id) !== currentOutletId) {
+            return res.status(403).json({ success: false, message: 'Access denied for this stock transfer' });
         }
         const items = await models.stock_transfer_items.findAll({
             where: { transfer_id: header.id },
@@ -452,6 +469,15 @@ const getOutletsHierarchy = async (req, res) => {
                 return true;
             return false;
         });
+        // Deduplicate allowed outlets strictly by ID
+        const seenAllowedIds = new Set();
+        const dedupedAllowedOutlets = allowedOutletsForSession.filter((o) => {
+            const id = Number(o.id);
+            if (!id || seenAllowedIds.has(id))
+                return false;
+            seenAllowedIds.add(id);
+            return true;
+        });
         const masterOutlets = outlets.filter((o) => o.is_master);
         let shareContactInfo = true;
         if (models.system_settings) {
@@ -468,7 +494,7 @@ const getOutletsHierarchy = async (req, res) => {
             data: {
                 current_outlet: currentOutlet,
                 master_outlet: masterOutlet,
-                all_outlets: allowedOutletsForSession,
+                all_outlets: dedupedAllowedOutlets,
                 master_outlets: masterOutlets,
                 child_outlets: childOutletsForCurrent,
                 linked_child_outlets: childOutletsForCurrent,

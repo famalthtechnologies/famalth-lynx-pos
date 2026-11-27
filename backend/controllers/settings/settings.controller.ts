@@ -64,7 +64,7 @@ const TRANSACTION_TABLES = [
     'milk_subscription_schemes',
     'milk_subscriptions',
 
-    // HRMS tables (dependent children first)
+    // HRMS Transactional tables (dependent children first; Master tables like hr_employees are PROTECTED)
     'hr_loan_transactions',
     'hr_loans',
     'hr_sales_commissions',
@@ -76,14 +76,7 @@ const TRANSACTION_TABLES = [
     'hr_attendance_punches',
     'hr_leave_balances',
     'hr_leave_applications',
-    'hr_employees',
-    'hr_pay_structure_components',
-    'hr_pay_structures',
-    'hr_salary_components',
-    'hr_leave_types',
-    'hr_shifts',
-    'hr_designations',
-    'hr_holidays',
+    'hr_penalties',
 
     // 11. Sales & Customer Advances tables
     'sales_items',
@@ -115,6 +108,18 @@ const TRANSACTION_TABLES = [
 
 const PROTECTED_TABLES = new Set([
     'schema_version',
+    'hr_employees',
+    'hr_designations',
+    'hr_shifts',
+    'hr_leave_types',
+    'hr_pay_structures',
+    'hr_pay_structure_components',
+    'hr_salary_components',
+    'hr_holidays',
+    'hr_offices',
+    'outlets',
+    'users',
+    'property_info',
 ]);
 
 const WIPE_TABLES = [...new Set(TRANSACTION_TABLES)].filter(
@@ -404,24 +409,29 @@ const PRESERVED_MODELS = new Set([
 
 exports.clearTransactionData = async (req, res) => {
     try {
-        let outletId = Number(
-            req.body?.outlet_id ||
-            req.body?.outletId ||
-            req.outlet_id ||
-            req.user?.outlet_id ||
-            req.headers['x-outlet-id'] ||
-            req.query?.outlet_id ||
-            0
-        );
+        const userRole = String(req.user?.role || '').toUpperCase();
+        const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+        const authOutletId = Number(req.user?.outlet_id || req.outlet_id || 0);
+        const authOutletCode = String(req.user?.outlet_code || req.outlet_code || '').trim();
 
-        let outletCode = String(
-            req.body?.outlet_code ||
-            req.body?.outletCode ||
-            req.outlet_code ||
-            req.user?.outlet_code ||
-            req.headers['x-outlet-code'] ||
-            ''
-        ).trim();
+        const reqBodyOutletId = Number(req.body?.outlet_id || req.body?.outletId || req.query?.outlet_id || 0);
+        const reqBodyOutletCode = String(req.body?.outlet_code || req.body?.outletCode || '').trim();
+
+        if (!isSuperAdmin && authOutletId && reqBodyOutletId && reqBodyOutletId !== authOutletId) {
+            return res.status(403).json({
+                success: false,
+                message: 'Cross-outlet purge denied: you can only manage data for your own outlet.'
+            });
+        }
+        if (!isSuperAdmin && authOutletCode && reqBodyOutletCode && reqBodyOutletCode.toLowerCase() !== authOutletCode.toLowerCase()) {
+            return res.status(403).json({
+                success: false,
+                message: 'Cross-outlet purge denied: you can only manage data for your own outlet.'
+            });
+        }
+
+        let outletId = isSuperAdmin ? (reqBodyOutletId || authOutletId) : authOutletId;
+        let outletCode = isSuperAdmin ? (reqBodyOutletCode || authOutletCode) : authOutletCode;
 
         if (outletCode) {
             try {
@@ -494,21 +504,34 @@ exports.clearTransactionData = async (req, res) => {
         }
 
         const createBackupFirst = req.body?.backup_first !== false;
+        const resetSettingsToDefault = req.body?.reset_settings_to_default === true || req.body?.resetSettingsToDefault === true;
         const recipientEmail = String(req.body?.recipient_email || req.user?.email || '').trim();
 
         const result = await DataRetentionService.executeRetentionPurge(req.propertyDb, {
             outletId,
             outletCode,
-            allOutlets: req.body?.allOutlets === true || req.body?.all_outlets === true,
+            allOutlets: false,
             retentionType,
             olderThanYears,
             startDate,
             endDate,
             modules,
             createBackupFirst,
+            resetSettingsToDefault,
             recipientEmail: recipientEmail || undefined,
             req,
         });
+
+        try {
+            // Also release any locked hardware device bindings on employees so new punches work cleanly
+            const { hr_employees } = req.propertyDb.models;
+            if (hr_employees) {
+                await hr_employees.update(
+                    { bound_device_id: null, bound_device_info: null },
+                    { where: { outlet_id: outletId } }
+                );
+            }
+        } catch (_) {}
 
         try {
             await audit.log(req, 'CLEAR_TRANSACTION_DATA', {

@@ -784,6 +784,9 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
         _hasMoreMenu = hasMore;
       });
       _applyFilter();
+      if (filteredItems.length < 12 && hasMore && !_isLoadingMoreMenu) {
+        Future.microtask(() => _loadMoreMenuItems());
+      }
     } catch (e) {
       debugPrint('Error loading items: $e');
     } finally {
@@ -1469,6 +1472,13 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
           return;
         }
 
+        final String ncRemarks = widget.isNcOrder
+            ? 'NC: ${widget.ncDepartment ?? "Complimentary"}${widget.ncGuestName?.isNotEmpty == true ? " (${widget.ncGuestName})" : ""}'
+            : (widget.isTakeaway ? 'Takeaway Order' : 'App Order');
+        final String? ncCustomer = widget.isNcOrder
+            ? (widget.ncGuestName?.isNotEmpty == true ? widget.ncGuestName : widget.ncDepartment)
+            : null;
+
         final kotData = {
           'table_id': widget.isTakeaway ? null : widget.table['id'],
           'service_type': widget.isTakeaway ? 'Takeaway' : 'Dine In',
@@ -1477,7 +1487,8 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
           'status': 'p',
           'waiter_id': widget.table['waiter_id'] ?? 1,
           'captain_id': widget.table['captain_id'] ?? 1,
-          'remarks': widget.isTakeaway ? 'Takeaway Order' : 'App Order',
+          'remarks': ncRemarks,
+          if (ncCustomer != null && ncCustomer.isNotEmpty) 'customer_name': ncCustomer,
           'items': addedItems,
         };
 
@@ -1884,17 +1895,26 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
                                           return Column(
                                             children: [
                                               Expanded(
-                                                child: GridView.builder(
-                                                  controller: _menuGridScrollController,
-                                                  padding: const EdgeInsets.all(12),
-                                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                                    crossAxisCount: crossAxisCount,
-                                                    mainAxisSpacing: spacing,
-                                                    crossAxisSpacing: spacing,
-                                                    childAspectRatio: childAspectRatio,
-                                                  ),
-                                            itemCount: filteredItems.length,
-                                            itemBuilder: (context, idx) {
+                                                child: NotificationListener<ScrollNotification>(
+                                                  onNotification: (scrollInfo) {
+                                                    if (scrollInfo.metrics.pixels >= scrollInfo.metrics.maxScrollExtent - 250 &&
+                                                        !_isLoadingMoreMenu &&
+                                                        _hasMoreMenu) {
+                                                      _loadMoreMenuItems();
+                                                    }
+                                                    return false;
+                                                  },
+                                                  child: GridView.builder(
+                                                    controller: _menuGridScrollController,
+                                                    padding: const EdgeInsets.all(12),
+                                                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                                      crossAxisCount: crossAxisCount,
+                                                      mainAxisSpacing: spacing,
+                                                      crossAxisSpacing: spacing,
+                                                      childAspectRatio: childAspectRatio,
+                                                    ),
+                                              itemCount: filteredItems.length,
+                                              itemBuilder: (context, idx) {
                                               final item = filteredItems[idx];
                                               final bool isStockable = item['stockable'] == true ||
                                                   item['stockable'] == 1 ||
@@ -2175,7 +2195,8 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
                                             },
                                           ),
                                         ),
-                                        if (_isLoadingMoreMenu)
+                                      ),
+                                      if (_isLoadingMoreMenu)
                                           Container(
                                             padding: const EdgeInsets.symmetric(vertical: 8),
                                             color: const Color(0xFFF1F5F9),

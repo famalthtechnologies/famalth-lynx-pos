@@ -114,6 +114,50 @@ const createChallan = async (req, res) => {
             e_way_bill_no: e_way_bill_no || null,
             destination_address: destination_address || null
         }, { transaction: t });
+        // Auto-save/update customer in centralized customer database if phone is provided (no duplicates)
+        if (customer_phone && customer_phone.trim().length > 0 && req.propertyDb.models.customers) {
+            try {
+                const cleanPhone = customer_phone.toString().trim();
+                const normDigits = cleanPhone.replace(/\D/g, '');
+                const last10 = normDigits.length >= 10 ? normDigits.slice(-10) : normDigits;
+                const cleanName = (customer_name || '').toString().trim() || 'Retail Customer';
+                const cleanAddress = (destination_address || '').toString().trim() || null;
+                const existingCust = await req.propertyDb.models.customers.findOne({
+                    where: last10.length >= 7 ? {
+                        [sequelize_1.Op.or]: [
+                            { customer_phone: cleanPhone },
+                            { customer_phone: { [sequelize_1.Op.like]: `%${last10}` } }
+                        ]
+                    } : {
+                        customer_phone: cleanPhone
+                    },
+                    transaction: t
+                });
+                if (existingCust) {
+                    const updateData = {};
+                    if ((!existingCust.customer_name || existingCust.customer_name === 'Retail Customer') && cleanName && cleanName !== 'Retail Customer') {
+                        updateData.customer_name = cleanName;
+                    }
+                    if (!existingCust.customer_address && cleanAddress) {
+                        updateData.customer_address = cleanAddress;
+                    }
+                    if (Object.keys(updateData).length > 0) {
+                        await existingCust.update(updateData, { transaction: t });
+                    }
+                }
+                else {
+                    await req.propertyDb.models.customers.create({
+                        outlet_id,
+                        customer_name: cleanName,
+                        customer_phone: cleanPhone,
+                        customer_address: cleanAddress
+                    }, { transaction: t });
+                }
+            }
+            catch (custErr) {
+                console.warn('Auto customer save during challan creation warning:', custErr.message);
+            }
+        }
         // Save items and write to Stock Ledger
         for (const item of itemsToCreate) {
             await req.propertyDb.models.delivery_challan_items.create({

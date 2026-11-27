@@ -93,7 +93,19 @@ class _RestaurantAnalyticsReportsScreenState
 
   Widget _buildOutletScopeSelector() {
     final outlets = (_hierarchyData?['all_outlets'] as List?) ?? [];
-    if (outlets.length <= 1) return const SizedBox.shrink();
+    final seenOutletIds = <int>{};
+    final uniqueOutlets = <Map<String, dynamic>>[];
+    for (final raw in outlets) {
+      if (raw is Map) {
+        final m = Map<String, dynamic>.from(raw);
+        final id = int.tryParse('${m['id']}');
+        if (id != null && seenOutletIds.add(id)) {
+          uniqueOutlets.add(m);
+        }
+      }
+    }
+
+    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
 
     return Card(
       elevation: 0,
@@ -112,13 +124,15 @@ class _RestaurantAnalyticsReportsScreenState
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<int?>(
                   isExpanded: true,
-                  value: _selectedOutletId,
+                  value: (_selectedOutletId == -1 || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
+                      ? _selectedOutletId
+                      : -1,
                   items: [
                     const DropdownMenuItem<int?>(
                       value: -1,
                       child: Text('🌐 All Linked Outlets (Combined Restaurant Analytics)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     ),
-                    ...outlets.map<DropdownMenuItem<int?>>((o) {
+                    ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
                       return DropdownMenuItem<int?>(
                         value: o['id'],
                         child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
@@ -474,7 +488,25 @@ class _RestaurantAnalyticsReportsScreenState
         if (kot['table'] is Map && (kot['table']['table_name'] ?? '').toString().trim().isNotEmpty) {
           tableName = kot['table']['table_name'].toString().trim();
         }
-        final String guest = (kot['customer_name'] ?? (tableName.isNotEmpty ? 'Table $tableName' : 'Management NC')).toString();
+
+        final String rawRemarks = (kot['remarks'] ?? kot['notes'] ?? '').toString().trim();
+        final String rawCustomer = (kot['customer_name'] ?? kot['guest_name'] ?? kot['nc_guest_name'] ?? '').toString().trim();
+        final String rawDept = (kot['nc_department'] ?? kot['department'] ?? '').toString().trim();
+
+        String beneficiary = '';
+        if (rawCustomer.isNotEmpty && rawDept.isNotEmpty) {
+          beneficiary = '$rawCustomer ($rawDept)';
+        } else if (rawCustomer.isNotEmpty) {
+          beneficiary = rawCustomer;
+        } else if (rawDept.isNotEmpty) {
+          beneficiary = rawDept;
+        } else if (rawRemarks.isNotEmpty) {
+          beneficiary = rawRemarks;
+        } else if (tableName.isNotEmpty) {
+          beneficiary = 'Table $tableName';
+        } else {
+          beneficiary = 'Management NC';
+        }
 
         double ncTotal = double.tryParse((kot['total_amount'] ?? kot['net_amount'] ?? kot['subtotal_amount'] ?? 0).toString()) ?? 0.0;
         double ncQty = 0;
@@ -492,10 +524,12 @@ class _RestaurantAnalyticsReportsScreenState
             ? DateFormat('dd-MM-yyyy hh:mm a').format(DateTime.parse(rawDate.toString()).toLocal())
             : 'N/A';
 
+        final groupDisplay = beneficiary.isNotEmpty ? '$beneficiary • $dateStr' : dateStr;
+
         list.add(_AggRow(
           name: 'KOT $kotNo',
-          group: dateStr,
-          code: guest,
+          group: groupDisplay,
+          code: beneficiary,
           amount: ncTotal,
           count: 1,
           qty: ncQty,
@@ -510,10 +544,12 @@ class _RestaurantAnalyticsReportsScreenState
           sale.notes.toLowerCase().contains('complimentary');
 
       if (isSaleNc && !seenIds.contains(sale.saleNo)) {
+        final cust = sale.customerName.isNotEmpty ? sale.customerName : (sale.notes.isNotEmpty ? sale.notes : 'Walk-in');
+        final saleDateStr = DateFormat('dd-MM-yyyy hh:mm a').format(sale.saleDate);
         list.add(_AggRow(
           name: sale.saleNo,
-          group: DateFormat('dd-MM-yyyy hh:mm a').format(sale.saleDate),
-          code: sale.customerName.isEmpty ? 'Walk-in' : sale.customerName,
+          group: '$cust • $saleDateStr',
+          code: cust,
           amount: sale.netAmount,
           count: 1,
           qty: sale.totalQty,

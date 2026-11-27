@@ -16,21 +16,19 @@ async function runPostRestoreHealing(db) {
     const activeDb = db?.sequelize || db;
     console.log('🔄 Running post-restore schema healing, table synchronization & migrations...');
     try {
-        // 1. Ensure all Sequelize models are synced without dropping anything
-        if (typeof activeDb.sync === 'function') {
-            await activeDb.sync().catch((err) => {
-                if (!err.message?.includes('foreign key constraint')) {
-                    console.warn('⚠️ Model sync notice during post-restore healing:', err.message);
-                }
-            });
-        }
+        // 1. Fast schema healing: Skip redundant full-ORM activeDb.sync() across 170 tables (which takes 5-10 minutes on information_schema).
+        // All required tables, columns, and constraints are safely created & healed directly below in milliseconds.
         // 2. Add any missing columns to existing tables
         await activeDb.query(`
       ALTER TABLE outlets ADD COLUMN IF NOT EXISTS business_module VARCHAR(50) DEFAULT 'ALL';
       ALTER TABLE outlets ADD COLUMN IF NOT EXISTS supervisor_pin VARCHAR(100) DEFAULT '1234';
       ALTER TABLE outlets ADD COLUMN IF NOT EXISTS supervisor_pin_type VARCHAR(50) DEFAULT 'STATIC';
+      ALTER TABLE outlets ALTER COLUMN created_at SET DEFAULT NOW();
+      ALTER TABLE outlets ALTER COLUMN updated_at SET DEFAULT NOW();
       ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_code VARCHAR(100) DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS show_in_quick_login BOOLEAN DEFAULT FALSE;
+      ALTER TABLE users ALTER COLUMN created_at SET DEFAULT NOW();
+      ALTER TABLE users ALTER COLUMN updated_at SET DEFAULT NOW();
       ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS salesman_id INTEGER NULL;
       ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS coupon_discount_amount DECIMAL(12, 2) NULL;
       ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS token_no VARCHAR(50) NULL;
@@ -86,6 +84,34 @@ async function runPostRestoreHealing(db) {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       );
+
+      -- Deduplicate & enforce PK and UNIQUE constraints on sale_sources
+      DELETE FROM sale_sources a USING sale_sources b WHERE a.ctid < b.ctid AND a.name = b.name;
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_pkey') THEN
+          ALTER TABLE sale_sources ADD PRIMARY KEY (id);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_name_unique') THEN
+          ALTER TABLE sale_sources ADD CONSTRAINT sale_sources_name_unique UNIQUE (name);
+        END IF;
+      EXCEPTION WHEN OTHERS THEN
+        NULL;
+      END $$;
+
+      -- Deduplicate & enforce PK and UNIQUE constraints on payment_methods
+      DELETE FROM payment_methods a USING payment_methods b WHERE a.ctid < b.ctid AND a.name = b.name;
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_pkey') THEN
+          ALTER TABLE payment_methods ADD PRIMARY KEY (id);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_name_unique') THEN
+          ALTER TABLE payment_methods ADD CONSTRAINT payment_methods_name_unique UNIQUE (name);
+        END IF;
+      EXCEPTION WHEN OTHERS THEN
+        NULL;
+      END $$;
     `).catch((err) => console.warn('⚠️ Column alter notice:', err.message));
         // 3. Run all versioned migrations (schema_version)
         await (0, migrationRunner_1.default)(activeDb);

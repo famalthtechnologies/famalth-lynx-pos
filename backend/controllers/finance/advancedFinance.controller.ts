@@ -2987,15 +2987,14 @@ exports.getCustomerLedger = async (req, res) => {
 
             const sameDateRepaymentTotal = sameDateRepayments.reduce((sum, p) => sum + toAmount(p.amount), 0);
             const isSettled = !isCreditSale ? balDue <= 0.01 : (repaymentTotal >= netAmount - 0.01 || (balDue <= 0.01 && repaymentTotal > 0.009));
+            const nonRepaymentPaid = Math.max(0, netAmount - balDue - repaymentTotal);
             let sameDateCredit = 0;
             if (String(sale.payment_mode || '').toUpperCase() === 'SUBSCRIPTION') {
                 sameDateCredit = netAmount;
             } else if (isCreditSale) {
                 sameDateCredit = Math.min(netAmount, sameDateRepaymentTotal);
-            } else if (isSettled) {
-                sameDateCredit = netAmount;
             } else {
-                sameDateCredit = Math.min(netAmount, Math.max(0, netAmount - balDue));
+                sameDateCredit = Math.min(netAmount, nonRepaymentPaid + sameDateRepaymentTotal);
             }
 
             const advanceRepayments = (sale.repayments || []).filter((p: any) => String(p.payment_mode || '').toUpperCase() === 'ADVANCE');
@@ -3584,7 +3583,30 @@ exports.getRecurringExpenses = async (req, res) => {
             where: { outlet_id },
             order: [['id', 'DESC']]
         });
-        res.json({ success: true, data: items });
+
+        // Count completed runs from expenses table (invoice_ref_no = REC-EXP-<id>-<YYYYMMDD>)
+        const runCounts = new Map<number, number>();
+        try {
+            const [expRows] = await req.propertyDb.query(
+                `SELECT invoice_ref_no FROM expenses WHERE outlet_id = :outlet_id AND invoice_ref_no LIKE 'REC-EXP-%'`,
+                { replacements: { outlet_id } }
+            );
+            for (const row of expRows || []) {
+                const match = /^REC-EXP-(\d+)-/.exec(String(row.invoice_ref_no || ''));
+                if (match) {
+                    const recId = Number(match[1]);
+                    runCounts.set(recId, (runCounts.get(recId) || 0) + 1);
+                }
+            }
+        } catch (_) {}
+
+        const enriched = items.map((it: any) => {
+            const json = it.toJSON ? it.toJSON() : { ...it };
+            json.completed_runs = runCounts.get(Number(json.id)) || 0;
+            return json;
+        });
+
+        res.json({ success: true, data: enriched });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
     }
@@ -3651,6 +3673,16 @@ exports.deleteRecurringExpense = async (req, res) => {
         const { id } = req.params;
         await req.propertyDb.models.recurring_expenses.destroy({ where: { id, outlet_id } });
         res.json({ success: true, message: 'Deleted successfully' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+};
+
+exports.runDueRecurringExpenses = async (req, res) => {
+    try {
+        const { processRecurringExpenses } = require('../../jobs/recurringExpensesJob');
+        await processRecurringExpenses(req.propertyDb);
+        res.json({ success: true, message: 'Due recurring expenses processed and debited in ledger successfully!' });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
     }

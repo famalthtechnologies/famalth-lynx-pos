@@ -11,6 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../core/auth/token_storage.dart';
+import '../../core/config/app_config.dart';
+import '../dashboard/server_config_screen.dart';
+import 'employee_app_splash_screen.dart';
 // import currency service
 
 class EmployeePortalScreen extends StatefulWidget {
@@ -47,6 +50,22 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
   String? _boundDeviceId;
   String? _boundDeviceInfo;
   int _selectedNavIndex = 0;
+
+  List<dynamic> _deduplicateLeaveBalances(List<dynamic> raw) {
+    final seen = <String>{};
+    final unique = <dynamic>[];
+    for (final item in raw) {
+      if (item is Map) {
+        final name = (item['name'] ?? item['leave_type_name'] ?? 'Leave').toString().trim().toLowerCase();
+        final id = (item['leave_type_id'] ?? item['id'] ?? '').toString();
+        final key = name.isNotEmpty ? name : id;
+        if (key.isNotEmpty && seen.contains(key)) continue;
+        if (key.isNotEmpty) seen.add(key);
+      }
+      unique.add(item);
+    }
+    return unique;
+  }
 
   // GPS Location State
   Position? _currentPosition;
@@ -93,7 +112,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
               _officeData = res['office'] ?? res['employee']?['office'];
               _shiftData = res['shift'] ?? res['employee']?['shift'];
               _todayAttendance = res['today_attendance'] ?? res['today_punch'];
-              _leaveBalances = res['leave_balances'] ?? [];
+              _leaveBalances = _deduplicateLeaveBalances(res['leave_balances'] ?? []);
               _myLeaves = res['my_leaves'] ?? [];
               _stats = res['stats'] ?? res['month_stats'] ?? {};
               _recentPunches = res['recent_punches'] ?? [];
@@ -170,7 +189,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
           _officeData = res['office'] ?? res['employee']?['office'] ?? _officeData;
           _shiftData = res['shift'] ?? res['employee']?['shift'] ?? _shiftData;
           _todayAttendance = res['today_attendance'] ?? res['today_punch'];
-          _leaveBalances = res['leave_balances'] ?? [];
+          _leaveBalances = _deduplicateLeaveBalances(res['leave_balances'] ?? []);
           _myLeaves = res['my_leaves'] ?? [];
           _stats = res['stats'] ?? res['month_stats'] ?? {};
           _recentPunches = res['recent_punches'] ?? [];
@@ -295,6 +314,9 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
   }
 
   Future<void> _markPunch(String punchType) async {
+    if (_employeeData == null) {
+      await _loadProfileData();
+    }
     if (_currentPosition == null) {
       await _refreshCurrentGps();
       if (_currentPosition == null) {
@@ -316,6 +338,8 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
         'device_id': devId,
         'device_info': devInfo,
         'timestamp': DateTime.now().toIso8601String(),
+        if (_employeeData != null && _employeeData!['id'] != null && _employeeData!['id'] > 0)
+          'employee_id': _employeeData!['id'],
       };
 
       final res = await ApiClient.post(ApiEndpoints.hrmsEmployeePunch, payload);
@@ -665,13 +689,10 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
     bool isSubmitting = false;
 
     int calculateDays(DateTime s, DateTime e) {
-      int count = 0;
-      for (DateTime d = s; !d.isAfter(e); d = d.add(const Duration(days: 1))) {
-        if (d.weekday != DateTime.saturday && d.weekday != DateTime.sunday) {
-          count++;
-        }
-      }
-      return count == 0 ? 1 : count;
+      final startDay = DateTime(s.year, s.month, s.day);
+      final endDay = DateTime(e.year, e.month, e.day);
+      if (endDay.isBefore(startDay)) return 1;
+      return endDay.difference(startDay).inDays + 1;
     }
 
     await showDialog(
@@ -1287,6 +1308,106 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
       final daysAbsent = slip['days_absent'] ?? 0;
       final daysLeave = slip['days_on_leave'] ?? 0;
 
+      final Map<String, dynamic> breakdown = Map<String, dynamic>.from(slip['components_breakdown'] ?? {});
+      
+      final List<Map<String, dynamic>> earningsList = [];
+      earningsList.add({'name': 'Earned Base Salary', 'amount': prorated});
+      breakdown.forEach((key, val) {
+        if (key == 'attendance_analytics' || key == 'payment_status' || key == 'payment_method') return;
+        final kLower = key.toLowerCase();
+        final amt = double.tryParse(val.toString()) ?? 0.0;
+        if (amt > 0 && !(kLower.contains('deduct') || kLower.contains('pf') || kLower.contains('esi') || 
+            kLower.contains('tds') || kLower.contains('tcs') || kLower.contains('tax') || 
+            kLower.contains('shortage') || kLower.contains('penalty') || kLower.contains('loan') || 
+            kLower.contains('fine') || kLower.contains('loss') || kLower.contains('basic'))) {
+          earningsList.add({'name': key, 'amount': amt});
+        }
+      });
+      if (bonuses > 0 && !earningsList.any((e) => e['name'].toString().toLowerCase().contains('bonus'))) {
+        earningsList.add({'name': 'Bonuses / Incentives', 'amount': bonuses});
+      }
+      if (otPay > 0) earningsList.add({'name': 'Overtime Pay', 'amount': otPay});
+      if (commission > 0) earningsList.add({'name': 'Sales Commission', 'amount': commission});
+
+      final List<Map<String, dynamic>> deductionsList = [];
+      double accountedDeductions = 0.0;
+      breakdown.forEach((key, val) {
+        if (key == 'attendance_analytics' || key == 'payment_status' || key == 'payment_method') return;
+        final kLower = key.toLowerCase();
+        final amt = double.tryParse(val.toString()) ?? 0.0;
+        if (amt > 0 && (kLower.contains('deduct') || kLower.contains('pf') || kLower.contains('esi') || 
+            kLower.contains('tds') || kLower.contains('tcs') || kLower.contains('tax') || 
+            kLower.contains('shortage') || kLower.contains('penalty') || kLower.contains('loan') || 
+            kLower.contains('fine') || kLower.contains('loss'))) {
+          deductionsList.add({'name': key, 'amount': amt});
+          accountedDeductions += amt;
+        }
+      });
+
+      if (loanEmi > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('loan'))) {
+        deductionsList.add({'name': 'Loan / Advance EMI', 'amount': loanEmi});
+        accountedDeductions += loanEmi;
+      }
+      if (shortage > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('shortage') || d['name'].toString().toLowerCase().contains('penalty'))) {
+        deductionsList.add({'name': 'Shortage / Penalties', 'amount': shortage});
+        accountedDeductions += shortage;
+      }
+      if (statDeduct > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('statutory') || d['name'].toString().toLowerCase().contains('pf') || d['name'].toString().toLowerCase().contains('tax'))) {
+        deductionsList.add({'name': 'Statutory (PF/ESI/TDS)', 'amount': statDeduct});
+        accountedDeductions += statDeduct;
+      }
+      final remainingUnaccounted = totalDeduct - accountedDeductions;
+      if (remainingUnaccounted > 0.5) {
+        deductionsList.add({'name': 'Hours Shortage / Unpaid Adjustment', 'amount': remainingUnaccounted});
+      }
+      if (deductionsList.isEmpty) {
+        deductionsList.add({'name': 'No Deductions', 'amount': 0.0});
+      }
+
+      final maxRows = earningsList.length > deductionsList.length ? earningsList.length : deductionsList.length;
+      final List<pw.TableRow> tableRows = [];
+      tableRows.add(
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+          children: [
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('EARNINGS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('DEDUCTIONS & ADJUSTMENTS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+          ],
+        ),
+      );
+
+      for (int i = 0; i < maxRows; i++) {
+        final eName = i < earningsList.length ? earningsList[i]['name'].toString() : '';
+        final eAmt = i < earningsList.length ? (earningsList[i]['amount'] as double).toStringAsFixed(2) : '';
+        final dName = i < deductionsList.length ? deductionsList[i]['name'].toString() : '';
+        final dAmt = i < deductionsList.length ? (deductionsList[i]['amount'] as double).toStringAsFixed(2) : '';
+
+        tableRows.add(
+          pw.TableRow(
+            children: [
+              pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(eName, style: const pw.TextStyle(fontSize: 9))),
+              pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(eAmt, textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+              pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(dName, style: const pw.TextStyle(fontSize: 9))),
+              pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(dAmt, textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+            ],
+          ),
+        );
+      }
+
+      tableRows.add(
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+          children: [
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Gross Earnings', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(grossPay.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Total Deductions', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(totalDeduct.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+          ],
+        ),
+      );
+
       pdfDoc.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.a4,
@@ -1332,50 +1453,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                   pw.SizedBox(height: 14),
                   pw.Table(
                     border: pw.TableBorder.all(color: PdfColors.grey400),
-                    children: [
-                      pw.TableRow(
-                        decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                        children: [
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('EARNINGS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('DEDUCTIONS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                        ],
-                      ),
-                      pw.TableRow(
-                        children: [
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Earned Base Salary', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(prorated.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Statutory (PF/ESI/TDS)', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(statDeduct.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                        ],
-                      ),
-                      pw.TableRow(
-                        children: [
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Bonuses / Incentives', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(bonuses.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Loan / Advance EMI', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(loanEmi.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                        ],
-                      ),
-                      pw.TableRow(
-                        children: [
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Overtime / Commission', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text((otPay + commission).toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Shortage / Penalties', style: const pw.TextStyle(fontSize: 9))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(shortage.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
-                        ],
-                      ),
-                      pw.TableRow(
-                        decoration: const pw.BoxDecoration(color: PdfColors.grey100),
-                        children: [
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Gross Earnings', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(grossPay.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Total Deductions', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                          pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(totalDeduct.toStringAsFixed(2), textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-                        ],
-                      ),
-                    ],
+                    children: tableRows,
                   ),
                   pw.SizedBox(height: 16),
                   pw.Container(
@@ -1420,6 +1498,41 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
     final daysPresent = slip['days_present'] ?? 0;
     final daysAbsent = slip['days_absent'] ?? 0;
     final daysLeave = slip['days_on_leave'] ?? 0;
+
+    final statDeduct = double.tryParse(slip['statutory_deductions']?.toString() ?? '0') ?? 0.0;
+    final loanEmi = double.tryParse(slip['loan_emi']?.toString() ?? '0') ?? 0.0;
+    final shortage = double.tryParse(slip['shortage_penalties']?.toString() ?? '0') ?? 0.0;
+    final Map<String, dynamic> breakdown = Map<String, dynamic>.from(slip['components_breakdown'] ?? {});
+    final List<Map<String, dynamic>> deductionsList = [];
+    double accounted = 0.0;
+    breakdown.forEach((key, val) {
+      if (key == 'attendance_analytics' || key == 'payment_status' || key == 'payment_method') return;
+      final kLower = key.toLowerCase();
+      final amt = double.tryParse(val.toString()) ?? 0.0;
+      if (amt > 0 && (kLower.contains('deduct') || kLower.contains('pf') || kLower.contains('esi') || 
+          kLower.contains('tds') || kLower.contains('tcs') || kLower.contains('tax') || 
+          kLower.contains('shortage') || kLower.contains('penalty') || kLower.contains('loan') || 
+          kLower.contains('fine') || kLower.contains('loss'))) {
+        deductionsList.add({'name': key, 'amount': amt});
+        accounted += amt;
+      }
+    });
+    if (loanEmi > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('loan'))) {
+      deductionsList.add({'name': 'Loan / Advance EMI', 'amount': loanEmi});
+      accounted += loanEmi;
+    }
+    if (shortage > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('shortage') || d['name'].toString().toLowerCase().contains('penalty'))) {
+      deductionsList.add({'name': 'Shortage / Penalties', 'amount': shortage});
+      accounted += shortage;
+    }
+    if (statDeduct > 0 && !deductionsList.any((d) => d['name'].toString().toLowerCase().contains('statutory') || d['name'].toString().toLowerCase().contains('pf') || d['name'].toString().toLowerCase().contains('tax'))) {
+      deductionsList.add({'name': 'Statutory (PF/ESI/TDS)', 'amount': statDeduct});
+      accounted += statDeduct;
+    }
+    final remainingUnacc = deductions - accounted;
+    if (remainingUnacc > 0.5) {
+      deductionsList.add({'name': 'Hours Shortage / Unpaid Adjustment', 'amount': remainingUnacc});
+    }
 
     showModalBottomSheet(
       context: context,
@@ -1515,6 +1628,30 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                         _infoRow('Gross Earnings:', '₹${gross.toStringAsFixed(2)}', valColor: primaryNavy),
                         const Divider(height: 16),
                         _infoRow('Total Deductions:', '₹${deductions.toStringAsFixed(2)}', valColor: dangerRed),
+                        if (deductionsList.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(8)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Deduction Breakdown:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF991B1B))),
+                                const SizedBox(height: 4),
+                                ...deductionsList.map((d) => Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 2),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text('• ${d['name']}', style: const TextStyle(fontSize: 11, color: Color(0xFF7F1D1D))),
+                                      Text('₹${(d['amount'] as double).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF7F1D1D))),
+                                    ],
+                                  ),
+                                )),
+                              ],
+                            ),
+                          ),
+                        ],
                         const Divider(height: 16),
                         _infoRow('Net Payable Amount:', '₹${net.toStringAsFixed(2)}', valColor: successGreen),
                       ],
@@ -1633,6 +1770,21 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
           ],
         ),
         actions: [
+          if (!_isLoggedIn)
+            IconButton(
+              icon: const Icon(Icons.dns_outlined, color: accentIndigo),
+              tooltip: 'Server Connection Settings',
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ServerConfigScreen(
+                      nextScreen: EmployeeAppSplashScreen(),
+                    ),
+                  ),
+                );
+              },
+            ),
           if (_isLoggedIn) ...[
             IconButton(
               icon: const Icon(Icons.refresh_rounded, color: accentIndigo),
@@ -1802,6 +1954,41 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : const Text('Login to Employee App', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
               ),
+              const SizedBox(height: 14),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ServerConfigScreen(
+                        nextScreen: EmployeeAppSplashScreen(),
+                      ),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.dns_outlined, size: 14, color: Color(0xFF64748B)),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Server: ${AppConfig.baseUrl} (Tap to change)',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                            decoration: TextDecoration.underline,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -1833,8 +2020,8 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
     final empName = _employeeData?['full_name'] ?? 'Employee';
     final empCode = _employeeData?['employee_code'] ?? '';
     final desig = _employeeData?['designation']?['name'] ?? _employeeData?['designation_name'] ?? 'Staff Member';
-    final officeName = _officeData?['office_name'] ?? 'Head Office';
-    final officeCode = _officeData?['office_code'] ?? 'HO-01';
+    final officeName = _officeData?['office_name'] ?? _employeeData?['outlet']?['outlet_name'] ?? _employeeData?['outlet_name'] ?? 'Main Office';
+    final officeCode = _officeData?['office_code'] ?? _employeeData?['outlet']?['outlet_code'] ?? _employeeData?['outlet_code'] ?? 'HO-01';
     final hasDeviceLock = (_boundDeviceId != null && _boundDeviceId!.isNotEmpty);
 
     return Container(
@@ -2340,7 +2527,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                       chipBg = const Color(0xFFDCFCE7);
                       chipColor = const Color(0xFF16A34A);
                       chipIcon = Icons.check_circle_rounded;
-                      statusLabel = 'Approved (Auto-Logged)';
+                      statusLabel = 'Approved';
                     } else if (status.toLowerCase() == 'rejected') {
                       chipBg = const Color(0xFFFEE2E2);
                       chipColor = const Color(0xFFDC2626);
@@ -2738,8 +2925,8 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                   )
                 else
                   ..._salaryRevisions.map((rev) {
-                    final oldSal = double.tryParse((rev['previous_salary'] ?? rev['current_salary'] ?? 0).toString()) ?? 0;
-                    final newSal = double.tryParse((rev['revised_salary'] ?? rev['requested_salary'] ?? 0).toString()) ?? 0;
+                    final oldSal = double.tryParse((rev['previous_salary'] ?? rev['old_salary'] ?? rev['current_salary'] ?? 0).toString()) ?? 0;
+                    final newSal = double.tryParse((rev['new_salary'] ?? rev['revised_salary'] ?? rev['requested_salary'] ?? 0).toString()) ?? 0;
                     final effDate = rev['effective_date'] ?? '';
                     final status = (rev['status'] ?? 'Pending').toString();
                     final reason = rev['notes'] ?? rev['reason'] ?? '';

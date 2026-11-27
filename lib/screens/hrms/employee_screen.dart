@@ -25,11 +25,27 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
   List<Map<String, dynamic>> _shifts = [];
   List<Map<String, dynamic>> _payStructures = [];
   List<Map<String, dynamic>> _offices = [];
+  List<Map<String, dynamic>> _departments = [];
 
   @override
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  static List<Map<String, dynamic>> _deduplicateMasterList(List<Map<String, dynamic>> list, {String nameKey = 'name', String? codeKey}) {
+    final seen = <String>{};
+    final result = <Map<String, dynamic>>[];
+    for (final item in list) {
+      final id = item['id']?.toString() ?? '';
+      final code = codeKey != null ? (item[codeKey] ?? '').toString().trim().toLowerCase() : '';
+      final name = (item[nameKey] ?? item['name'] ?? item['title'] ?? item['office_name'] ?? '').toString().trim().toLowerCase();
+      final key = code.isNotEmpty ? '$code--$name' : (name.isNotEmpty ? name : id);
+      if (key.isNotEmpty && seen.contains(key)) continue;
+      if (key.isNotEmpty) seen.add(key);
+      result.add(item);
+    }
+    return result;
   }
 
   Future<void> _loadAll() async {
@@ -41,13 +57,15 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
         ApiClient.get(ApiEndpoints.hrmsShifts),
         ApiClient.get(ApiEndpoints.hrmsPayStructures),
         ApiClient.get('/api/hrms/offices'),
+        ApiClient.get(ApiEndpoints.hrmsDepartments),
       ]);
       setState(() {
         _employees = List<Map<String, dynamic>>.from(results[0]['data'] ?? []);
-        _designations = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
-        _shifts = List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
-        _payStructures = List<Map<String, dynamic>>.from(results[3]['data'] ?? []);
-        _offices = List<Map<String, dynamic>>.from(results[4]['data'] ?? []);
+        _designations = _deduplicateMasterList(List<Map<String, dynamic>>.from(results[1]['data'] ?? []), nameKey: 'name');
+        _shifts = _deduplicateMasterList(List<Map<String, dynamic>>.from(results[2]['data'] ?? []), nameKey: 'name');
+        _payStructures = _deduplicateMasterList(List<Map<String, dynamic>>.from(results[3]['data'] ?? []), nameKey: 'name');
+        _offices = _deduplicateMasterList(List<Map<String, dynamic>>.from(results[4]['data'] ?? []), nameKey: 'office_name', codeKey: 'office_code');
+        _departments = _deduplicateMasterList(List<Map<String, dynamic>>.from(results[5]['data'] ?? []), nameKey: 'department_name', codeKey: 'department_code');
       });
     } catch (e) {
       // show empty list on error
@@ -240,6 +258,19 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
     final officeName = emp['office'] != null
         ? (emp['office'] is Map ? (emp['office']['office_name'] ?? emp['office']['office_code'] ?? '') : emp['office'].toString())
         : (emp['office_name'] ?? '');
+
+    String departmentStr = '';
+    if (emp['departmentRef'] != null && emp['departmentRef'] is Map) {
+      departmentStr = (emp['departmentRef']['department_name'] ?? '').toString();
+    } else if (emp['department'] != null) {
+      departmentStr = emp['department'].toString();
+    } else if (emp['department_id'] != null) {
+      final deptId = emp['department_id'];
+      final found = _departments.firstWhere((d) => d['id'].toString() == deptId.toString(), orElse: () => {});
+      if (found.isNotEmpty) {
+        departmentStr = (found['department_name'] ?? found['name'] ?? '').toString();
+      }
+    }
     
     String shiftStr = '';
     if (emp['shift'] != null) {
@@ -349,6 +380,20 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
                           ),
                           const SizedBox(width: 6),
                         ],
+                        if (departmentStr.isNotEmpty) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                                color: const Color(0xFFF5F3FF),
+                                borderRadius: BorderRadius.circular(4)),
+                            child: Text('🏢 $departmentStr',
+                                style: const TextStyle(
+                                    color: Color(0xFF7C3AED),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
                         if (approver1 != null)
                           _buildLevelBadge('Level 1'),
                         if (approver2 != null) ...[
@@ -406,6 +451,10 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
       builder: (_) => _AddEmployeeForm(
         employees: _employees,
         initialOffices: _offices,
+        initialDepartments: _departments,
+        initialPayStructures: _payStructures,
+        initialDesignations: _designations,
+        initialShifts: _shifts,
         onSaved: _loadAll,
       ),
     );
@@ -459,12 +508,20 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
 class _AddEmployeeForm extends StatefulWidget {
   final List<Map<String, dynamic>> employees;
   final List<Map<String, dynamic>>? initialOffices;
+  final List<Map<String, dynamic>>? initialDepartments;
+  final List<Map<String, dynamic>>? initialPayStructures;
+  final List<Map<String, dynamic>>? initialDesignations;
+  final List<Map<String, dynamic>>? initialShifts;
   final VoidCallback onSaved;
   final Map<String, dynamic>? employee;
 
   const _AddEmployeeForm({
     required this.employees,
     this.initialOffices,
+    this.initialDepartments,
+    this.initialPayStructures,
+    this.initialDesignations,
+    this.initialShifts,
     required this.onSaved,
     this.employee,
   });
@@ -483,6 +540,7 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
   List<Map<String, dynamic>> _designations = [];
   List<Map<String, dynamic>> _shifts = [];
   List<Map<String, dynamic>> _payStructures = [];
+  List<Map<String, dynamic>> _departments = [];
   List<Map<String, dynamic>> _users = [];
 
   // Sentinel int for the "+ Add New" item in dropdowns
@@ -502,6 +560,7 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
   DateTime? _hireDate;
   List<Map<String, dynamic>> _offices = [];
   int? _officeId;
+  int? _departmentId;
   final _passwordCtrl = TextEditingController(text: '123456');
   bool _obscurePassword = true;
   int? _designationId;
@@ -534,6 +593,18 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialPayStructures != null && widget.initialPayStructures!.isNotEmpty) {
+      _payStructures = List.from(widget.initialPayStructures!);
+    }
+    if (widget.initialDesignations != null && widget.initialDesignations!.isNotEmpty) {
+      _designations = List.from(widget.initialDesignations!);
+    }
+    if (widget.initialShifts != null && widget.initialShifts!.isNotEmpty) {
+      _shifts = List.from(widget.initialShifts!);
+    }
+    if (widget.initialDepartments != null && widget.initialDepartments!.isNotEmpty) {
+      _departments = List.from(widget.initialDepartments!);
+    }
     _baseSalaryCtrl.addListener(() {
       if (mounted) setState(() {});
     });
@@ -557,6 +628,7 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       _designationId = emp['designation_id'] as int?;
       _shiftId = emp['shift_id'] as int?;
       _officeId = emp['office_id'] as int?;
+      _departmentId = emp['department_id'] as int?;
       _requiresAttendance = emp['requires_attendance'] == true;
       _payIfUnmarked = emp['pay_if_unmarked'] == true;
       _approver1Id = emp['level1_approver_id'] as int?;
@@ -610,17 +682,47 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
     setState(() => _loadingMasters = true);
     try {
       final results = await Future.wait([
-        ApiClient.get(ApiEndpoints.hrmsDesignations),
-        ApiClient.get(ApiEndpoints.hrmsShifts),
-        ApiClient.get(ApiEndpoints.hrmsPayStructures),
-        ApiClient.get(ApiEndpoints.users),
-        ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
-        ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
-        ApiClient.get('/api/hrms/offices'),
+        ApiClient.get(ApiEndpoints.hrmsDesignations).catchError((e) {
+          debugPrint('Designations err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.hrmsShifts).catchError((e) {
+          debugPrint('Shifts err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.hrmsPayStructures).catchError((e) {
+          debugPrint('PayStructures err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.users).catchError((e) {
+          debugPrint('Users err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.hrmsLeaveTypes).catchError((e) {
+          debugPrint('LeaveTypes err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.hrmsSalaryComponents).catchError((e) {
+          debugPrint('SalaryComponents err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get('/api/hrms/offices').catchError((e) {
+          debugPrint('Offices err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
+        ApiClient.get(ApiEndpoints.hrmsDepartments).catchError((e) {
+          debugPrint('Departments err: $e');
+          return {'success': false, 'data': <dynamic>[]};
+        }),
       ]);
 
       final allComponents = List<Map<String, dynamic>>.from(results[5]['data'] ?? []);
-      if (allComponents.isEmpty && widget.employee == null) {
+      final loadedDesigs = List<Map<String, dynamic>>.from(results[0]['data'] ?? []);
+      final loadedShifts = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
+      final loadedStructures = List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
+      final loadedDepts = List<Map<String, dynamic>>.from(results[7]['data'] ?? (widget.initialDepartments ?? []));
+
+      if (allComponents.isEmpty && loadedStructures.isEmpty && _payStructures.isEmpty && widget.employee == null) {
         if (mounted) {
           showDialog(
             context: context,
@@ -634,7 +736,7 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
                   Text('Setup Components First'),
                 ],
               ),
-              content: const Text('You must first add salary components in master (HR Masters → Salary Components) before adding an employee.'),
+              content: const Text('You must first add salary components or pay structures in master (HR Masters -> Salary Components / Pay Structures) before adding an employee.'),
               actions: [
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE03E2D)),
@@ -652,15 +754,14 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       }
 
       setState(() {
-        _designations = List<Map<String, dynamic>>.from(results[0]['data'] ?? []);
-        _shifts       = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
-        _payStructures= List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
+        if (loadedDesigs.isNotEmpty) _designations = _EmployeeScreenState._deduplicateMasterList(loadedDesigs, nameKey: 'name');
+        if (loadedShifts.isNotEmpty) _shifts = _EmployeeScreenState._deduplicateMasterList(loadedShifts, nameKey: 'name');
+        if (loadedStructures.isNotEmpty) _payStructures = _EmployeeScreenState._deduplicateMasterList(loadedStructures, nameKey: 'name');
         _users        = List<Map<String, dynamic>>.from(results[3]['data'] ?? []);
-        _leaveTypes   = List<Map<String, dynamic>>.from(results[4]['data'] ?? []);
-        _offices      = List<Map<String, dynamic>>.from(results[6]['data'] ?? (widget.initialOffices ?? []));
-        if (_offices.isEmpty && widget.initialOffices != null && widget.initialOffices!.isNotEmpty) {
-          _offices = List<Map<String, dynamic>>.from(widget.initialOffices!);
-        }
+        _leaveTypes   = _EmployeeScreenState._deduplicateMasterList(List<Map<String, dynamic>>.from(results[4]['data'] ?? []), nameKey: 'name');
+        final rawOffices = List<Map<String, dynamic>>.from(results[6]['data'] ?? (widget.initialOffices ?? []));
+        _offices      = _EmployeeScreenState._deduplicateMasterList(rawOffices.isNotEmpty ? rawOffices : (widget.initialOffices ?? []), nameKey: 'office_name', codeKey: 'office_code');
+        _departments  = _EmployeeScreenState._deduplicateMasterList(loadedDepts.isNotEmpty ? loadedDepts : (widget.initialDepartments ?? []), nameKey: 'department_name', codeKey: 'department_code');
         if (_officeId == null && _offices.isNotEmpty) {
           _officeId = _offices.first['id'] as int?;
         }
@@ -738,6 +839,45 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       setState(() {
         _offices.add(created);
         _officeId = (created['id'] as num?)?.toInt();
+      });
+    }
+  }
+
+  Future<void> _quickAddDepartment() async {
+    final nameCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+
+    final created = await showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _QuickAddDialog(
+        title: 'New Department',
+        icon: Icons.corporate_fare_rounded,
+        iconColor: const Color(0xFF7C3AED),
+        iconBg: const Color(0xFFF5F3FF),
+        fields: [
+          _QField(ctrl: nameCtrl, label: 'Department Name *', hint: 'e.g. Sales / Accounting / HR', icon: Icons.business),
+          _QField(ctrl: codeCtrl, label: 'Department Code (Optional)', hint: 'e.g. SAL / ACC / HR', icon: Icons.tag),
+          _QField(ctrl: descCtrl, label: 'Description (Optional)', hint: 'Brief department notes', icon: Icons.notes_outlined),
+        ],
+        onSave: () async {
+          if (nameCtrl.text.trim().isEmpty) return null;
+          final res = await ApiClient.post(ApiEndpoints.hrmsDepartments, {
+            'department_name': nameCtrl.text.trim(),
+            'department_code': codeCtrl.text.trim().toUpperCase(),
+            'description': descCtrl.text.trim(),
+            'office_id': _officeId,
+            'is_active': true,
+          });
+          return res['data'] as Map<String, dynamic>?;
+        },
+      ),
+    );
+    if (created != null) {
+      setState(() {
+        _departments.add(created);
+        _departmentId = (created['id'] as num?)?.toInt();
       });
     }
   }
@@ -821,11 +961,42 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
         );
         return false;
       }
+      final email = _emailCtrl.text.trim();
+      if (email.isNotEmpty) {
+        final existingEmp = widget.employees.firstWhere(
+          (e) {
+            final eEmail = (e['contact_email'] ?? '').toString().trim().toLowerCase();
+            final eStatus = (e['status'] ?? '').toString();
+            final isSameId = widget.employee != null && e['id'] == widget.employee!['id'];
+            return !isSameId && eStatus != 'Terminated' && eEmail == email.toLowerCase();
+          },
+          orElse: () => <String, dynamic>{},
+        );
+        if (existingEmp.isNotEmpty) {
+          final existingName = existingEmp['full_name'] ?? existingEmp['employee_code'] ?? 'another employee';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Email \'$email\' is already registered to $existingName (${existingEmp['employee_code']}). Each employee must have a unique email.'),
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+          );
+          return false;
+        }
+      }
     } else if (step == 1) {
       if (_officeId == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Office / Branch is required! Please select or add an assigned office.'),
+            backgroundColor: Color(0xFFDC2626),
+          )
+        );
+        return false;
+      }
+      if (_departmentId == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Department is required! Please select or add an assigned department.'),
             backgroundColor: Color(0xFFDC2626),
           )
         );
@@ -962,6 +1133,9 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
     setState(() => _isSaving = true);
     try {
       final isEdit = widget.employee != null;
+      final deptObj = _departments.firstWhere((d) => d['id'] == _departmentId, orElse: () => {});
+      final deptName = (deptObj['department_name'] ?? deptObj['name'] ?? '').toString();
+
       final payload = {
         'full_name'          : _nameCtrl.text.trim(),
         'father_name'        : _fatherNameCtrl.text.trim(),
@@ -972,6 +1146,9 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
         'date_of_birth'      : _dob?.toIso8601String().split('T')[0],
         'blood_group'        : _bloodGroup,
         'hire_date'          : _hireDate!.toIso8601String().split('T')[0],
+        'office_id'          : _officeId,
+        'department_id'      : _departmentId,
+        'department'         : deptName.isNotEmpty ? deptName : null,
         'designation_id'     : _designationId,
         'shift_id'           : _shiftId,
         'requires_attendance': _requiresAttendance,
@@ -1345,6 +1522,20 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
           addLabel: '+ Add New Office / Branch',
           onAddNew: _quickAddOffice,
           onChanged: (v) => setState(() => _officeId = v),
+        ),
+        const SizedBox(height: 12),
+        _smartDropdown<int>(
+          label: 'Department *',
+          icon: Icons.corporate_fare_rounded,
+          value: _departmentId,
+          items: _officeId == null
+              ? _departments
+              : _departments.where((d) => d['office_id'] == null || d['office_id'] == _officeId).toList(),
+          labelKey: 'department_name',
+          emptyHint: 'No departments configured — tap to add',
+          addLabel: '+ Add New Department',
+          onAddNew: _quickAddDepartment,
+          onChanged: (v) => setState(() => _departmentId = v),
         ),
         const SizedBox(height: 12),
         if (widget.employee == null) ...[
@@ -1879,14 +2070,32 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
     required Future<void> Function() onAddNew,
     required ValueChanged<T?> onChanged,
   }) {
+    // Deduplicate items by normalized title/id to prevent duplicate dropdown entries
+    final seenTitles = <String>{};
+    final seenIds = <int>{};
+    final List<Map<String, dynamic>> dedupedItems = [];
+    for (final m in items) {
+      final id = (m['id'] as num?)?.toInt();
+      String title = (m[labelKey] ?? m['name'] ?? m['title'] ?? m['office_name'] ?? '').toString().trim();
+      final code = (m['office_code'] ?? m['code'] ?? '').toString().trim();
+      final fullTitle = code.isNotEmpty ? '$code • $title' : title;
+      final key = fullTitle.toLowerCase();
+      if (id != null && (seenIds.contains(id) || (key.isNotEmpty && seenTitles.contains(key)))) {
+        continue;
+      }
+      if (id != null) seenIds.add(id);
+      if (key.isNotEmpty) seenTitles.add(key);
+      dedupedItems.add(m);
+    }
+
     // Safety check: is the active value actually in the loaded list of IDs?
     // If not, and it is not null, coerce it to null to avoid Flutter's Dropdown crash assertion.
-    final bool hasValue = value != null && items.any((m) => m['id'] == value);
+    final bool hasValue = value != null && dedupedItems.any((m) => m['id'] == value);
     final T? safeValue = hasValue ? value : null;
 
     // Build item list: existing items + sentinel "Add New"
     final List<DropdownMenuItem<int>> menuItems = [
-      ...items.map((m) {
+      ...dedupedItems.map((m) {
         String title = m[labelKey]?.toString() ?? '';
         if (m['office_code'] != null && m['office_code'].toString().isNotEmpty) {
           title = '${m['office_code']} • $title';
@@ -2257,6 +2466,14 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
                 style: TextStyle(color: Color(0xFF2563EB), fontSize: 13)),
           ),
           const SizedBox(width: 8),
+          TextButton.icon(
+            onPressed: _unbindDevice,
+            icon: const Icon(Icons.phonelink_erase_rounded,
+                color: Color(0xFFD97706), size: 16),
+            label: const Text('Reset Device Lock',
+                style: TextStyle(color: Color(0xFFD97706), fontSize: 13)),
+          ),
+          const SizedBox(width: 8),
           if (status.toString().toLowerCase() == 'terminated')
             TextButton.icon(
               onPressed: _rejoinEmployee,
@@ -2389,6 +2606,8 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
               emp['requires_attendance'] == true ? 'Yes' : 'No'),
           _infoRow('Pay if Attendance Unmarked',
               emp['pay_if_unmarked'] == true ? 'Yes (Full Pay)' : 'No (Paid Days Only)'),
+          _infoRow('Bound Device Lock',
+              emp['bound_device_id'] != null ? '${emp['bound_device_id']} (Locked)' : 'Unlocked (No device bound)'),
         ]),
         _infoCard('LEAVE APPROVERS', [
           _infoRow('Level 1 Approver',
@@ -3329,6 +3548,9 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (_) => _AddEmployeeForm(
         employees: widget.employees,
+        initialPayStructures: widget.payStructures,
+        initialDesignations: widget.designations,
+        initialShifts: widget.shifts,
         employee: emp,
         onSaved: () async {
           try {
@@ -3543,6 +3765,65 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _unbindDevice() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Row(
+          children: const [
+            Icon(Icons.phonelink_erase_rounded, color: Color(0xFFD97706)),
+            SizedBox(width: 8),
+            Text('Reset Device Lock'),
+          ],
+        ),
+        content: Text(
+          'Are you sure you want to unbind and reset the registered mobile device for ${emp['full_name']} (${emp['employee_code']})? This will allow attendance to be recorded from a new device without restriction.',
+          style: const TextStyle(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Unbind Device', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      final res = await ApiClient.post('/api/hrms/employees/${emp['id']}/unbind-device', {});
+      if (res['success'] == true) {
+        setState(() {
+          emp['bound_device_id'] = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message'] ?? 'Device lock removed successfully!'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message'] ?? 'Failed to unbind device'),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e')),
+      );
+    }
   }
 
   // ─────────── UI helpers ───────────

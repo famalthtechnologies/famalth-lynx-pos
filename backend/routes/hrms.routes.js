@@ -11,19 +11,15 @@ const propRaw = require('../middlewares/propertyContext.middleware');
 const propertyContext = typeof propRaw === 'function' ? propRaw : (propRaw.propertyContextMiddleware || propRaw.default || ((req, _res, next) => next()));
 const ctrl = require('../controllers/hrms/hrms.controller');
 router.use(propertyContext);
-
 // Public Webhook for Biometric Machines / Devices (Push logs)
 router.post('/biometric-punch', ctrl.receiveBiometricPushWebhook);
 router.post('/attendance/biometric-push', ctrl.receiveBiometricPushWebhook);
-
 // Public Employee Portal Auth (App Sign-In & OTP Password Reset)
 router.post('/employee-auth/login', ctrl.employeeLogin);
 router.post('/employee-auth/forgot-password/request-otp', ctrl.employeeRequestResetOtp);
 router.post('/employee-auth/forgot-password/reset', ctrl.employeeResetPassword);
-
 // All authenticated HRMS routes require auth
 router.use(auth);
-
 // Employee Portal (Authenticated App Operations)
 router.get('/employee/my-profile', ctrl.getMyEmployeeProfile);
 router.post('/employee/punch', ctrl.employeeGeotaggedPunch);
@@ -31,15 +27,18 @@ router.post('/employee/change-password', ctrl.employeeChangePassword);
 router.post('/employee/request-loan', ctrl.employeeRequestLoan);
 router.post('/employee/request-salary-raise', ctrl.employeeRequestSalaryRaise);
 router.post('/employees/:id/reset-device', ctrl.adminResetEmployeeDevice);
-
 // HRMS Dashboard Overview with Office Filter
 router.get('/dashboard-overview', ctrl.getHrmsDashboardOverview);
-
 // Offices Master
 router.get('/offices', ctrl.getOffices);
 router.post('/offices', ctrl.createOffice);
 router.put('/offices/:id', ctrl.updateOffice);
 router.delete('/offices/:id', ctrl.deleteOffice);
+// Departments Master
+router.get('/departments', ctrl.getDepartments);
+router.post('/departments', ctrl.createDepartment);
+router.put('/departments/:id', ctrl.updateDepartment);
+router.delete('/departments/:id', ctrl.deleteDepartment);
 // Masters
 router.get('/salary-components', ctrl.getSalaryComponents);
 router.post('/salary-components', ctrl.createSalaryComponent);
@@ -68,6 +67,7 @@ router.get('/employees/:id', ctrl.getEmployee);
 router.post('/employees', ctrl.createEmployee);
 router.put('/employees/:id', ctrl.updateEmployee);
 router.post('/employees/:id/terminate', ctrl.terminateEmployee);
+router.post('/employees/:id/unbind-device', ctrl.unbindEmployeeDevice);
 router.post('/employees/:id/revise-salary', ctrl.reviseSalary);
 router.post('/employees/:id/bonus', ctrl.addBonus);
 router.get('/employees/:id/revisions', ctrl.getEmployeeRevisions);
@@ -94,6 +94,10 @@ router.put('/leaves/:id/reject', ctrl.rejectLeave);
 router.get('/loans', ctrl.getLoans);
 router.post('/loans', ctrl.createLoan);
 router.put('/loans/:id/status', ctrl.updateLoanStatus);
+// Penalties
+router.get('/penalties', ctrl.getPenalties);
+router.post('/penalties', ctrl.createPenalty);
+router.delete('/penalties/:id', ctrl.deletePenalty);
 // Payroll
 router.get('/payroll/settings', ctrl.getPayrollSettings);
 router.post('/payroll/settings', ctrl.savePayrollSettings);
@@ -103,6 +107,7 @@ router.post('/payroll/bulk-revise', ctrl.bulkRevise);
 router.post('/payroll/bulk-bonus', ctrl.bulkBonus);
 router.get('/payroll/revisions', ctrl.getRevisions);
 router.get('/payroll/bonuses', ctrl.getBonuses);
+router.post('/payroll/bonuses', ctrl.createBonusOrArrear);
 router.get('/payroll/approvals', ctrl.getApprovals);
 router.put('/payroll/revisions/:id/approve', ctrl.approveRevision);
 router.put('/payroll/revisions/:id/reject', ctrl.rejectRevision);

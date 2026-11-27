@@ -11,6 +11,7 @@ export interface RetentionFilterOptions {
   endDate?: string | Date;
   modules?: string[]; // 'SALES', 'INVENTORY', 'PURCHASES', 'FINANCE', 'HRMS', 'AUDIT_LOGS', 'CLINIC', 'ALL'
   createBackupFirst?: boolean;
+  resetSettingsToDefault?: boolean;
   recipientEmail?: string;
   req?: any;
 }
@@ -107,15 +108,60 @@ export const RETENTION_TABLES: TablePurgeDef[] = [
   { table: 'expense_deductions', module: 'FINANCE', isChild: true, parentTable: 'expenses', parentFk: 'expense_id' },
   { table: 'expense_entries', module: 'FINANCE', dateColumn: 'created_at' },
   { table: 'expenses', module: 'FINANCE', dateColumn: 'created_at' },
+  { table: 'recurring_expenses', module: 'FINANCE', dateColumn: 'created_at' },
   { table: 'daily_opening_balances', module: 'FINANCE', dateColumn: 'created_at' },
+  { table: 'voucher_lines', module: 'FINANCE', isChild: true, parentTable: 'accounting_vouchers', parentFk: 'voucher_id' },
   { table: 'accounting_vouchers', module: 'FINANCE', dateColumn: 'created_at' },
 
-  // 10. Stock Ledger, Notifications, Audits, Night Audit
+  // 10. Stock Ledger, Stock Transfers, Notifications, Audits, Night Audit
+  { table: 'stock_transfer_items', module: 'INVENTORY', isChild: true, parentTable: 'stock_transfer_headers', parentFk: 'transfer_id' },
+  { table: 'stock_transfer_headers', module: 'INVENTORY', dateColumn: 'created_at' },
   { table: 'stock_ledger', module: 'INVENTORY', dateColumn: 'created_at' },
   { table: 'system_notifications', module: 'AUDIT_LOGS', dateColumn: 'created_at' },
   { table: 'audit_logs', module: 'AUDIT_LOGS', dateColumn: 'created_at' },
   { table: 'night_audit_details', module: 'AUDIT_LOGS', isChild: true, parentTable: 'night_audit_runs', parentFk: 'audit_run_id' },
   { table: 'night_audit_runs', module: 'AUDIT_LOGS', dateColumn: 'created_at' },
+
+  // 11. Outlet-Scoped Master Data (Excluding Users)
+  // HR & Payroll Masters (employees & payroll setup scoped strictly to outlet_id)
+  { table: 'hr_penalties', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_employees', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_departments', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_designations', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_offices', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_shifts', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_pay_structures', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_salary_components', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_leave_types', module: 'HR_MASTERS', dateColumn: 'created_at' },
+  { table: 'hr_holidays', module: 'HR_MASTERS', dateColumn: 'created_at' },
+
+  // Retail Masters (excluding users)
+  { table: 'bill_value_promos', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'sales_schemes', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'item_master', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'product_templates', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'item_attributes', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'customers', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'supplier_master', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'tax_group_components', module: 'RETAIL_MASTERS', isChild: true, parentTable: 'tax_groups', parentFk: 'tax_group_id' },
+  { table: 'tax_groups', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'taxes_master', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'tax_profiles', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+  { table: 'stock_locations', module: 'RETAIL_MASTERS', dateColumn: 'created_at' },
+
+  // Clinic Masters
+  { table: 'clinic_doctors', module: 'CLINIC_MASTERS', dateColumn: 'created_at' },
+  { table: 'clinic_services', module: 'CLINIC_MASTERS', dateColumn: 'created_at' },
+  { table: 'clinic_patients', module: 'CLINIC_MASTERS', dateColumn: 'created_at' },
+
+  // Restaurant Masters
+  { table: 'restaurant_tables', module: 'RESTAURANT_MASTERS', dateColumn: 'created_at' },
+  { table: 'restaurant_floors', module: 'RESTAURANT_MASTERS', dateColumn: 'created_at' },
+  { table: 'kitchen_stations', module: 'RESTAURANT_MASTERS', dateColumn: 'created_at' },
+  { table: 'kot_printers', module: 'RESTAURANT_MASTERS', dateColumn: 'created_at' },
+
+  // 12. Users (Outlet-Scoped, always preserves primary admin_<outletCode> account)
+  { table: 'users', module: 'USERS', dateColumn: 'created_at' },
 ];
 
 export class DataRetentionService {
@@ -134,12 +180,31 @@ export class DataRetentionService {
     // 1. Outlet Scoping
     if (!isAllOutlets) {
       if (def.isChild && def.parentTable && def.parentFk) {
-        // Child table scoped through parent
-        conditions.push(`"${def.parentFk}" IN (SELECT id FROM "${def.parentTable}" WHERE outlet_id = :outletId)`);
+        if (def.parentTable === 'stock_transfer_headers') {
+          conditions.push(`"${def.parentFk}" IN (SELECT id FROM "stock_transfer_headers" WHERE source_outlet_id = :outletId OR destination_outlet_id = :outletId)`);
+        } else {
+          // Child table scoped through parent
+          conditions.push(`"${def.parentFk}" IN (SELECT id FROM "${def.parentTable}" WHERE outlet_id = :outletId)`);
+        }
+      } else if (def.table === 'stock_transfer_headers') {
+        conditions.push(`(source_outlet_id = :outletId OR destination_outlet_id = :outletId)`);
       } else {
         conditions.push(`outlet_id = :outletId`);
       }
       replacements.outletId = outletId;
+    }
+
+    // Preserve primary outlet admin account (admin_<outletCode>) when purging users
+    if (def.table === 'users') {
+      const outletCode = String(options.outletCode || '').trim();
+      if (outletCode) {
+        replacements.adminUsernameExact = `admin_${outletCode}`.toLowerCase();
+        replacements.adminUsernamePrefix = `admin_${outletCode}_%`.toLowerCase();
+        conditions.push(`LOWER(TRIM(username)) != :adminUsernameExact`);
+        conditions.push(`LOWER(TRIM(username)) NOT LIKE :adminUsernamePrefix`);
+      } else {
+        conditions.push(`LOWER(TRIM(username)) NOT LIKE 'admin_outlet%'`);
+      }
     }
 
     // 2. Date Filtering
@@ -350,17 +415,114 @@ export class DataRetentionService {
     const breakdown: { table: string; deleted: number }[] = [];
 
     await activeDb.transaction(async (t: any) => {
+      // Break circular/self-referential FKs before scoped deletions
+      const fkBreaks = isAllOutlets
+        ? [
+            `UPDATE "sales_headers" SET original_sale_id = NULL, previous_sale_id = NULL, replaced_by_sale_id = NULL;`,
+            `UPDATE "kot_headers" SET sales_header_id = NULL;`,
+            `UPDATE "hr_employees" SET level1_approver_id = NULL, level2_approver_id = NULL;`,
+          ]
+        : [
+            `UPDATE "sales_headers" SET original_sale_id = NULL, previous_sale_id = NULL, replaced_by_sale_id = NULL WHERE outlet_id = :outletId;`,
+            `UPDATE "kot_headers" SET sales_header_id = NULL WHERE outlet_id = :outletId;`,
+            `UPDATE "hr_employees" SET level1_approver_id = NULL, level2_approver_id = NULL WHERE outlet_id = :outletId;`,
+          ];
+      for (const q of fkBreaks) {
+        try {
+          await activeDb.query('SAVEPOINT sp_fk', { transaction: t });
+          await activeDb.query(q, { replacements: { outletId }, transaction: t });
+          await activeDb.query('RELEASE SAVEPOINT sp_fk', { transaction: t });
+        } catch (_) {
+          await activeDb.query('ROLLBACK TO SAVEPOINT sp_fk', { transaction: t }).catch(() => {});
+        }
+      }
+
       // Child tables first, parents last
       for (const def of selectedTables) {
         const replacements: Record<string, any> = {};
         const whereClause = this.buildFilterClause(def, options, replacements);
+
+        // Before deleting from "users" or "supplier_master", safely unlink/clean any FK references to those target IDs
+        if (def.table === 'users' || def.table === 'supplier_master') {
+          try {
+            await activeDb.query('SAVEPOINT sp_user_fk', { transaction: t });
+            const fkRows: any[] = await activeDb.query(
+              `SELECT tc.table_name, kcu.column_name, c.is_nullable
+               FROM information_schema.table_constraints tc
+               JOIN information_schema.key_column_usage kcu
+                 ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+               JOIN information_schema.constraint_column_usage ccu
+                 ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+               JOIN information_schema.columns c
+                 ON c.table_schema = tc.table_schema AND c.table_name = tc.table_name AND c.column_name = kcu.column_name
+               WHERE tc.constraint_type = 'FOREIGN KEY'
+                 AND tc.table_schema = 'public'
+                 AND ccu.table_name = :targetTable
+                 AND ccu.column_name = 'id'
+                 AND tc.table_name <> :targetTable;`,
+              { replacements: { targetTable: def.table }, type: QueryTypes.SELECT, transaction: t }
+            );
+            await activeDb.query('RELEASE SAVEPOINT sp_user_fk', { transaction: t });
+
+            for (const fk of fkRows) {
+              const refTbl = fk.table_name;
+              const refCol = fk.column_name;
+              const isNullable = String(fk.is_nullable || '').toUpperCase() === 'YES';
+              const unlinkSql = isNullable
+                ? `UPDATE "${refTbl}" SET "${refCol}" = NULL WHERE "${refCol}" IN (SELECT id FROM "${def.table}" ${whereClause});`
+                : `DELETE FROM "${refTbl}" WHERE "${refCol}" IN (SELECT id FROM "${def.table}" ${whereClause});`;
+              try {
+                await activeDb.query('SAVEPOINT sp_user_unlink', { transaction: t });
+                await activeDb.query(unlinkSql, { replacements, transaction: t });
+                await activeDb.query('RELEASE SAVEPOINT sp_user_unlink', { transaction: t });
+              } catch (_) {
+                await activeDb.query('ROLLBACK TO SAVEPOINT sp_user_unlink', { transaction: t }).catch(() => {});
+              }
+            }
+          } catch (_) {
+            await activeDb.query('ROLLBACK TO SAVEPOINT sp_user_fk', { transaction: t }).catch(() => {});
+          }
+        }
+
+        // Before deleting from "stock_ledger", snapshot monthly closings & roll purged net qty into item_master.opening_balance
+        // so deleting 3-year/5-year old ledger records NEVER disturbs live stock balances.
+        const isDeletingItemMaster = selectedTables.some(st => st.table === 'item_master');
+        if (def.table === 'stock_ledger' && !isDeletingItemMaster) {
+          try {
+            await activeDb.query('SAVEPOINT sp_stock_protect', { transaction: t });
+            if (!isAllOutlets) {
+              const { closeCompletedMonthsForOutlet } = require('../jobs/monthlyStockClosingJob');
+              await closeCompletedMonthsForOutlet(activeDb, outletId, t).catch(() => {});
+            }
+            await activeDb.query(
+              `UPDATE "item_master" im
+               SET opening_balance = COALESCE(im.opening_balance, 0) + agg.net_qty
+               FROM (
+                 SELECT outlet_id, item_code, COALESCE(SUM(qty_in - qty_out), 0) AS net_qty
+                 FROM "stock_ledger"
+                 ${whereClause}
+                 GROUP BY outlet_id, item_code
+               ) agg
+               WHERE im.outlet_id = agg.outlet_id
+                 AND im.item_code = agg.item_code;`,
+              { replacements, transaction: t }
+            );
+            await activeDb.query('RELEASE SAVEPOINT sp_stock_protect', { transaction: t });
+          } catch (stockProtErr: any) {
+            await activeDb.query('ROLLBACK TO SAVEPOINT sp_stock_protect', { transaction: t }).catch(() => {});
+            console.warn('⚠️ [RETENTION] Stock opening balance roll-forward warning:', stockProtErr?.message);
+          }
+        }
+
         const queryStr = `DELETE FROM "${def.table}" ${whereClause};`;
 
         try {
+          await activeDb.query('SAVEPOINT sp_purge', { transaction: t });
           const [, meta]: any = await activeDb.query(queryStr, {
             replacements,
             transaction: t,
           });
+          await activeDb.query('RELEASE SAVEPOINT sp_purge', { transaction: t });
 
           const rowCount = typeof meta === 'number' ? meta : (meta?.rowCount || 0);
           if (rowCount > 0) {
@@ -368,6 +530,7 @@ export class DataRetentionService {
             totalDeletedRecords += rowCount;
           }
         } catch (delErr: any) {
+          await activeDb.query('ROLLBACK TO SAVEPOINT sp_purge', { transaction: t }).catch(() => {});
           console.warn(`[RETENTION] Warning deleting from ${def.table}: ${delErr.message}`);
         }
       }
@@ -375,12 +538,40 @@ export class DataRetentionService {
       // Realign bank account opening balances if all finance was cleared
       if (options.modules?.includes('FINANCE') || options.modules?.includes('ALL') || !options.modules) {
         try {
+          await activeDb.query('SAVEPOINT sp_bank', { transaction: t });
           const bankWhere = isAllOutlets ? '' : 'WHERE outlet_id = :outletId';
           await activeDb.query(
             `UPDATE "bank_accounts" SET opening_balance = 0.00, current_balance = 0.00 ${bankWhere};`,
             { replacements: { outletId }, transaction: t }
           );
-        } catch (_) {}
+          await activeDb.query('RELEASE SAVEPOINT sp_bank', { transaction: t });
+        } catch (_) {
+          await activeDb.query('ROLLBACK TO SAVEPOINT sp_bank', { transaction: t }).catch(() => {});
+        }
+      }
+
+      // Optional: Reset sequences & outlet operational settings to default (preserves property_info, outlets, admin_<outletCode>, Gmail/SMTP & WhatsApp config)
+      if (options.resetSettingsToDefault === true) {
+        const resetQueries = isAllOutlets
+          ? [
+              `UPDATE "document_sequences" SET next_number = 1;`,
+              `UPDATE "numbering_settings" SET next_number = 1;`,
+              `UPDATE "outlet_settings" SET settings = '{}';`,
+            ]
+          : [
+              `UPDATE "document_sequences" SET next_number = 1 WHERE outlet_id = :outletId;`,
+              `UPDATE "numbering_settings" SET next_number = 1 WHERE outlet_id = :outletId;`,
+              `UPDATE "outlet_settings" SET settings = '{}' WHERE outlet_id = :outletId;`,
+            ];
+        for (const rq of resetQueries) {
+          try {
+            await activeDb.query('SAVEPOINT sp_reset', { transaction: t });
+            await activeDb.query(rq, { replacements: { outletId }, transaction: t });
+            await activeDb.query('RELEASE SAVEPOINT sp_reset', { transaction: t });
+          } catch (_) {
+            await activeDb.query('ROLLBACK TO SAVEPOINT sp_reset', { transaction: t }).catch(() => {});
+          }
+        }
       }
     });
 

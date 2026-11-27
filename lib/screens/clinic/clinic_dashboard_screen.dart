@@ -224,64 +224,45 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
   List<ClinicTab> _computeAllowedTabs(String role, [List<String>? permissions]) {
     final r = role.trim().toUpperCase();
     final p = (permissions ?? _userPermissions).map((e) => e.trim().toUpperCase()).toSet();
-    final isAdmin = r == 'ADMIN' || r == 'SUPERADMIN' || r == 'OWNER' || r == 'CLINIC_ADMIN' || r == 'DOCTOR_ADMIN';
+    final isAdmin = r == 'ADMIN' || r == 'SUPERADMIN' || r == 'OWNER' || r == 'CLINIC_ADMIN' || r == 'DOCTOR_ADMIN' || p.contains('ALL') || p.contains('*');
 
-    // If explicit clinic sub-permissions are assigned to the user, strictly respect them individually
-    final hasSpecificClinicSubPerms = p.contains('CLINIC_APPOINTMENTS') ||
-        p.contains('DOCTOR_CONSULTATION') ||
-        p.contains('PRESCRIPTIONS') ||
-        p.contains('CLINIC_PHARMACY') ||
-        p.contains('CLINIC_THERAPY') ||
-        p.contains('CLINIC_ANALYTICS');
-
-    // If role is DOCTOR, clinician, or physician without admin rights and no custom sub-perms, show Doctor Consultation tab immediately
-    if (!isAdmin && !hasSpecificClinicSubPerms && (r.contains('DOCTOR') || r.contains('CLINICIAN') || r.contains('PHYSICIAN'))) {
-      return [ClinicTab.doctor];
+    // IF ADMIN: Always get ALL tabs (OPD, Doctor, Therapy, Pharmacy Billing, Analysis of Report)
+    if (isAdmin) {
+      return [
+        ClinicTab.reception,
+        ClinicTab.doctor,
+        ClinicTab.therapy,
+        ClinicTab.pharmacy,
+        ClinicTab.analytics,
+      ];
     }
 
+    // Permission-wise tabs
     final List<ClinicTab> allowed = [];
 
     // 1. Reception Desk (OPD Queue)
-    if (p.contains('CLINIC_APPOINTMENTS') ||
-        (!hasSpecificClinicSubPerms && (p.contains('CLINIC_MODULE') || isAdmin || r.contains('RECEPTION') || r.contains('FRONTDESK')))) {
+    if (p.contains('CLINIC_APPOINTMENTS') || p.contains('CLINIC_RECEPTION') || p.contains('CLINIC_MODULE') || r.contains('RECEPTION') || r.contains('FRONTDESK')) {
       allowed.add(ClinicTab.reception);
     }
 
-    // 2. Doctor Consultation
-    if (p.contains('DOCTOR_CONSULTATION') ||
-        p.contains('PRESCRIPTIONS') ||
-        (!hasSpecificClinicSubPerms && (p.contains('CLINIC_MODULE') || isAdmin || r.contains('DOCTOR') || r.contains('CLINICIAN') || r.contains('PHYSICIAN')))) {
+    // 2. Doctor Consultation Desk
+    if (p.contains('DOCTOR_CONSULTATION') || p.contains('PRESCRIPTIONS') || p.contains('CLINIC_MODULE') || r.contains('DOCTOR') || r.contains('CLINICIAN') || r.contains('PHYSICIAN')) {
       allowed.add(ClinicTab.doctor);
     }
 
-    // 4. Therapy & Packages
-    if (p.contains('CLINIC_THERAPY') ||
-        (!hasSpecificClinicSubPerms && (p.contains('CLINIC_MODULE') || isAdmin || r.contains('THERAP')))) {
+    // 3. Therapy & Packages Desk
+    if (p.contains('CLINIC_THERAPY') || p.contains('THERAPY') || p.contains('CLINIC_MODULE') || r.contains('THERAP')) {
       allowed.add(ClinicTab.therapy);
     }
 
-    // 5. Store & Clinic Analytics
-    if (p.contains('CLINIC_ANALYTICS') ||
-        (!hasSpecificClinicSubPerms && (p.contains('CLINIC_MODULE') || isAdmin || r == 'MANAGER')) ||
-        (isAdmin && !hasSpecificClinicSubPerms)) {
-      allowed.add(ClinicTab.analytics);
+    // 4. Pharmacy Billing & Dispensing Desk
+    if (p.contains('CLINIC_PHARMACY') || p.contains('PHARMACY') || p.contains('CLINIC_MODULE') || r.contains('PHARMAC')) {
+      allowed.add(ClinicTab.pharmacy);
     }
 
-    if (allowed.isNotEmpty) return allowed;
-
-    // Default fallback based on role if no matching tab found and no specific permissions restricted them
-    if (!hasSpecificClinicSubPerms) {
-      if (r.contains('DOCTOR')) return [ClinicTab.doctor];
-      if (r.contains('THERAP')) return [ClinicTab.therapy];
-      if (p.contains('CLINIC_MODULE') || isAdmin) {
-        return [
-          ClinicTab.reception,
-          ClinicTab.doctor,
-          ClinicTab.therapy,
-          ClinicTab.analytics,
-        ];
-      }
-      return [ClinicTab.reception];
+    // 5. Analysis of Report / Clinic Operational Intelligence
+    if (p.contains('CLINIC_ANALYTICS') || p.contains('CLINIC_REPORTS') || p.contains('CLINIC_MODULE') || r == 'MANAGER') {
+      allowed.add(ClinicTab.analytics);
     }
 
     if (widget.standaloneTab != null && !allowed.contains(widget.standaloneTab!)) {
@@ -290,7 +271,19 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
 
     if (allowed.isNotEmpty) return allowed;
 
-    return [];
+    // Default fallback based on role
+    if (r.contains('DOCTOR') || r.contains('CLINICIAN')) return [ClinicTab.doctor];
+    if (r.contains('PHARMAC')) return [ClinicTab.pharmacy];
+    if (r.contains('THERAP')) return [ClinicTab.therapy];
+    if (r.contains('RECEPTION') || r.contains('FRONTDESK')) return [ClinicTab.reception];
+
+    return [
+      ClinicTab.reception,
+      ClinicTab.doctor,
+      ClinicTab.therapy,
+      ClinicTab.pharmacy,
+      ClinicTab.analytics,
+    ];
   }
 
   Future<void> _fetchOperatingStatus() async {
@@ -1284,11 +1277,15 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
 
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 768;
-    final bool isStandaloneView = widget.standaloneTab != null || widget.isStandalone || widget.initialTab != null || isMobile;
+    // For ADMIN users, ALWAYS show all tabs regardless of whether initialTab or standalone is set!
+    // Non-admin users only enter standalone mode if specifically designated as a standalone single-desk view.
+    final bool isStandaloneView = !isAdmin && (widget.standaloneTab != null || widget.isStandalone);
 
-    final ClinicTab activeTab = widget.standaloneTab ??
-        widget.initialTab ??
-        ((_tabCtrl != null && _tabCtrl!.index < _availableTabs.length) ? _availableTabs[_tabCtrl!.index] : ClinicTab.reception);
+    final ClinicTab activeTab = isStandaloneView
+        ? (widget.standaloneTab ?? widget.initialTab ?? ClinicTab.reception)
+        : ((_tabCtrl != null && _tabCtrl!.index < _availableTabs.length)
+            ? _availableTabs[_tabCtrl!.index]
+            : (widget.initialTab ?? ClinicTab.reception));
 
     if (isStandaloneView) {
       return Scaffold(
@@ -1617,6 +1614,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       case ClinicTab.reception:
         return Tab(
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.assignment_ind_rounded, size: 16),
               const SizedBox(width: 8),
@@ -1639,6 +1637,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       case ClinicTab.doctor:
         return Tab(
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.medical_services_rounded, size: 16),
               const SizedBox(width: 8),
@@ -1653,6 +1652,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       case ClinicTab.pharmacy:
         return Tab(
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.medication_rounded, size: 16),
               const SizedBox(width: 8),
@@ -1675,6 +1675,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       case ClinicTab.therapy:
         return Tab(
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.card_membership_rounded, size: 16),
               const SizedBox(width: 8),
@@ -1697,6 +1698,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       case ClinicTab.analytics:
         return const Tab(
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.analytics_rounded, size: 16),
               SizedBox(width: 8),
@@ -2023,10 +2025,12 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
           border: Border.all(color: const Color(0xFFCBD5E1)),
         ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.calendar_today_rounded, size: 15, color: Color(0xFF0284C7)),
             const SizedBox(width: 6),
-            Expanded(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
               child: Text(
                 _fromDate.year == _toDate.year && _fromDate.month == _toDate.month && _fromDate.day == _toDate.day
                     ? '${_datePresetLabel != 'Custom' ? '$_datePresetLabel: ' : ''}${DateFormat('dd MMM yyyy').format(_fromDate)}'
@@ -2043,6 +2047,21 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       ),
     );
 
+    final seenDoctorFilterIds = <int>{};
+    final uniqueClinicDoctors = <Map<String, dynamic>>[];
+    for (final raw in _clinicDoctors) {
+      if (raw is Map) {
+        final m = Map<String, dynamic>.from(raw);
+        final id = int.tryParse('${m['id']}');
+        if (id != null && seenDoctorFilterIds.add(id)) {
+          uniqueClinicDoctors.add(m);
+        }
+      }
+    }
+    final effectiveDoctorFilterId = uniqueClinicDoctors.any((d) => d['id'] == _selectedDoctorFilterId)
+        ? _selectedDoctorFilterId
+        : null;
+
     final doctorDropdownWidget = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       decoration: BoxDecoration(
@@ -2053,13 +2072,14 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       child: DropdownButtonHideUnderline(
         child: DropdownButton<int?>(
           isExpanded: true,
-          value: _clinicDoctors.any((d) => d['id'] == _selectedDoctorFilterId) ? _selectedDoctorFilterId : null,
+          value: effectiveDoctorFilterId,
           icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
           items: [
             const DropdownMenuItem<int?>(
               value: null,
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.people_outline_rounded, size: 16, color: Color(0xFF0284C7)),
                   SizedBox(width: 6),
@@ -2067,22 +2087,20 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                 ],
               ),
             ),
-            ..._clinicDoctors.map((doc) {
+            ...uniqueClinicDoctors.map((doc) {
               final docId = doc['id'] as int?;
               final dName = (doc['full_name'] ?? 'Doctor').toString();
               final spec = (doc['speciality'] ?? '').toString();
               return DropdownMenuItem<int?>(
                 value: docId,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.medical_services_outlined, size: 16, color: Color(0xFF0284C7)),
                     const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        spec.isNotEmpty ? '${_formatDoctorTitle(dName)} ($spec)' : _formatDoctorTitle(dName),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
+                    Text(
+                      spec.isNotEmpty ? '${_formatDoctorTitle(dName)} ($spec)' : _formatDoctorTitle(dName),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -2095,8 +2113,8 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
               if (val == null) {
                 _selectedDoctorFilter = 'ALL';
               } else {
-                final match = _clinicDoctors.firstWhere((d) => d['id'] == val, orElse: () => null);
-                _selectedDoctorFilter = match != null ? (match['full_name'] ?? '').toString() : 'ALL';
+                final match = uniqueClinicDoctors.firstWhere((d) => d['id'] == val, orElse: () => {});
+                _selectedDoctorFilter = match.isNotEmpty ? (match['full_name'] ?? '').toString() : 'ALL';
               }
             });
             _fetchAppointments();
@@ -2195,7 +2213,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
           ] else ...[
             Row(
               children: [
-                datePickerWidget,
+                SizedBox(width: 220, child: datePickerWidget),
                 const SizedBox(width: 10),
                 SizedBox(width: 220, child: doctorDropdownWidget),
                 const SizedBox(width: 10),
@@ -2870,43 +2888,62 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                 child: Row(
                   children: [
                     // Doctor Filter Dropdown (backed by Doctor ID)
-                    Container(
-                      height: 36,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFCBD5E1)),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<int?>(
-                          value: _clinicDoctors.any((d) => d['id'] == _selectedDoctorFilterId) ? _selectedDoctorFilterId : null,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                          icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF0284C7)),
-                          items: [
-                            const DropdownMenuItem<int?>(value: null, child: Text('👨‍⚕️ All Doctors')),
-                            ..._clinicDoctors.map((d) {
-                              final docId = d['id'] as int?;
-                              final docName = (d['full_name'] ?? 'Doctor').toString();
-                              return DropdownMenuItem<int?>(
-                                value: docId,
-                                child: Text(_formatDoctorTitle(docName)),
-                              );
-                            }),
-                          ],
-                          onChanged: (val) {
-                            setState(() {
-                              _selectedDoctorFilterId = val;
-                              if (val == null) {
-                                _selectedDoctorFilter = 'ALL';
-                              } else {
-                                final match = _clinicDoctors.firstWhere((d) => d['id'] == val, orElse: () => null);
-                                _selectedDoctorFilter = match != null ? (match['full_name'] ?? '').toString() : 'ALL';
-                              }
-                            });
-                          },
-                        ),
-                      ),
+                    Builder(
+                      builder: (_) {
+                        final seenDeskDoctorIds = <int>{};
+                        final uniqueDeskDoctors = <Map<String, dynamic>>[];
+                        for (final raw in _clinicDoctors) {
+                          if (raw is Map) {
+                            final m = Map<String, dynamic>.from(raw);
+                            final id = int.tryParse('${m['id']}');
+                            if (id != null && seenDeskDoctorIds.add(id)) {
+                              uniqueDeskDoctors.add(m);
+                            }
+                          }
+                        }
+                        final effectiveDeskDocId = uniqueDeskDoctors.any((d) => d['id'] == _selectedDoctorFilterId)
+                            ? _selectedDoctorFilterId
+                            : null;
+
+                        return Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<int?>(
+                              value: effectiveDeskDocId,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                              icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF0284C7)),
+                              items: [
+                                const DropdownMenuItem<int?>(value: null, child: Text('👨‍⚕️ All Doctors')),
+                                ...uniqueDeskDoctors.map((d) {
+                                  final docId = d['id'] as int?;
+                                  final docName = (d['full_name'] ?? 'Doctor').toString();
+                                  return DropdownMenuItem<int?>(
+                                    value: docId,
+                                    child: Text(_formatDoctorTitle(docName)),
+                                  );
+                                }),
+                              ],
+                              onChanged: (val) {
+                                setState(() {
+                                  _selectedDoctorFilterId = val;
+                                  if (val == null) {
+                                    _selectedDoctorFilter = 'ALL';
+                                  } else {
+                                    final match = uniqueDeskDoctors.firstWhere((d) => d['id'] == val, orElse: () => {});
+                                    _selectedDoctorFilter = match.isNotEmpty ? (match['full_name'] ?? '').toString() : 'ALL';
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        );
+                      },
                     ),
 
                     if (isDoctorUser || _loggedInDoctorName.isNotEmpty) ...[
@@ -5739,12 +5776,15 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < 700;
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
-        width: 880,
+        width: isMobile ? double.maxFinite : 880,
         height: 690,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -6036,7 +6076,35 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                                 ),
                               );
 
-                              if (constraints.maxWidth < 600) {
+                              if (constraints.maxWidth < 460) {
+                                return Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(child: bpField),
+                                        const SizedBox(width: 6),
+                                        Expanded(child: pulseField),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        Expanded(child: tempField),
+                                        const SizedBox(width: 6),
+                                        Expanded(child: sugarField),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        Expanded(child: weightField),
+                                        const SizedBox(width: 6),
+                                        Expanded(child: spo2Field),
+                                      ],
+                                    ),
+                                  ],
+                                );
+                              } else if (constraints.maxWidth < 650) {
                                 return Column(
                                   children: [
                                     Row(
@@ -6157,9 +6225,11 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                                 children: [
                                   Icon(Icons.info_outline, size: 16, color: Color(0xFF94A3B8)),
                                   SizedBox(width: 8),
-                                  Text(
-                                    'No diagnostic tests or imaging ordered yet. Click "Add Test" or "+ Custom Test" to record readings.',
-                                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                  Expanded(
+                                    child: Text(
+                                      'No diagnostic tests or imaging ordered yet. Click "Add Test" or "+ Custom Test" to record readings.',
+                                      style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -7203,7 +7273,9 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       title: const Row(
         children: [
@@ -7219,7 +7291,7 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
         ],
       ),
       content: SizedBox(
-        width: 520,
+        width: screenWidth < 600 ? double.maxFinite : 520,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -7882,6 +7954,8 @@ class _SubscriptionLedgerDialogState extends State<_SubscriptionLedgerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < 700;
     final inr = CurrencyService.currencyFormat;
     final sub = _ledgerData?['subscription'] ?? widget.subscription;
     final totalSessions = int.tryParse('${_ledgerData?['total_package_sessions'] ?? sub['total_package_sessions']}') ?? 6;
@@ -7894,11 +7968,11 @@ class _SubscriptionLedgerDialogState extends State<_SubscriptionLedgerDialog> {
     return Dialog(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 40, vertical: isMobile ? 16 : 24),
       child: Container(
-        width: 820,
+        width: isMobile ? double.maxFinite : 820,
         constraints: const BoxConstraints(maxHeight: 700),
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(isMobile ? 14 : 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -8289,11 +8363,13 @@ class _CreateSubscriptionDialogState extends State<_CreateSubscriptionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
     return Dialog(
       backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
-        width: 580,
+        width: screenWidth < 600 ? double.maxFinite : 580,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         child: Form(
           key: _formKey,

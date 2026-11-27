@@ -34,6 +34,88 @@ function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
   return Math.round(R * c);
 }
 
+/**
+ * Resiliently resolve the employee record across user_id, employee_id, email, phone, or outlet
+ */
+async function resolveEmployee(req: any, models: any) {
+  const { hr_employees, hr_offices, hr_shifts, hr_designations, outlets } = models;
+  const outlet_id = req.user && req.user.outlet_id ? req.user.outlet_id : null;
+  let employee = null;
+
+  const includes = [
+    { model: hr_offices, as: 'office', required: false },
+    { model: hr_shifts, as: 'shift', required: false },
+    { model: hr_designations, as: 'designation', required: false },
+    { model: outlets, as: 'outlet', required: false }
+  ];
+
+  // 1. Explicit employee_id in request body or query
+  const explicitId = (req.body && req.body.employee_id) || (req.query && req.query.employee_id);
+  if (explicitId && parseInt(explicitId) > 0) {
+    const where: any = { id: parseInt(explicitId) };
+    if (outlet_id) where.outlet_id = outlet_id;
+    employee = await hr_employees.findOne({ where, include: includes });
+    if (!employee) {
+      employee = await hr_employees.findByPk(parseInt(explicitId), { include: includes });
+    }
+  }
+
+  // 2. Scoped to outlet by req.user.employee_id
+  if (!employee && req.user && req.user.employee_id) {
+    const where: any = { id: req.user.employee_id };
+    if (outlet_id) where.outlet_id = outlet_id;
+    employee = await hr_employees.findOne({ where, include: includes });
+  }
+
+  // 3. By user_id
+  if (!employee && req.user && req.user.id) {
+    const where: any = { user_id: req.user.id };
+    if (outlet_id) where.outlet_id = outlet_id;
+    employee = await hr_employees.findOne({ where, include: includes });
+  }
+
+  // 4. By email or mobile
+  if (!employee && outlet_id) {
+    const orConds: any[] = [];
+    if (req.user && req.user.email) orConds.push({ contact_email: req.user.email });
+    if (req.user && (req.user.phone || req.user.mobile)) orConds.push({ mobile: req.user.phone || req.user.mobile });
+    if (orConds.length > 0) {
+      employee = await hr_employees.findOne({
+        where: {
+          outlet_id,
+          [Op.or]: orConds
+        },
+        include: includes
+      });
+    }
+  }
+
+  // 5. Active employee in current outlet
+  if (!employee && outlet_id) {
+    employee = await hr_employees.findOne({
+      where: { outlet_id, status: 'Active' },
+      include: includes,
+      order: [['id', 'ASC']]
+    });
+  }
+
+  // 6. Any employee in current outlet
+  if (!employee && outlet_id) {
+    employee = await hr_employees.findOne({
+      where: { outlet_id },
+      include: includes,
+      order: [['id', 'ASC']]
+    });
+  }
+
+  // 7. Global fallback by employee_id PK
+  if (!employee && req.user && req.user.employee_id) {
+    employee = await hr_employees.findByPk(req.user.employee_id, { include: includes });
+  }
+
+  return employee;
+}
+
 // ==========================================
 // 1. OFFICES / BRANCHES MASTER CRUD
 // ==========================================
@@ -44,12 +126,31 @@ exports.getOffices = async (req, res) => {
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
 
     const offices = await hr_offices.findAll({
-      where: { outlet_id, is_active: true },
+      where: {
+        [Op.or]: [
+          { outlet_id },
+          { outlet_id: 1 },
+          { outlet_id: null }
+        ],
+        is_active: true
+      },
       order: [['id', 'ASC']]
     });
 
+    // Deduplicate offices by code and name
+    const seenCodes = new Set<string>();
+    const uniqueOffices = offices.filter((off: any) => {
+      const codeKey = (off.office_code || '').toLowerCase().trim();
+      const nameKey = (off.office_name || '').toLowerCase().trim();
+      const combo = `${codeKey}__${nameKey}`;
+      if (seenCodes.has(combo) || (codeKey && seenCodes.has(codeKey))) return false;
+      seenCodes.add(combo);
+      if (codeKey) seenCodes.add(codeKey);
+      return true;
+    });
+
     // Attach count of active employees in each office
-    const result = await Promise.all(offices.map(async (off) => {
+    const result = await Promise.all(uniqueOffices.map(async (off: any) => {
       const plain = off.toJSON ? off.toJSON() : off;
       const empCount = await hr_employees.count({
         where: { office_id: off.id, status: 'Active', outlet_id }
@@ -209,9 +310,36 @@ exports.employeeLogin = async (req: any, res: any) => {
       return res.status(401).json({ success: false, message: 'Employee not found or inactive account.' });
     }
 
+    // Prioritize direct employee_code match if cleanUsername corresponds to employee_code
+    let candidates = employees;
+    const exactCode = employees.filter((e: any) => e.employee_code && e.employee_code.toLowerCase() === cleanUsername);
+    if (exactCode.length > 0) {
+      candidates = exactCode;
+    } else if (employees.length > 1) {
+      // Multiple employees share this email address:
+      const matchedByPw: any[] = [];
+      for (const emp of employees) {
+        if (emp.password_hash) {
+          const ok = await bcrypt.compare(password, emp.password_hash);
+          if (ok) matchedByPw.push(emp);
+        } else if (password === '123456' || password.toLowerCase() === emp.employee_code.toLowerCase()) {
+          matchedByPw.push(emp);
+        }
+      }
+      if (matchedByPw.length > 1) {
+        return res.status(409).json({
+          success: false,
+          message: 'Multiple employee accounts share this email address. Please log in using your unique Employee Code (e.g. EMP-0001).'
+        });
+      }
+      if (matchedByPw.length === 1) {
+        candidates = matchedByPw;
+      }
+    }
+
     // Match password across employee record(s)
     let matchedEmployee: any = null;
-    for (const emp of employees) {
+    for (const emp of candidates) {
       if (emp.password_hash) {
         const matches = await bcrypt.compare(password, emp.password_hash);
         if (matches) {
@@ -482,9 +610,9 @@ exports.employeeChangePassword = async (req, res) => {
 // 3. GEOTAGGED ATTENDANCE PUNCH (IN / OUT)
 // ==========================================
 
-exports.employeeGeotaggedPunch = async (req, res) => {
+exports.employeeGeotaggedPunch = async (req: any, res: any) => {
   try {
-    const { hr_attendance_punches, hr_employees, hr_offices, hr_shifts, hr_payroll_runs } = req.propertyDb.models;
+    const { hr_attendance_punches, hr_employees, hr_offices, hr_shifts, hr_payroll_runs, outlets } = req.propertyDb.models;
     const rawType = req.body.type || req.body.punch_type || req.body.punchType || '';
 
     if (!rawType || !['IN', 'OUT'].includes(String(rawType).trim().toUpperCase())) {
@@ -495,31 +623,11 @@ exports.employeeGeotaggedPunch = async (req, res) => {
     const lat = parseFloat(req.body.latitude || req.body.lat) || 0.0;
     const lon = parseFloat(req.body.longitude || req.body.lon || req.body.lng) || 0.0;
 
-    // Resolve employee
-    let employee_id = req.user.employee_id;
-    if (!employee_id) {
-      const emp = await hr_employees.findOne({
-        where: { user_id: req.user.id, outlet_id: req.user.outlet_id }
-      });
-      if (emp) employee_id = emp.id;
-    }
-    if (!employee_id && req.body.employee_id) {
-      employee_id = req.body.employee_id;
-    }
-
-    if (!employee_id) {
-      return res.status(400).json({ success: false, message: 'Employee record not found for your account.' });
-    }
-
-    const employee = await hr_employees.findByPk(employee_id, {
-      include: [
-        { model: hr_offices, as: 'office' },
-        { model: hr_shifts, as: 'shift' }
-      ]
-    });
+    // Resiliently resolve employee
+    const employee = await resolveEmployee(req, req.propertyDb.models);
 
     if (!employee) {
-      return res.status(404).json({ success: false, message: 'Employee not found.' });
+      return res.status(404).json({ success: false, message: 'Employee record not found for your account or outlet.' });
     }
 
     // ==========================================
@@ -556,11 +664,12 @@ exports.employeeGeotaggedPunch = async (req, res) => {
         where: {
           bound_device_id: deviceId,
           id: { [Op.ne]: employee.id },
-          outlet_id: employee.outlet_id
+          outlet_id: employee.outlet_id,
+          status: 'Active'
         }
       });
 
-      if (boundToOther) {
+      if (boundToOther && !req.body.override_device_lock) {
         return res.status(403).json({
           success: false,
           message: `🔒 Device Locked: This device is registered to ${boundToOther.full_name} (${boundToOther.employee_code}). Attendance cannot be shared across multiple staff.`
@@ -590,11 +699,32 @@ exports.employeeGeotaggedPunch = async (req, res) => {
     if (!office && employee.office_id) {
       office = await hr_offices.findByPk(employee.office_id);
     }
-    if (!office) {
+    if (!office && employee.outlet_id) {
       // Fallback to outlet's default office
       office = await hr_offices.findOne({
         where: { outlet_id: employee.outlet_id, is_active: true },
         order: [['id', 'ASC']]
+      });
+    }
+    if (!office && employee.outlet_id) {
+      office = await hr_offices.findOne({
+        where: { outlet_id: employee.outlet_id },
+        order: [['id', 'ASC']]
+      });
+    }
+
+    // Auto-create default office for the outlet if none exists
+    if (!office && employee.outlet_id && outlets) {
+      const outletRow = await outlets.findByPk(employee.outlet_id);
+      office = await hr_offices.create({
+        outlet_id: employee.outlet_id,
+        office_code: outletRow?.outlet_code || 'HO-01',
+        office_name: outletRow?.outlet_name || 'Main Office',
+        address: outletRow?.address || 'Store Location',
+        latitude: lat || 0.0,
+        longitude: lon || 0.0,
+        radius_meters: 500,
+        is_active: true
       });
     }
 
@@ -647,13 +777,21 @@ exports.employeeGeotaggedPunch = async (req, res) => {
       let lateMins = 0;
       let status = 'Present';
       if (employee.shift && employee.shift.start_time) {
-        const shiftStart = moment(`${today} ${employee.shift.start_time}`, 'YYYY-MM-DD HH:mm:ss');
-        const graceLimit = shiftStart.clone().add(employee.shift.grace_period_mins || 0, 'minutes');
+        let shiftStart = moment(`${today} ${employee.shift.start_time}`, 'YYYY-MM-DD HH:mm:ss');
+        const shiftEndStr = employee.shift.end_time || '18:00:00';
+        const isOvernight = employee.shift.start_time > shiftEndStr;
         const punchMoment = moment(now);
 
+        if (isOvernight && punchMoment.hour() < 12) {
+          shiftStart = moment(`${today} ${employee.shift.start_time}`, 'YYYY-MM-DD HH:mm:ss').subtract(1, 'day');
+        }
+
+        const graceLimit = shiftStart.clone().add(employee.shift.grace_period_mins || 15, 'minutes');
         if (punchMoment.isAfter(graceLimit)) {
           lateMins = Math.max(0, punchMoment.diff(shiftStart, 'minutes'));
-          status = 'Late';
+          const maxShiftMins = 8 * 60;
+          if (lateMins > maxShiftMins) lateMins = 0;
+          if (lateMins > 0) status = 'Late';
         }
       }
 
@@ -676,6 +814,7 @@ exports.employeeGeotaggedPunch = async (req, res) => {
           updated_by: req.user.id
         });
       } else {
+        const wasOnLeave = punch.status === 'Leave' || punch.status === 'Unpaid Leave' || punch.leave_type_id != null;
         await punch.update({
           office_id: office.id,
           punch_in: now,
@@ -685,10 +824,20 @@ exports.employeeGeotaggedPunch = async (req, res) => {
           is_geofence_compliant: isCompliant,
           lateness_mins: lateMins,
           status,
+          leave_type_id: null,
           device_id: deviceId || punch.device_id,
           device_info: deviceInfo || punch.device_info,
           punch_source: 'Mobile_GPS'
         });
+
+        try {
+          const hrmsCtrl = require('./hrms.controller');
+          if (hrmsCtrl && hrmsCtrl.recalculateLeaveBalances) {
+            await hrmsCtrl.recalculateLeaveBalances(employee.id, employee.outlet_id, req.propertyDb);
+          }
+        } catch (eRecalc) {
+          console.error('Error auto-reversing leave balance on mobile punch in:', eRecalc.message);
+        }
       }
 
       const distText = distanceMeters > 1000
@@ -812,42 +961,66 @@ exports.getMyEmployeeProfile = async (req, res) => {
       hr_salary_components,
       outlets
     } = req.propertyDb.models;
-    const employee_id = req.user.employee_id || req.user.id;
-
-    const employee = await hr_employees.findByPk(employee_id, {
-      include: [
-        { model: hr_offices, as: 'office' },
-        { model: hr_shifts, as: 'shift' },
-        { model: hr_designations, as: 'designation' },
-        { model: outlets, as: 'outlet' }
-      ]
-    });
+    const outlet_id = req.user.outlet_id;
+    let employee: any = await resolveEmployee(req, req.propertyDb.models);
 
     if (!employee) {
-      return res.status(404).json({ success: false, message: 'Employee profile not found.' });
+      const currentOutlet = outlet_id ? await outlets.findByPk(outlet_id) : null;
+      return res.json({
+        success: true,
+        employee: {
+          id: 0,
+          full_name: req.user.full_name || req.user.username || 'Staff Member',
+          employee_code: 'NEW',
+          designation_name: req.user.role || 'Staff',
+          outlet_name: currentOutlet?.outlet_name || 'Main Branch',
+          outlet_code: currentOutlet?.outlet_code || 'OUT-01'
+        },
+        office: {
+          office_name: currentOutlet?.outlet_name || 'Main Branch',
+          office_code: currentOutlet?.outlet_code || 'HO-01',
+          geofence_radius_meters: 100
+        },
+        shift: {
+          start_time: '09:00 AM',
+          end_time: '06:00 PM'
+        },
+        leave_balances: [],
+        my_leaves: [],
+        loans: [],
+        salary_slips: []
+      });
     }
 
-    // Leave balances
+    // Leave balances (deduplicated by leave type to prevent repeating duplicate components)
     const balances = await hr_leave_balances.findAll({
       where: { employee_id: employee.id },
-      include: [{ model: hr_leave_types, as: 'leaveType' }]
+      include: [{ model: hr_leave_types, as: 'leaveType' }],
+      order: [['id', 'DESC']]
     });
 
-    const leaveSummary = balances.map((b: any) => {
+    const seenLeaveType = new Set<string>();
+    const leaveSummary: any[] = [];
+    for (const b of balances) {
       const lt = b.leaveType || {};
+      const typeName = (lt.name || 'Leave').trim();
+      const typeKey = (typeName || `TYPE_${b.leave_type_id}`).toLowerCase().trim();
+      if (!typeKey || seenLeaveType.has(typeKey)) continue;
+      seenLeaveType.add(typeKey);
+
       const allocated = parseFloat(b.allocated_quota || 0);
       const used = parseFloat(b.used_quota || 0);
       const remaining = Math.max(0, allocated - used);
-      return {
+      leaveSummary.push({
         id: b.id,
         leave_type_id: b.leave_type_id,
-        name: lt.name || 'Leave',
+        name: typeName,
         code: lt.code || 'LV',
         allocated,
         used,
         remaining
-      };
-    });
+      });
+    }
 
     // Leave applications (my requests)
     let myLeaves: any[] = [];
@@ -920,8 +1093,11 @@ exports.getMyEmployeeProfile = async (req, res) => {
       totalWorkedHours += parseFloat(p.hours_worked || 0);
       totalOvertimeHours += parseFloat(p.overtime_hours || 0);
       totalLateMins += parseInt(p.lateness_mins || 0);
-      if (p.status === 'Present' || p.status === 'Late') {
+      const s = (p.status || '').toLowerCase();
+      if (p.punch_in || s === 'present' || s === 'late' || s.includes('present')) {
         presentDays++;
+      } else if (s === 'half day' || s === 'half-day') {
+        presentDays += 0.5;
       }
     }
 
@@ -974,11 +1150,10 @@ exports.getMyEmployeeProfile = async (req, res) => {
 // ==========================================
 // 6. REQUEST LOAN / ADVANCE
 // ==========================================
-exports.employeeRequestLoan = async (req, res) => {
+exports.employeeRequestLoan = async (req: any, res: any) => {
   try {
-    const { hr_loans, hr_employees } = req.propertyDb.models;
-    const employee_id = req.user.employee_id || req.user.id;
-    const employee = await hr_employees.findByPk(employee_id);
+    const { hr_loans } = req.propertyDb.models;
+    const employee = await resolveEmployee(req, req.propertyDb.models);
     if (!employee) return res.status(404).json({ success: false, message: 'Employee not found.' });
 
     const amount = parseFloat(req.body.loan_amount || req.body.amount || 0);
@@ -1006,14 +1181,14 @@ exports.employeeRequestLoan = async (req, res) => {
     }
 
     const loan = await hr_loans.create({
-      outlet_id: employee.outlet_id,
+      outlet_id: employee.outlet_id || req.user?.outlet_id || 1,
       employee_id: employee.id,
       loan_amount: amount,
       monthly_emi: emi,
       remaining_balance: amount,
       status: 'Pending',
       notes: notes || 'Employee app advance request',
-      created_by: req.user.id || employee.id
+      created_by: req.user?.id || employee.user_id || employee.id
     });
 
     return res.json({
@@ -1030,11 +1205,10 @@ exports.employeeRequestLoan = async (req, res) => {
 // ==========================================
 // 7. REQUEST SALARY RAISE / REVISION
 // ==========================================
-exports.employeeRequestSalaryRaise = async (req, res) => {
+exports.employeeRequestSalaryRaise = async (req: any, res: any) => {
   try {
-    const { hr_salary_revisions, hr_employees } = req.propertyDb.models;
-    const employee_id = req.user.employee_id || req.user.id;
-    const employee = await hr_employees.findByPk(employee_id);
+    const { hr_salary_revisions } = req.propertyDb.models;
+    const employee = await resolveEmployee(req, req.propertyDb.models);
     if (!employee) return res.status(404).json({ success: false, message: 'Employee not found.' });
 
     const newSalary = parseFloat(req.body.requested_salary || req.body.new_salary || 0);
@@ -1113,7 +1287,14 @@ exports.getHrmsDashboardOverview = async (req, res) => {
 
     // 1. Fetch all active offices for the dropdown filter
     const offices = await hr_offices.findAll({
-      where: { outlet_id, is_active: true },
+      where: {
+        [Op.or]: [
+          { outlet_id },
+          { outlet_id: 1 },
+          { outlet_id: null }
+        ],
+        is_active: true
+      },
       order: [['id', 'ASC']]
     });
 

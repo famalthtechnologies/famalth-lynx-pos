@@ -75,9 +75,30 @@ class _RecurringExpensesScreenState extends State<RecurringExpensesScreen> {
             tooltip: 'Refresh Schedulers',
             onPressed: () => ctrl.loadRecurringExpenses(),
           ),
+          const SizedBox(width: 4),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF008060),
+              side: const BorderSide(color: Color(0xFF008060)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () async {
+              final res = await ctrl.triggerDueRecurringExpenses();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(res['message'] ?? 'Due recurring expenses processed & debited into ledger!'),
+                    backgroundColor: res['success'] == true ? const Color(0xFF008060) : Colors.red,
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.play_circle_outline, size: 18),
+            label: const Text('Run Due Now', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
           const SizedBox(width: 8),
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF008060),
@@ -211,6 +232,7 @@ class _RecurringExpensesScreenState extends State<RecurringExpensesScreen> {
                                     DataColumn(label: Text('Expense Description', style: TextStyle(fontWeight: FontWeight.bold))),
                                     DataColumn(label: Text('Amount', style: TextStyle(fontWeight: FontWeight.bold))),
                                     DataColumn(label: Text('Frequency', style: TextStyle(fontWeight: FontWeight.bold))),
+                                    DataColumn(label: Text('Runs Completed', style: TextStyle(fontWeight: FontWeight.bold))),
                                     DataColumn(label: Text('Next Run Date', style: TextStyle(fontWeight: FontWeight.bold))),
                                     DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
                                     DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -221,6 +243,7 @@ class _RecurringExpensesScreenState extends State<RecurringExpensesScreen> {
                                     final nextDate = item['next_generation_date'] != null
                                         ? item['next_generation_date'].toString()
                                         : 'N/A';
+                                    final completedRuns = int.tryParse(item['completed_runs']?.toString() ?? '0') ?? 0;
 
                                     return DataRow(
                                       cells: [
@@ -247,6 +270,24 @@ class _RecurringExpensesScreenState extends State<RecurringExpensesScreen> {
                                             child: Text(
                                               (item['frequency'] ?? 'MONTHLY').toString().toUpperCase(),
                                               style: TextStyle(color: Colors.blue.shade900, fontWeight: FontWeight.bold, fontSize: 11),
+                                            ),
+                                          ),
+                                        ),
+                                        DataCell(
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: completedRuns > 0 ? Colors.green.shade50 : Colors.grey.shade100,
+                                              border: Border.all(color: completedRuns > 0 ? Colors.green.shade300 : Colors.grey.shade300),
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                            child: Text(
+                                              '$completedRuns ${completedRuns == 1 ? 'Run' : 'Runs'}',
+                                              style: TextStyle(
+                                                color: completedRuns > 0 ? Colors.green.shade800 : Colors.grey.shade700,
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 11,
+                                              ),
                                             ),
                                           ),
                                         ),

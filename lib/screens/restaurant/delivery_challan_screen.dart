@@ -4,10 +4,14 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
+import '../../core/api/api_client.dart';
+import '../../core/api/endpoints.dart';
+import '../../models/inventory/item_model.dart';
 import '../../controllers/inventory/item_controller.dart';
 import '../../controllers/restaurant/restaurant_controller.dart';
 import '../../controllers/transport/transport_controller.dart';
 import '../../core/printing/pos_invoice_printer.dart';
+import '../../core/utils/geo_helper.dart';
 import '../inventory/salescreen.dart';
 
 class DeliveryChallanScreen extends StatefulWidget {
@@ -22,6 +26,8 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   final ItemController _itemController = ItemController();
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedStatusFilter = 'ALL';
+  String _selectedDateFilter = 'ALL'; // 'ALL', 'TODAY', 'WEEK', 'MONTH', 'CUSTOM'
+  DateTimeRange? _customDateRange;
   bool _isInit = false;
 
   final NumberFormat _qtyFmt = NumberFormat.decimalPattern();
@@ -49,6 +55,8 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
     super.dispose();
   }
 
+  List<Map<String, dynamic>> _registeredCustomers = [];
+
   Future<void> _loadData() async {
     final restCtrl = Provider.of<RestaurantController>(context, listen: false);
     final transportCtrl = Provider.of<TransportController>(context, listen: false);
@@ -59,15 +67,58 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
       transportCtrl.loadDrivers(),
       transportCtrl.loadActiveTrips(),
       _itemController.load(),
+      _loadRegisteredCustomers(),
     ]);
     if (mounted) {
       setState(() => _isInit = true);
     }
   }
 
-  List<dynamic> _getFilteredChallans(List<dynamic> list) {
-    final query = _searchCtrl.text.trim().toLowerCase();
+  Future<void> _loadRegisteredCustomers() async {
+    try {
+      final res = await ApiClient.get(ApiEndpoints.salesCustomers, silent: true);
+      if (res['success'] == true && res['data'] is List) {
+        _registeredCustomers = List<Map<String, dynamic>>.from(res['data']);
+      }
+    } catch (_) {}
+  }
+
+  List<dynamic> _getDateFilteredChallans(List<dynamic> list) {
+    if (_selectedDateFilter == 'ALL') return list;
+
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+    final weekStart = todayStart.subtract(Duration(days: now.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 7)).subtract(const Duration(milliseconds: 1));
+    final monthStart = DateTime(now.year, now.month, 1);
+    final monthEnd = DateTime(now.year, now.month + 1, 0, 23, 59, 59, 999);
+
     return list.where((item) {
+      final rawDate = item['challan_date'] ?? item['created_at'];
+      if (rawDate == null) return false;
+      final dt = DateTime.tryParse(rawDate.toString())?.toLocal();
+      if (dt == null) return false;
+
+      if (_selectedDateFilter == 'TODAY') {
+        return !dt.isBefore(todayStart) && !dt.isAfter(todayEnd);
+      } else if (_selectedDateFilter == 'WEEK') {
+        return !dt.isBefore(weekStart) && !dt.isAfter(weekEnd);
+      } else if (_selectedDateFilter == 'MONTH') {
+        return !dt.isBefore(monthStart) && !dt.isAfter(monthEnd);
+      } else if (_selectedDateFilter == 'CUSTOM' && _customDateRange != null) {
+        final start = DateTime(_customDateRange!.start.year, _customDateRange!.start.month, _customDateRange!.start.day);
+        final end = DateTime(_customDateRange!.end.year, _customDateRange!.end.month, _customDateRange!.end.day, 23, 59, 59, 999);
+        return !dt.isBefore(start) && !dt.isAfter(end);
+      }
+      return true;
+    }).toList();
+  }
+
+  List<dynamic> _getFilteredChallans(List<dynamic> list) {
+    final dateFiltered = _getDateFilteredChallans(list);
+    final query = _searchCtrl.text.trim().toLowerCase();
+    return dateFiltered.where((item) {
       final status = (item['status'] ?? '').toString().toUpperCase();
       final deliveryStatus = (item['delivery_status'] ?? '').toString().toUpperCase();
 
@@ -95,13 +146,14 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
     final ctrl = context.watch<RestaurantController>();
     final transportCtrl = context.watch<TransportController>();
     final allChallans = ctrl.challans;
+    final dateFiltered = _getDateFilteredChallans(allChallans);
     final filteredList = _getFilteredChallans(allChallans);
 
-    final totalCount = allChallans.length;
-    final inTransitCount = allChallans.where((c) => (c['delivery_status'] ?? '').toString().toUpperCase() == 'IN_TRANSIT').length;
-    final deliveredCount = allChallans.where((c) => (c['delivery_status'] ?? '').toString().toUpperCase() == 'DELIVERED').length;
-    final pendingCount = allChallans.where((c) => c['status'] == 'Issued').length;
-    final totalDispatchedQty = allChallans.fold<double>(
+    final totalCount = dateFiltered.length;
+    final inTransitCount = dateFiltered.where((c) => (c['delivery_status'] ?? '').toString().toUpperCase() == 'IN_TRANSIT').length;
+    final deliveredCount = dateFiltered.where((c) => (c['delivery_status'] ?? '').toString().toUpperCase() == 'DELIVERED').length;
+    final pendingCount = dateFiltered.where((c) => c['status'] == 'Issued').length;
+    final totalDispatchedQty = dateFiltered.fold<double>(
       0.0,
       (sum, c) => sum + (double.tryParse(c['total_qty']?.toString() ?? '0') ?? 0.0),
     );
@@ -225,76 +277,162 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // KPI Metrics Row
-            Row(
-              children: [
-                _buildKpiCard(
-                  title: 'Total Challans Issued',
-                  value: '$totalCount',
-                  subtitle: '${_qtyFmt.format(totalDispatchedQty)} Units Dispatched',
-                  icon: Icons.local_shipping_outlined,
-                  color: Colors.blue,
-                ),
-                const SizedBox(width: 12),
-                _buildKpiCard(
-                  title: 'In-Transit on Trucks',
-                  value: '$inTransitCount',
-                  subtitle: 'En route with Drivers',
-                  icon: Icons.directions_bus_filled_outlined,
-                  color: Colors.indigo,
-                ),
-                const SizedBox(width: 12),
-                _buildKpiCard(
-                  title: 'Delivered (OTP Verified)',
-                  value: '$deliveredCount',
-                  subtitle: 'Successfully Received',
-                  icon: Icons.task_alt,
-                  color: Colors.teal,
-                ),
-                const SizedBox(width: 12),
-                _buildKpiCard(
-                  title: 'Pending Invoicing',
-                  value: '$pendingCount',
-                  subtitle: 'Ready to Convert to Sale',
-                  icon: Icons.pending_actions_outlined,
-                  color: Colors.orange,
-                ),
-              ],
+            // KPI Metrics Row (Responsive Layout)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 900;
+                if (isWide) {
+                  return Row(
+                    children: [
+                      _buildKpiCard(
+                        title: 'Total Challans Issued',
+                        value: '$totalCount',
+                        subtitle: '${_qtyFmt.format(totalDispatchedQty)} Units Dispatched',
+                        icon: Icons.local_shipping_outlined,
+                        color: Colors.blue,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildKpiCard(
+                        title: 'In-Transit on Trucks',
+                        value: '$inTransitCount',
+                        subtitle: 'En route with Drivers',
+                        icon: Icons.directions_bus_filled_outlined,
+                        color: Colors.indigo,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildKpiCard(
+                        title: 'Delivered (OTP Verified)',
+                        value: '$deliveredCount',
+                        subtitle: 'Successfully Received',
+                        icon: Icons.task_alt,
+                        color: Colors.teal,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildKpiCard(
+                        title: 'Pending Invoicing',
+                        value: '$pendingCount',
+                        subtitle: 'Ready to Convert to Sale',
+                        icon: Icons.pending_actions_outlined,
+                        color: Colors.orange,
+                      ),
+                    ],
+                  );
+                }
+
+                final cardWidth = constraints.maxWidth > 550
+                    ? (constraints.maxWidth - 12) / 2
+                    : constraints.maxWidth;
+
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    _buildKpiCard(
+                      title: 'Total Challans Issued',
+                      value: '$totalCount',
+                      subtitle: '${_qtyFmt.format(totalDispatchedQty)} Units Dispatched',
+                      icon: Icons.local_shipping_outlined,
+                      color: Colors.blue,
+                      width: cardWidth,
+                    ),
+                    _buildKpiCard(
+                      title: 'In-Transit on Trucks',
+                      value: '$inTransitCount',
+                      subtitle: 'En route with Drivers',
+                      icon: Icons.directions_bus_filled_outlined,
+                      color: Colors.indigo,
+                      width: cardWidth,
+                    ),
+                    _buildKpiCard(
+                      title: 'Delivered (OTP Verified)',
+                      value: '$deliveredCount',
+                      subtitle: 'Successfully Received',
+                      icon: Icons.task_alt,
+                      color: Colors.teal,
+                      width: cardWidth,
+                    ),
+                    _buildKpiCard(
+                      title: 'Pending Invoicing',
+                      value: '$pendingCount',
+                      subtitle: 'Ready to Convert to Sale',
+                      icon: Icons.pending_actions_outlined,
+                      color: Colors.orange,
+                      width: cardWidth,
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 16),
 
-            // Search & Filter Toolbar
+            // Search & Filter Toolbar (Responsive Status & Date Filters)
             Card(
               elevation: 0.5,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: 'Search by Challan #, Customer Name, Phone, Truck #, or Driver...',
-                          prefixIcon: Icon(Icons.search, size: 20),
-                          isDense: true,
-                          border: InputBorder.none,
-                        ),
+                    TextField(
+                      controller: _searchCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Search by Challan #, Customer Name, Phone, Truck #, or Driver...',
+                        hintStyle: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        isDense: true,
+                        border: InputBorder.none,
+                        suffixIcon: _searchCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() {});
+                                },
+                              )
+                            : null,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'ALL', label: Text('All')),
-                        ButtonSegment(value: 'IN_TRANSIT', label: Text('In-Transit')),
-                        ButtonSegment(value: 'DELIVERED', label: Text('Delivered')),
-                        ButtonSegment(value: 'ISSUED', label: Text('Pending Sale')),
+                    const Divider(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        // Status Filter Chips
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _buildFilterChip('ALL', 'All Status', _selectedStatusFilter == 'ALL', (v) {
+                              setState(() => _selectedStatusFilter = 'ALL');
+                            }),
+                            _buildFilterChip('IN_TRANSIT', 'In-Transit', _selectedStatusFilter == 'IN_TRANSIT', (v) {
+                              setState(() => _selectedStatusFilter = 'IN_TRANSIT');
+                            }),
+                            _buildFilterChip('DELIVERED', 'Delivered', _selectedStatusFilter == 'DELIVERED', (v) {
+                              setState(() => _selectedStatusFilter = 'DELIVERED');
+                            }),
+                            _buildFilterChip('ISSUED', 'Pending Sale', _selectedStatusFilter == 'ISSUED', (v) {
+                              setState(() => _selectedStatusFilter = 'ISSUED');
+                            }),
+                          ],
+                        ),
+                        // Date Filter Chips: Today, Week, Month, Date Range
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _buildDateChip('ALL', 'All Dates'),
+                            _buildDateChip('TODAY', 'Today'),
+                            _buildDateChip('WEEK', 'This Week'),
+                            _buildDateChip('MONTH', 'This Month'),
+                            _buildCustomDateChip(),
+                          ],
+                        ),
                       ],
-                      selected: {_selectedStatusFilter},
-                      onSelectionChanged: (set) {
-                        setState(() => _selectedStatusFilter = set.first);
-                      },
                     ),
                   ],
                 ),
@@ -332,7 +470,9 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                     : Container(
                         color: Colors.white,
                         width: double.infinity,
-                        child: DataTable(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: DataTable(
                           headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
                           dataRowMaxHeight: 76,
                           columns: const [
@@ -556,6 +696,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                               ],
                             );
                           }).toList(),
+                        ),
                         ),
                       ),
               ),
@@ -934,14 +1075,15 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   // TAB 4: DISPATCH MANIFEST & MULTI-CHALLAN GROUPING PER TRUCK
   // =========================================================================
   Widget _buildDispatchManifestTab(List<dynamic> allChallans, TransportController transportCtrl) {
-    // Only pending/unassigned challans can be grouped
+    // Only pending/unassigned challans can be grouped into new dispatch
     final pendingChallans = allChallans.where((c) {
       final delStatus = (c['delivery_status'] ?? 'PENDING').toString().toUpperCase();
-      return delStatus != 'DELIVERED' && c['status'] != 'Converted_To_Sale';
+      final hasTrip = (c['trip_id'] != null && c['trip_id'].toString().trim().isNotEmpty);
+      return delStatus != 'DELIVERED' && delStatus != 'IN_TRANSIT' && !hasTrip && c['status'] != 'Converted_To_Sale';
     }).toList();
 
-    final availableVehicles = transportCtrl.vehicles.where((v) => (v['status'] ?? 'AVAILABLE') == 'AVAILABLE').toList();
-    final availableDrivers = transportCtrl.drivers.where((d) => (d['status'] ?? 'AVAILABLE') == 'AVAILABLE').toList();
+    final fleetVehicles = transportCtrl.vehicles.where((v) => (v['status'] ?? 'AVAILABLE') != 'MAINTENANCE').toList();
+    final fleetDrivers = transportCtrl.drivers.where((d) => (d['status'] ?? 'AVAILABLE') != 'TERMINATED' && (d['status'] ?? 'AVAILABLE') != 'INACTIVE').toList();
     final activeTrips = transportCtrl.activeTrips;
 
     return SingleChildScrollView(
@@ -987,13 +1129,28 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                             isDense: true,
                             prefixIcon: Icon(Icons.rv_hookup, size: 20),
                           ),
-                          items: availableVehicles.map<DropdownMenuItem<int>>((v) {
+                          items: fleetVehicles.map<DropdownMenuItem<int>>((v) {
+                            final isAvailable = (v['status'] ?? 'AVAILABLE') == 'AVAILABLE';
                             return DropdownMenuItem<int>(
                               value: v['id'],
-                              child: Text('${v['vehicle_number']} (${v['vehicle_type']} - ${v['capacity_tonnage']} ${v['capacity_unit']})'),
+                              child: Text(
+                                '${v['vehicle_number']} (${v['vehicle_type']} • ${isAvailable ? 'Available' : 'On Trip: Add Consignment'})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             );
                           }).toList(),
-                          onChanged: (val) => setState(() => _tripVehicleId = val),
+                          onChanged: (val) {
+                            setState(() {
+                              _tripVehicleId = val;
+                              // If vehicle is already on trip, auto-select its current driver
+                              if (val != null) {
+                                final selectedVehicle = fleetVehicles.firstWhere((v) => v['id'] == val, orElse: () => {});
+                                if (selectedVehicle['current_driver_id'] != null) {
+                                  _tripDriverId = selectedVehicle['current_driver_id'];
+                                }
+                              }
+                            });
+                          },
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -1008,10 +1165,14 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                             isDense: true,
                             prefixIcon: Icon(Icons.person_pin, size: 20),
                           ),
-                          items: availableDrivers.map<DropdownMenuItem<int>>((d) {
+                          items: fleetDrivers.map<DropdownMenuItem<int>>((d) {
+                            final isAvailable = (d['status'] ?? 'AVAILABLE') == 'AVAILABLE';
                             return DropdownMenuItem<int>(
                               value: d['id'],
-                              child: Text('${d['driver_name']} (Ph: ${d['phone']})'),
+                              child: Text(
+                                '${d['driver_name']} (Ph: ${d['phone']} • ${isAvailable ? 'Available' : 'On Trip'})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             );
                           }).toList(),
                           onChanged: (val) => setState(() => _tripDriverId = val),
@@ -1180,10 +1341,10 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isNarrow = constraints.maxWidth < 650;
+                          final infoWidget = Row(
                             children: [
                               Container(
                                 padding: const EdgeInsets.all(8),
@@ -1194,22 +1355,29 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                 child: const Icon(Icons.local_shipping, color: Colors.deepOrange),
                               ),
                               const SizedBox(width: 10),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Truck: ${vehicle['vehicle_number'] ?? 'N/A'} (${vehicle['vehicle_type'] ?? 'Truck'})',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                  ),
-                                  Text(
-                                    'Driver: ${driver['driver_name'] ?? 'Assigned'} (Ph: ${driver['phone'] ?? 'N/A'})',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                                  ),
-                                ],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Truck: ${vehicle['vehicle_number'] ?? 'N/A'} (${vehicle['vehicle_type'] ?? 'Truck'})',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                    ),
+                                    Text(
+                                      'Driver: ${driver['driver_name'] ?? 'Assigned'} (Ph: ${driver['phone'] ?? 'N/A'})',
+                                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                    ),
+                                    _buildDriverLiveGpsWidget(driver),
+                                  ],
+                                ),
                               ),
                             ],
-                          ),
-                          Row(
+                          );
+
+                          final actionsWidget = Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1223,7 +1391,6 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.blue.shade900),
                                 ),
                               ),
-                              const SizedBox(width: 8),
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
                                 onPressed: () async {
@@ -1237,8 +1404,28 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                 label: const Text('Release Truck', style: TextStyle(fontSize: 11)),
                               ),
                             ],
-                          ),
-                        ],
+                          );
+
+                          if (isNarrow) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                infoWidget,
+                                const SizedBox(height: 10),
+                                actionsWidget,
+                              ],
+                            );
+                          }
+
+                          return Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(child: infoWidget),
+                              const SizedBox(width: 12),
+                              actionsWidget,
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 12),
                       const Divider(),
@@ -1252,21 +1439,24 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${ch['challan_no']} - ${ch['customer_name']} (Qty: ${ch['total_qty']} Units)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12,
-                                      decoration: isDelivered ? TextDecoration.lineThrough : null,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${ch['challan_no']} - ${ch['customer_name']} (Qty: ${ch['total_qty']} Units)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12,
+                                        decoration: isDelivered ? TextDecoration.lineThrough : null,
+                                      ),
                                     ),
-                                  ),
-                                  if (ch['delivery_otp'] != null && !isDelivered)
-                                    Text('Delivery OTP: ${ch['delivery_otp']}', style: const TextStyle(fontSize: 11, color: Color(0xFF008060), fontWeight: FontWeight.bold)),
-                                ],
+                                    if (ch['delivery_otp'] != null && !isDelivered)
+                                      Text('Delivery OTP: ${ch['delivery_otp']}', style: const TextStyle(fontSize: 11, color: Color(0xFF008060), fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
                               ),
+                              const SizedBox(width: 8),
                               if (!isDelivered)
                                 FilledButton.tonal(
                                   onPressed: () => _openVerifyDeliveryDialog(ch),
@@ -1726,115 +1916,352 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   // DIALOG: ADD / EDIT DRIVER
   // =========================================================================
   void _openDriverDialog({Map<String, dynamic>? existing}) {
-    final nameCtrl = TextEditingController(text: existing?['driver_name'] ?? '');
-    final phoneCtrl = TextEditingController(text: existing?['phone'] ?? '');
-    final dlCtrl = TextEditingController(text: existing?['license_number'] ?? '');
-    final addressCtrl = TextEditingController(text: existing?['address'] ?? '');
+    final nameCtrl = TextEditingController(text: existing?['driver_name']?.toString() ?? '');
+    final phoneCtrl = TextEditingController(text: existing?['phone']?.toString() ?? '');
+    final emailCtrl = TextEditingController(text: existing?['email']?.toString() ?? '');
+    final passwordCtrl = TextEditingController();
+    final dlCtrl = TextEditingController(text: existing?['license_number']?.toString() ?? '');
+    final addressCtrl = TextEditingController(text: existing?['address']?.toString() ?? '');
+    String status = existing?['status'] ?? 'AVAILABLE';
 
     showDialog(
       context: context,
       builder: (dialogCtx) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Row(
-            children: [
-              const Icon(Icons.badge, color: Color(0xFF008060)),
-              const SizedBox(width: 8),
-              Text(existing == null ? 'Add Driver Profile' : 'Edit Driver Profile'),
-            ],
-          ),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              title: Row(
                 children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Driver Full Name *',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Driver Mobile Phone Number *',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: dlCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(
-                      labelText: 'Driving License (DL) Number',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: addressCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Address / Emergency Contact Details',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
+                  const Icon(Icons.badge, color: Color(0xFF008060)),
+                  const SizedBox(width: 8),
+                  Text(existing == null ? 'Add Driver Profile' : 'Edit Driver Profile'),
                 ],
               ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Cancel')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF008060)),
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Driver Name is required')));
-                  return;
-                }
-                if (phoneCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Phone Number is required')));
-                  return;
-                }
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: nameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Driver Full Name *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile Phone Number (Login ID) *',
+                          hintText: 'e.g. 9876543210',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Driver Email ID (Login & OTP Reset)',
+                          hintText: 'driver@company.com',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: passwordCtrl,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText: existing == null ? 'Initial App Password *' : 'Update Password (Optional)',
+                          hintText: existing == null ? 'Default: 123456' : 'Encrypted (enter new password to change)',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        value: status,
+                        decoration: const InputDecoration(
+                          labelText: 'Driver Status',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'AVAILABLE', child: Text('AVAILABLE (Active on fleet)')),
+                          DropdownMenuItem(value: 'BOOKED', child: Text('BOOKED (On active trip)')),
+                          DropdownMenuItem(value: 'ON_LEAVE', child: Text('ON LEAVE')),
+                          DropdownMenuItem(value: 'INACTIVE', child: Text('INACTIVE (Auto-logout driver app)')),
+                          DropdownMenuItem(value: 'TERMINATED', child: Text('TERMINATED (Block app access)')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setDialogState(() => status = val);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: dlCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'Driving License (DL) Number',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: addressCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Address / Emergency Contact Details',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Cancel')),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF008060)),
+                  onPressed: () async {
+                    if (nameCtrl.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Driver Name is required')));
+                      return;
+                    }
+                    if (phoneCtrl.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Phone Number is required')));
+                      return;
+                    }
 
-                final transportCtrl = Provider.of<TransportController>(context, listen: false);
-                bool ok = false;
-                if (existing == null) {
-                  ok = await transportCtrl.addDriver(
-                    driverName: nameCtrl.text.trim(),
-                    phone: phoneCtrl.text.trim(),
-                    licenseNumber: dlCtrl.text.trim(),
-                    address: addressCtrl.text.trim(),
-                  );
-                } else {
-                  ok = await transportCtrl.updateDriver(existing['id'], {
-                    'driver_name': nameCtrl.text.trim(),
-                    'phone': phoneCtrl.text.trim(),
-                    'license_number': dlCtrl.text.trim(),
-                    'address': addressCtrl.text.trim(),
-                  });
-                }
+                    final transportCtrl = Provider.of<TransportController>(context, listen: false);
+                    bool ok = false;
+                    if (existing == null) {
+                      ok = await transportCtrl.addDriver(
+                        driverName: nameCtrl.text.trim(),
+                        phone: phoneCtrl.text.trim(),
+                        email: emailCtrl.text.trim(),
+                        password: passwordCtrl.text.trim().isNotEmpty ? passwordCtrl.text.trim() : '123456',
+                        licenseNumber: dlCtrl.text.trim(),
+                        address: addressCtrl.text.trim(),
+                        status: status,
+                      );
+                    } else {
+                      final Map<String, dynamic> updateData = {
+                        'driver_name': nameCtrl.text.trim(),
+                        'phone': phoneCtrl.text.trim(),
+                        'email': emailCtrl.text.trim(),
+                        'license_number': dlCtrl.text.trim(),
+                        'address': addressCtrl.text.trim(),
+                        'status': status,
+                      };
+                      if (passwordCtrl.text.trim().isNotEmpty) {
+                        updateData['password'] = passwordCtrl.text.trim();
+                      }
+                      ok = await transportCtrl.updateDriver(existing['id'], updateData);
+                    }
 
-                if (ok && context.mounted) {
-                  Navigator.pop(dialogCtx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(existing == null ? 'Driver profile created successfully!' : 'Driver profile updated!'),
-                      backgroundColor: const Color(0xFF008060),
+                    if (ok && context.mounted) {
+                      Navigator.pop(dialogCtx);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(existing == null ? 'Driver profile created successfully!' : 'Driver profile updated!'),
+                          backgroundColor: const Color(0xFF008060),
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(existing == null ? 'Save Driver' : 'Update Driver'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // =========================================================================
+  // DIALOG: SEARCH & SELECT MULTIPLE CATALOG ITEMS
+  // =========================================================================
+  void _openMultiItemPickerDialog(
+    BuildContext context,
+    List<Item> catalogItems,
+    Function(List<Map<String, dynamic>> items) onAddItems,
+  ) {
+    String searchQuery = '';
+    final Map<int, double> selectedQtys = {};
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setPickerState) {
+            final filteredItems = catalogItems.where((it) {
+              if (searchQuery.isEmpty) return true;
+              final q = searchQuery.toLowerCase();
+              final name = it.itemName.toLowerCase();
+              final code = (it.itemCode ?? '').toLowerCase();
+              final barcode = (it.barcode ?? '').toLowerCase();
+              return name.contains(q) || code.contains(q) || barcode.contains(q);
+            }).toList();
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              title: const Row(
+                children: [
+                  Icon(Icons.inventory_2_outlined, color: Color(0xFF008060)),
+                  SizedBox(width: 8),
+                  Text('Search & Add Multiple Items', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: SizedBox(
+                width: 620,
+                height: 520,
+                child: Column(
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        hintText: 'Search by item name, item code, or barcode...',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear),
+                                onPressed: () => setPickerState(() => searchQuery = ''),
+                              )
+                            : null,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        isDense: true,
+                      ),
+                      onChanged: (val) => setPickerState(() => searchQuery = val),
                     ),
-                  );
-                }
-              },
-              child: Text(existing == null ? 'Save Driver' : 'Update Driver'),
-            ),
-          ],
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: filteredItems.isEmpty
+                          ? const Center(child: Text('No items found matching search', style: TextStyle(color: Colors.grey)))
+                          : ListView.separated(
+                              itemCount: filteredItems.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (ctx, i) {
+                                final item = filteredItems[i];
+                                final isSelected = selectedQtys.containsKey(item.id);
+                                final qty = selectedQtys[item.id] ?? 1.0;
+
+                                return ListTile(
+                                  dense: true,
+                                  leading: Checkbox(
+                                    value: isSelected,
+                                    activeColor: const Color(0xFF008060),
+                                    onChanged: (val) {
+                                      setPickerState(() {
+                                        if (val == true) {
+                                          selectedQtys[item.id] = 1.0;
+                                        } else {
+                                          selectedQtys.remove(item.id);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                  title: Text(
+                                    item.itemName,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  subtitle: Text(
+                                    'Code: ${item.itemCode ?? 'N/A'} • Unit: ${item.unit} • Rate: ₹${item.rate.toStringAsFixed(2)}',
+                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                  ),
+                                  trailing: isSelected
+                                      ? SizedBox(
+                                          width: 140,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                icon: const Icon(Icons.remove_circle_outline, size: 20, color: Colors.red),
+                                                onPressed: () {
+                                                  setPickerState(() {
+                                                    if (qty > 1) {
+                                                      selectedQtys[item.id] = qty - 1;
+                                                    } else {
+                                                      selectedQtys.remove(item.id);
+                                                    }
+                                                  });
+                                                },
+                                              ),
+                                              Expanded(
+                                                child: Text(
+                                                  '$qty ${item.unit}',
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                                ),
+                                              ),
+                                              IconButton(
+                                                icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF008060)),
+                                                onPressed: () {
+                                                  setPickerState(() {
+                                                    selectedQtys[item.id] = qty + 1;
+                                                  });
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            side: const BorderSide(color: Color(0xFF008060)),
+                                          ),
+                                          onPressed: () {
+                                            setPickerState(() {
+                                              selectedQtys[item.id] = 1.0;
+                                            });
+                                          },
+                                          child: const Text('+ Add', style: TextStyle(color: Color(0xFF008060), fontSize: 12)),
+                                        ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF008060)),
+                  onPressed: selectedQtys.isEmpty
+                      ? null
+                      : () {
+                          final List<Map<String, dynamic>> result = [];
+                          selectedQtys.forEach((itemId, qty) {
+                            final it = catalogItems.firstWhere((element) => element.id == itemId);
+                            result.add({
+                              'item_id': it.id,
+                              'item_name': it.itemName,
+                              'unit': it.unit,
+                              'qty': qty,
+                            });
+                          });
+                          onAddItems(result);
+                          Navigator.pop(dialogCtx);
+                        },
+                  icon: const Icon(Icons.playlist_add_check, size: 18),
+                  label: Text('Add Selected (${selectedQtys.length} Items)'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -1844,10 +2271,36 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   // DIALOG: ISSUE NEW DELIVERY CHALLAN (WITH OPTIONAL TRUCK & DRIVER ASSIGNMENT)
   // =========================================================================
   void _openIssueChallanDialog(BuildContext mainContext) {
+    _loadRegisteredCustomers();
     final customerNameCtrl = TextEditingController();
     final customerPhoneCtrl = TextEditingController();
     final destinationCtrl = TextEditingController();
     final eWayCtrl = TextEditingController();
+
+    customerPhoneCtrl.addListener(() {
+      final text = customerPhoneCtrl.text.trim();
+      if (text.length >= 10 && customerNameCtrl.text.trim().isEmpty) {
+        final digits = text.replaceAll(RegExp(r'\D'), '');
+        final last10 = digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
+        final match = _registeredCustomers.firstWhere(
+          (c) {
+            final p = (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+            return p.isNotEmpty && p.endsWith(last10);
+          },
+          orElse: () => <String, dynamic>{},
+        );
+        if (match.isNotEmpty) {
+          final nm = (match['customer_name'] ?? match['name'] ?? '').toString().trim();
+          final addr = (match['customer_address'] ?? match['address'] ?? match['shipping_address'] ?? '').toString().trim();
+          if (nm.isNotEmpty && customerNameCtrl.text.trim().isEmpty) {
+            customerNameCtrl.text = nm;
+          }
+          if (addr.isNotEmpty && destinationCtrl.text.trim().isEmpty) {
+            destinationCtrl.text = addr;
+          }
+        }
+      }
+    });
 
     int? assignedVehicleId;
     int? assignedDriverId;
@@ -1855,8 +2308,8 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
     List<Map<String, dynamic>> lineItems = [];
     final catalogItems = _itemController.list;
     final transportCtrl = Provider.of<TransportController>(mainContext, listen: false);
-    final availableVehicles = transportCtrl.vehicles.where((v) => (v['status'] ?? 'AVAILABLE') == 'AVAILABLE').toList();
-    final availableDrivers = transportCtrl.drivers.where((d) => (d['status'] ?? 'AVAILABLE') == 'AVAILABLE').toList();
+    final availableVehicles = transportCtrl.vehicles.where((v) => (v['status'] ?? 'AVAILABLE') != 'MAINTENANCE').toList();
+    final availableDrivers = transportCtrl.drivers.where((d) => (d['status'] ?? 'AVAILABLE') != 'TERMINATED' && (d['status'] ?? 'AVAILABLE') != 'INACTIVE').toList();
 
     showDialog(
       context: mainContext,
@@ -1873,35 +2326,208 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                 ],
               ),
               content: SizedBox(
-                width: 680,
+                width: 720,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Customer info
+                      // Customer info with Autocomplete (Searchable Name & Phone)
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: TextField(
-                              controller: customerNameCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Customer / Retailer Name *',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
+                            child: RawAutocomplete<Map<String, dynamic>>(
+                              textEditingController: customerNameCtrl,
+                              focusNode: FocusNode(),
+                              optionsBuilder: (TextEditingValue textEditingValue) {
+                                if (textEditingValue.text.trim().isEmpty) {
+                                  return const Iterable<Map<String, dynamic>>.empty();
+                                }
+                                final q = textEditingValue.text.toLowerCase().trim();
+                                return _registeredCustomers.where((c) {
+                                  final name = (c['customer_name'] ?? c['name'] ?? '').toString().toLowerCase();
+                                  final phone = (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString().toLowerCase();
+                                  final addr = (c['customer_address'] ?? c['address'] ?? c['shipping_address'] ?? '').toString().toLowerCase();
+                                  return name.contains(q) || phone.contains(q) || addr.contains(q);
+                                });
+                              },
+                              displayStringForOption: (c) => (c['customer_name'] ?? c['name'] ?? '').toString(),
+                              onSelected: (Map<String, dynamic> selection) {
+                                setDialogState(() {
+                                  final name = (selection['customer_name'] ?? selection['name'] ?? '').toString().trim();
+                                  final ph = (selection['customer_phone'] ?? selection['phone'] ?? selection['mobile'] ?? '').toString().trim();
+                                  final addr = (selection['customer_address'] ?? selection['address'] ?? selection['shipping_address'] ?? selection['billing_address'] ?? selection['city'] ?? '').toString().trim();
+                                  if (name.isNotEmpty) customerNameCtrl.text = name;
+                                  if (ph.isNotEmpty) customerPhoneCtrl.text = ph;
+                                  if (addr.isNotEmpty) destinationCtrl.text = addr;
+                                });
+                              },
+                              fieldViewBuilder: (context, fieldTextEditingController, focusNode, onFieldSubmitted) {
+                                return TextField(
+                                  controller: fieldTextEditingController,
+                                  focusNode: focusNode,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Customer / Retailer Name *',
+                                    hintText: 'Type to search customer...',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    prefixIcon: Icon(Icons.person, size: 18),
+                                  ),
+                                );
+                              },
+                              optionsViewBuilder: (context, onSelected, options) {
+                                return Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Material(
+                                    elevation: 6.0,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      width: 350,
+                                      constraints: const BoxConstraints(maxHeight: 220),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: ListView.builder(
+                                        padding: EdgeInsets.zero,
+                                        shrinkWrap: true,
+                                        itemCount: options.length,
+                                        itemBuilder: (BuildContext context, int index) {
+                                          final c = options.elementAt(index);
+                                          final name = (c['customer_name'] ?? c['name'] ?? '').toString();
+                                          final phone = (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString();
+                                          final addr = (c['customer_address'] ?? c['address'] ?? c['shipping_address'] ?? '').toString();
+                                          return ListTile(
+                                            dense: true,
+                                            leading: Container(
+                                              padding: const EdgeInsets.all(5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF008060).withValues(alpha: 0.1),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(Icons.person_pin_circle_rounded, size: 18, color: Color(0xFF008060)),
+                                            ),
+                                            title: Text(
+                                              name.isNotEmpty ? name : 'Customer ($phone)',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+                                            ),
+                                            subtitle: Text(
+                                              [
+                                                if (phone.isNotEmpty) '📞 $phone',
+                                                if (addr.isNotEmpty) '📍 $addr',
+                                              ].join('  •  '),
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            onTap: () => onSelected(c),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: TextField(
-                              controller: customerPhoneCtrl,
-                              keyboardType: TextInputType.phone,
-                              decoration: const InputDecoration(
-                                labelText: 'Customer Phone *',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
+                            child: RawAutocomplete<Map<String, dynamic>>(
+                              textEditingController: customerPhoneCtrl,
+                              focusNode: FocusNode(),
+                              optionsBuilder: (TextEditingValue textEditingValue) {
+                                if (textEditingValue.text.trim().isEmpty) {
+                                  return const Iterable<Map<String, dynamic>>.empty();
+                                }
+                                final q = textEditingValue.text.toLowerCase().trim();
+                                return _registeredCustomers.where((c) {
+                                  final phone = (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString().toLowerCase();
+                                  final name = (c['customer_name'] ?? c['name'] ?? '').toString().toLowerCase();
+                                  final addr = (c['customer_address'] ?? c['address'] ?? c['shipping_address'] ?? '').toString().toLowerCase();
+                                  return phone.contains(q) || name.contains(q) || addr.contains(q);
+                                });
+                              },
+                              displayStringForOption: (c) => (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString(),
+                              onSelected: (Map<String, dynamic> selection) {
+                                setDialogState(() {
+                                  final ph = (selection['customer_phone'] ?? selection['phone'] ?? selection['mobile'] ?? '').toString().trim();
+                                  final nm = (selection['customer_name'] ?? selection['name'] ?? '').toString().trim();
+                                  final addr = (selection['customer_address'] ?? selection['address'] ?? selection['shipping_address'] ?? selection['billing_address'] ?? selection['city'] ?? '').toString().trim();
+                                  if (ph.isNotEmpty) customerPhoneCtrl.text = ph;
+                                  if (nm.isNotEmpty) customerNameCtrl.text = nm;
+                                  if (addr.isNotEmpty) destinationCtrl.text = addr;
+                                });
+                              },
+                              fieldViewBuilder: (context, fieldTextEditingController, focusNode, onFieldSubmitted) {
+                                return TextField(
+                                  controller: fieldTextEditingController,
+                                  focusNode: focusNode,
+                                  keyboardType: TextInputType.phone,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Customer Phone *',
+                                    hintText: 'Type to search phone...',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    prefixIcon: Icon(Icons.phone, size: 18),
+                                  ),
+                                );
+                              },
+                              optionsViewBuilder: (context, onSelected, options) {
+                                return Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Material(
+                                    elevation: 6.0,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      width: 350,
+                                      constraints: const BoxConstraints(maxHeight: 220),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: ListView.builder(
+                                        padding: EdgeInsets.zero,
+                                        shrinkWrap: true,
+                                        itemCount: options.length,
+                                        itemBuilder: (BuildContext context, int index) {
+                                          final c = options.elementAt(index);
+                                          final name = (c['customer_name'] ?? c['name'] ?? '').toString();
+                                          final phone = (c['customer_phone'] ?? c['phone'] ?? c['mobile'] ?? '').toString();
+                                          final addr = (c['customer_address'] ?? c['address'] ?? c['shipping_address'] ?? '').toString();
+                                          return ListTile(
+                                            dense: true,
+                                            leading: Container(
+                                              padding: const EdgeInsets.all(5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF008060).withValues(alpha: 0.1),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(Icons.phone_iphone, size: 18, color: Color(0xFF008060)),
+                                            ),
+                                            title: Text(
+                                              phone.isNotEmpty ? phone : 'No Phone',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+                                            ),
+                                            subtitle: Text(
+                                              [
+                                                if (name.isNotEmpty) '👤 $name',
+                                                if (addr.isNotEmpty) '📍 $addr',
+                                              ].join('  •  '),
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            onTap: () => onSelected(c),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ],
@@ -2004,27 +2630,48 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                       const Divider(),
                       const SizedBox(height: 8),
 
-                      // Items list header
+                      // Items list header with Multi-Add button (Case 3)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Dispatch Line Items', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          TextButton.icon(
-                            onPressed: () {
-                              if (catalogItems.isNotEmpty) {
-                                final first = catalogItems.first;
-                                setDialogState(() {
-                                  lineItems.add({
-                                    'item_id': first.id,
-                                    'item_name': first.itemName,
-                                    'unit': first.unit,
-                                    'qty': 1.0,
+                          Row(
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF008060),
+                                  side: const BorderSide(color: Color(0xFF008060)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                ),
+                                onPressed: () {
+                                  _openMultiItemPickerDialog(mainContext, catalogItems, (newItems) {
+                                    setDialogState(() {
+                                      lineItems.addAll(newItems);
+                                    });
                                   });
-                                });
-                              }
-                            },
-                            icon: const Icon(Icons.add_circle_outline, size: 18),
-                            label: const Text('Add Line Item'),
+                                },
+                                icon: const Icon(Icons.playlist_add, size: 18),
+                                label: const Text('Search & Add Multiple Items'),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton.icon(
+                                onPressed: () {
+                                  if (catalogItems.isNotEmpty) {
+                                    final first = catalogItems.first;
+                                    setDialogState(() {
+                                      lineItems.add({
+                                        'item_id': first.id,
+                                        'item_name': first.itemName,
+                                        'unit': first.unit,
+                                        'qty': 1.0,
+                                      });
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.add_circle_outline, size: 18),
+                                label: const Text('Add Single'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -2040,7 +2687,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                           ),
                           child: const Center(
                             child: Text(
-                              'No line items added yet. Click "+ Add Line Item" above.',
+                              'No line items added yet. Click "+ Search & Add Multiple Items" above.',
                               style: TextStyle(fontSize: 12, color: Colors.grey),
                             ),
                           ),
@@ -2069,12 +2716,12 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                       items: catalogItems.map((catItem) {
                                         return DropdownMenuItem<int>(
                                           value: catItem.id,
-                                          child: Text('${catItem.itemCode} - ${catItem.itemName}'),
+                                          child: Text('${catItem.itemCode} - ${catItem.itemName} (${catItem.unit})'),
                                         );
                                       }).toList(),
                                       onChanged: (val) {
                                         if (val != null) {
-                                          final found = catalogItems.firstWhere((it) => it.id == val);
+                                          final found = catalogItems.firstWhere((it) => it.id == val, orElse: () => catalogItems.first);
                                           setDialogState(() {
                                             row['item_id'] = found.id;
                                             row['item_name'] = found.itemName;
@@ -2142,10 +2789,16 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                     Map<String, dynamic>? selectedVehicleObj;
                     Map<String, dynamic>? selectedDriverObj;
                     if (assignedVehicleId != null) {
-                      selectedVehicleObj = availableVehicles.firstWhere((v) => v['id'] == assignedVehicleId);
+                      selectedVehicleObj = availableVehicles.firstWhere(
+                        (v) => v['id'] == assignedVehicleId,
+                        orElse: () => <String, dynamic>{},
+                      );
                     }
                     if (assignedDriverId != null) {
-                      selectedDriverObj = availableDrivers.firstWhere((d) => d['id'] == assignedDriverId);
+                      selectedDriverObj = availableDrivers.firstWhere(
+                        (d) => d['id'] == assignedDriverId,
+                        orElse: () => <String, dynamic>{},
+                      );
                     }
 
                     Navigator.pop(dialogCtx);
@@ -2165,13 +2818,28 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                     });
 
                     if (success && mainContext.mounted) {
+                      final enteredName = customerNameCtrl.text.trim();
+                      final enteredPhone = customerPhoneCtrl.text.trim();
+                      final enteredAddr = destinationCtrl.text.trim();
+                      if (enteredPhone.isNotEmpty) {
+                        final exists = _registeredCustomers.any((c) =>
+                            (c['customer_phone'] ?? c['phone'] ?? '').toString().trim() == enteredPhone);
+                        if (!exists) {
+                          _registeredCustomers.insert(0, {
+                            'customer_name': enteredName,
+                            'customer_phone': enteredPhone,
+                            'customer_address': enteredAddr,
+                          });
+                        }
+                      }
                       ScaffoldMessenger.of(mainContext).showSnackBar(
                         const SnackBar(
-                          content: Text('Delivery Challan issued successfully! Stock deducted & Truck assigned.'),
+                          content: Text('Delivery Challan issued successfully! Customer synced & stock deducted.'),
                           backgroundColor: Color(0xFF008060),
                         ),
                       );
                       _loadData();
+                      _loadRegisteredCustomers();
                     }
                   },
                   icon: const Icon(Icons.check, size: 18),
@@ -2509,39 +3177,206 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
     required String subtitle,
     required IconData icon,
     required Color color,
+    double? width,
   }) {
-    return Expanded(
-      child: Card(
-        elevation: 0.5,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, color: color, size: 24),
+    final card = Card(
+      elevation: 0.5,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.grey.shade900)),
-                    const SizedBox(height: 2),
-                    Text(subtitle, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
-                  ],
-                ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 2),
+                  Text(value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Colors.grey.shade900)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
+      ),
+    );
+
+    if (width != null) {
+      return SizedBox(width: width, child: card);
+    }
+    return Expanded(child: card);
+  }
+
+  Widget _buildFilterChip(String value, String label, bool isSelected, Function(bool) onSelected) {
+    return FilterChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          color: isSelected ? Colors.white : Colors.black87,
+        ),
+      ),
+      selected: isSelected,
+      selectedColor: const Color(0xFF008060),
+      checkmarkColor: Colors.white,
+      showCheckmark: false,
+      backgroundColor: Colors.grey.shade100,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: isSelected ? const Color(0xFF008060) : Colors.grey.shade300),
+      ),
+      onSelected: onSelected,
+    );
+  }
+
+  Widget _buildDateChip(String key, String label) {
+    final isSelected = _selectedDateFilter == key;
+    return FilterChip(
+      avatar: isSelected ? null : const Icon(Icons.calendar_today, size: 12, color: Colors.blueGrey),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          color: isSelected ? Colors.white : Colors.blueGrey.shade800,
+        ),
+      ),
+      selected: isSelected,
+      selectedColor: const Color(0xFF0B5CAD),
+      checkmarkColor: Colors.white,
+      showCheckmark: false,
+      backgroundColor: Colors.blueGrey.shade50,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: isSelected ? const Color(0xFF0B5CAD) : Colors.blueGrey.shade200),
+      ),
+      onSelected: (_) {
+        setState(() {
+          _selectedDateFilter = key;
+        });
+      },
+    );
+  }
+
+  Widget _buildCustomDateChip() {
+    final isSelected = _selectedDateFilter == 'CUSTOM';
+    String label = 'Date Range';
+    if (_customDateRange != null && isSelected) {
+      final f = DateFormat('dd MMM');
+      label = '${f.format(_customDateRange!.start)} - ${f.format(_customDateRange!.end)}';
+    }
+
+    return ActionChip(
+      avatar: Icon(Icons.date_range, size: 13, color: isSelected ? Colors.white : const Color(0xFF0B5CAD)),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+          color: isSelected ? Colors.white : const Color(0xFF0B5CAD),
+        ),
+      ),
+      backgroundColor: isSelected ? const Color(0xFF0B5CAD) : Colors.blue.shade50,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: isSelected ? const Color(0xFF0B5CAD) : Colors.blue.shade300),
+      ),
+      onPressed: () async {
+        final now = DateTime.now();
+        final picked = await showDateRangePicker(
+          context: context,
+          firstDate: DateTime(now.year - 2),
+          lastDate: DateTime(now.year + 1),
+          initialDateRange: _customDateRange ?? DateTimeRange(
+            start: now.subtract(const Duration(days: 7)),
+            end: now,
+          ),
+          builder: (context, child) {
+            return Theme(
+              data: Theme.of(context).copyWith(
+                colorScheme: const ColorScheme.light(
+                  primary: Color(0xFF008060),
+                  onPrimary: Colors.white,
+                ),
+              ),
+              child: child!,
+            );
+          },
+        );
+        if (picked != null) {
+          setState(() {
+            _customDateRange = picked;
+            _selectedDateFilter = 'CUSTOM';
+          });
+        }
+      },
+    );
+  }
+
+  Widget _buildDriverLiveGpsWidget(Map<String, dynamic> driver) {
+    final rawAddr = driver['last_location_address']?.toString().trim();
+    final lat = driver['last_latitude'] != null ? double.tryParse(driver['last_latitude'].toString()) : null;
+    final lng = driver['last_longitude'] != null ? double.tryParse(driver['last_longitude'].toString()) : null;
+
+    if ((rawAddr == null || rawAddr.isEmpty) && lat == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4.0),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.location_searching, size: 13, color: Colors.orange.shade700),
+            const SizedBox(width: 4),
+            Text(
+              'Live GPS: Waiting for driver location...',
+              style: TextStyle(fontSize: 11, color: Colors.orange.shade800, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Trigger async geocode if needed
+    if (lat != null && lng != null) {
+      final key = '${lat.toStringAsFixed(3)},${lng.toStringAsFixed(3)}';
+      if (!GeoHelper.hasCached(key)) {
+        GeoHelper.reverseGeocode(lat, lng).then((res) {
+          if (res != null && mounted) setState(() {});
+        });
+      }
+    }
+
+    final displayText = GeoHelper.formatLocation(rawAddr, lat, lng);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4.0),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        children: [
+          const Icon(Icons.location_on, size: 14, color: Colors.green),
+          Text(
+            'Live GPS: $displayText',
+            style: TextStyle(fontSize: 11, color: Colors.green.shade800, fontWeight: FontWeight.w600),
+          ),
+        ],
       ),
     );
   }

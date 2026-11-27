@@ -25,23 +25,41 @@ function evalFormula(formula, baseSalary, basic) {
 exports.getSalaryComponents = async (req, res) => {
     try {
         const { hr_salary_components } = req.propertyDb.models;
-        const data = await hr_salary_components.findAll({ where: { outlet_id: req.user.outlet_id } });
-        return res.json({ success: true, data });
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const data = await hr_salary_components.findAll({
+            where: {
+                [Op.or]: [
+                    { outlet_id },
+                    { outlet_id: 1 },
+                    { outlet_id: null }
+                ]
+            },
+            order: [['id', 'ASC']]
+        });
+        const seenComp = new Set();
+        const unique = data.filter((item) => {
+            const k = (item.name || '').toLowerCase().trim();
+            if (!k || seenComp.has(k))
+                return false;
+            seenComp.add(k);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
 exports.createSalaryComponent = async (req, res) => {
-  try {
-    const { hr_salary_components } = req.propertyDb.models;
-    const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    const data = await hr_salary_components.create({
-      ...req.body,
-      office_id,
-      outlet_id: req.user.outlet_id,
-      created_by: req.user.id
-    });
+    try {
+        const { hr_salary_components } = req.propertyDb.models;
+        const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        const data = await hr_salary_components.create({
+            ...req.body,
+            office_id,
+            outlet_id: req.user.outlet_id,
+            created_by: req.user.id
+        });
         return res.json({ success: true, data });
     }
     catch (err) {
@@ -64,42 +82,58 @@ exports.updateSalaryComponent = async (req, res) => {
     }
 };
 exports.getPayStructures = async (req, res) => {
-  try {
-    const { hr_pay_structures, hr_salary_components, hr_offices } = req.propertyDb.models;
-    const { office_id } = req.query;
-    const where = { outlet_id: req.user.outlet_id };
-    if (office_id && office_id !== 'all' && office_id !== '0') {
-      where[Op.or] = [{ office_id: office_id }, { office_id: null }];
-    }
-    const data = await hr_pay_structures.findAll({
-      where,
-      include: [
-        {
-          model: hr_salary_components,
-          as: 'components',
-          through: { attributes: [] }
-        },
-        ...(hr_offices ? [{ model: hr_offices, as: 'office', attributes: ['id', 'office_code', 'office_name'] }] : [])
-      ],
-      order: [['id', 'ASC']]
-    });
-        return res.json({ success: true, data });
+    try {
+        const { hr_pay_structures, hr_salary_components, hr_offices } = req.propertyDb.models;
+        const { office_id } = req.query;
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const where = {
+            [Op.or]: [
+                { outlet_id },
+                { outlet_id: 1 },
+                { outlet_id: null }
+            ]
+        };
+        if (office_id && office_id !== 'all' && office_id !== '0') {
+            where[Op.and] = [{ office_id: { [Op.or]: [office_id, null] } }];
+        }
+        const data = await hr_pay_structures.findAll({
+            where,
+            include: [
+                {
+                    model: hr_salary_components,
+                    as: 'components',
+                    required: false,
+                    through: { attributes: [] }
+                },
+                ...(hr_offices ? [{ model: hr_offices, as: 'office', required: false, attributes: ['id', 'office_code', 'office_name'] }] : [])
+            ],
+            order: [['id', 'ASC']]
+        });
+        const seenComp = new Set();
+        const unique = data.filter((item) => {
+            const k = (item.name || '').toLowerCase().trim();
+            if (!k || seenComp.has(k))
+                return false;
+            seenComp.add(k);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
 exports.createPayStructure = async (req, res) => {
-  try {
-    const { hr_pay_structures, hr_pay_structure_components } = req.propertyDb.models;
-    const { name, description, is_active, componentIds, office_id } = req.body;
-    const structure = await hr_pay_structures.create({
-      name,
-      description: description || null,
-      is_active: is_active !== false,
-      office_id: office_id && office_id !== 'all' && office_id !== '0' ? parseInt(office_id) : null,
-      outlet_id: req.user.outlet_id
-    });
+    try {
+        const { hr_pay_structures, hr_pay_structure_components } = req.propertyDb.models;
+        const { name, description, is_active, componentIds, office_id } = req.body;
+        const structure = await hr_pay_structures.create({
+            name,
+            description: description || null,
+            is_active: is_active !== false,
+            office_id: office_id && office_id !== 'all' && office_id !== '0' ? parseInt(office_id) : null,
+            outlet_id: req.user.outlet_id
+        });
         // Attach any pre-selected component IDs
         if (Array.isArray(componentIds) && componentIds.length > 0) {
             await hr_pay_structure_components.bulkCreate(componentIds.map(cId => ({ pay_structure_id: structure.id, salary_component_id: cId })));
@@ -114,23 +148,41 @@ exports.createPayStructure = async (req, res) => {
 exports.getLeaveTypes = async (req, res) => {
     try {
         const { hr_leave_types } = req.propertyDb.models;
-        const data = await hr_leave_types.findAll({ where: { outlet_id: req.user.outlet_id } });
-        return res.json({ success: true, data });
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const data = await hr_leave_types.findAll({
+            where: {
+                [Op.or]: [
+                    { outlet_id },
+                    { outlet_id: 1 },
+                    { outlet_id: null }
+                ]
+            },
+            order: [['id', 'ASC']]
+        });
+        const seenComp = new Set();
+        const unique = data.filter((item) => {
+            const k = (item.name || '').toLowerCase().trim();
+            if (!k || seenComp.has(k))
+                return false;
+            seenComp.add(k);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
 exports.createLeaveType = async (req, res) => {
-  try {
-    const { hr_leave_types } = req.propertyDb.models;
-    const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    const data = await hr_leave_types.create({
-      ...req.body,
-      office_id,
-      outlet_id: req.user.outlet_id,
-      created_by: req.user.id
-    });
+    try {
+        const { hr_leave_types } = req.propertyDb.models;
+        const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        const data = await hr_leave_types.create({
+            ...req.body,
+            office_id,
+            outlet_id: req.user.outlet_id,
+            created_by: req.user.id
+        });
         return res.json({ success: true, data });
     }
     catch (err) {
@@ -140,26 +192,44 @@ exports.createLeaveType = async (req, res) => {
 exports.getShifts = async (req, res) => {
     try {
         const { hr_shifts } = req.propertyDb.models;
-        const data = await hr_shifts.findAll({ where: { outlet_id: req.user.outlet_id } });
-        return res.json({ success: true, data });
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const data = await hr_shifts.findAll({
+            where: {
+                [Op.or]: [
+                    { outlet_id },
+                    { outlet_id: 1 },
+                    { outlet_id: null }
+                ]
+            },
+            order: [['id', 'ASC']]
+        });
+        const seenComp = new Set();
+        const unique = data.filter((item) => {
+            const k = (item.name || '').toLowerCase().trim();
+            if (!k || seenComp.has(k))
+                return false;
+            seenComp.add(k);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
 exports.createShift = async (req, res) => {
-  try {
-    const { hr_shifts } = req.propertyDb.models;
-    const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    const data = await hr_shifts.create({
-      name: req.body.name,
-      start_time: req.body.start_time,
-      end_time: req.body.end_time,
-      grace_period_mins: req.body.grace_period_mins ?? 15,
-      weekly_offs: req.body.weekly_offs ?? ["Sunday"],
-      office_id,
-      outlet_id: req.user.outlet_id
-    });
+    try {
+        const { hr_shifts } = req.propertyDb.models;
+        const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        const data = await hr_shifts.create({
+            name: req.body.name,
+            start_time: req.body.start_time,
+            end_time: req.body.end_time,
+            grace_period_mins: req.body.grace_period_mins ?? 15,
+            weekly_offs: req.body.weekly_offs ?? ["Sunday"],
+            office_id,
+            outlet_id: req.user.outlet_id
+        });
         return res.json({ success: true, data: data.toJSON() });
     }
     catch (err) {
@@ -169,23 +239,151 @@ exports.createShift = async (req, res) => {
 exports.getDesignations = async (req, res) => {
     try {
         const { hr_designations } = req.propertyDb.models;
-        const data = await hr_designations.findAll({ where: { outlet_id: req.user.outlet_id } });
-        return res.json({ success: true, data });
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const data = await hr_designations.findAll({
+            where: {
+                [Op.or]: [
+                    { outlet_id },
+                    { outlet_id: 1 },
+                    { outlet_id: null }
+                ]
+            },
+            order: [['id', 'ASC']]
+        });
+        const seenComp = new Set();
+        const unique = data.filter((item) => {
+            const k = (item.name || '').toLowerCase().trim();
+            if (!k || seenComp.has(k))
+                return false;
+            seenComp.add(k);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
 exports.createDesignation = async (req, res) => {
-  try {
-    const { hr_designations } = req.propertyDb.models;
-    const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    const data = await hr_designations.create({
-      name: req.body.name,
-      office_id,
-      outlet_id: req.user.outlet_id
-    });
+    try {
+        const { hr_designations } = req.propertyDb.models;
+        const office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        const data = await hr_designations.create({
+            name: req.body.name,
+            office_id,
+            outlet_id: req.user.outlet_id
+        });
         return res.json({ success: true, data: data.toJSON() });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+// ==================== DEPARTMENTS ====================
+exports.getDepartments = async (req, res) => {
+    try {
+        const { hr_departments, hr_offices } = req.propertyDb.models;
+        if (!hr_departments)
+            return res.json({ success: true, data: [] });
+        const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
+        const { office_id } = req.query;
+        const where = {
+            [Op.or]: [
+                { outlet_id },
+                { outlet_id: 1 },
+                { outlet_id: null },
+                { outlet_id: 0 }
+            ]
+        };
+        if (office_id && office_id !== 'all' && office_id !== '0') {
+            where.office_id = office_id;
+        }
+        const data = await hr_departments.findAll({
+            where,
+            include: hr_offices ? [{ model: hr_offices, as: 'office', required: false, attributes: ['id', 'office_code', 'office_name'] }] : [],
+            order: [['id', 'ASC']]
+        });
+        const seenDept = new Set();
+        const unique = data.filter((item) => {
+            const code = (item.department_code || '').toLowerCase().trim();
+            const name = (item.department_name || '').toLowerCase().trim();
+            const key = `${code}--${name}--${item.office_id || ''}`;
+            if (!name || seenDept.has(key))
+                return false;
+            seenDept.add(key);
+            return true;
+        });
+        return res.json({ success: true, data: unique });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.createDepartment = async (req, res) => {
+    try {
+        const { hr_departments } = req.propertyDb.models;
+        if (!hr_departments)
+            return res.status(400).json({ success: false, message: 'Departments table not initialized' });
+        const { department_name, department_code, office_id, description, is_active } = req.body;
+        if (!department_name || !department_name.trim()) {
+            return res.status(400).json({ success: false, message: 'Department name is required' });
+        }
+        const offId = office_id && office_id !== 'all' && office_id !== '0' ? parseInt(office_id) : null;
+        const dept = await hr_departments.create({
+            outlet_id: req.user?.outlet_id || 1,
+            office_id: offId,
+            department_name: department_name.trim(),
+            department_code: (department_code || '').trim().toUpperCase() || null,
+            description: description || null,
+            is_active: is_active !== false,
+            created_by: req.user?.id || 1
+        });
+        return res.json({ success: true, data: dept, message: 'Department created successfully' });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.updateDepartment = async (req, res) => {
+    try {
+        const { hr_departments } = req.propertyDb.models;
+        const { id } = req.params;
+        const { department_name, department_code, office_id, description, is_active } = req.body;
+        const dept = await hr_departments.findByPk(id);
+        if (!dept)
+            return res.status(404).json({ success: false, message: 'Department not found' });
+        if (department_name)
+            dept.department_name = department_name.trim();
+        if (department_code !== undefined)
+            dept.department_code = (department_code || '').trim().toUpperCase() || null;
+        if (office_id !== undefined)
+            dept.office_id = office_id && office_id !== 'all' && office_id !== '0' ? parseInt(office_id) : null;
+        if (description !== undefined)
+            dept.description = description;
+        if (is_active !== undefined)
+            dept.is_active = !!is_active;
+        await dept.save();
+        return res.json({ success: true, data: dept, message: 'Department updated successfully' });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.deleteDepartment = async (req, res) => {
+    try {
+        const { hr_departments, hr_employees } = req.propertyDb.models;
+        const { id } = req.params;
+        if (hr_employees) {
+            const assignedCount = await hr_employees.count({ where: { department_id: id } });
+            if (assignedCount > 0) {
+                return res.status(400).json({ success: false, message: `Cannot delete: Department is assigned to ${assignedCount} employee(s).` });
+            }
+        }
+        const dept = await hr_departments.findByPk(id);
+        if (!dept)
+            return res.status(404).json({ success: false, message: 'Department not found' });
+        await dept.destroy();
+        return res.json({ success: true, message: 'Department deleted successfully' });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -194,21 +392,31 @@ exports.createDesignation = async (req, res) => {
 // ==================== EMPLOYEES ====================
 exports.getEmployees = async (req, res) => {
     try {
-        const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances } = req.propertyDb.models;
-        const { status, designation_id } = req.query;
-        const where = { outlet_id: req.user.outlet_id };
+        const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances, hr_offices, hr_departments } = req.propertyDb.models;
+        const { status, designation_id, office_id, department_id } = req.query;
+        const outletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
+        const where = { ...outletFilter };
         if (status)
             where.status = status;
         if (designation_id)
             where.designation_id = designation_id;
+        if (department_id)
+            where.department_id = department_id;
+        if (office_id && office_id !== 'all' && office_id !== '0')
+            where.office_id = office_id;
         const data = await hr_employees.findAll({
             where,
             include: [
-                { model: hr_designations, as: 'designation' },
-                { model: hr_shifts, as: 'shift' },
-                { model: hr_pay_structures, as: 'payStructure' },
-                { model: hr_leave_balances, as: 'leaveBalances', include: ['leaveType'] }
-            ]
+                { model: hr_offices, as: 'office', required: false },
+                { model: hr_designations, as: 'designation', required: false },
+                { model: hr_shifts, as: 'shift', required: false },
+                { model: hr_pay_structures, as: 'payStructure', required: false },
+                ...(hr_departments ? [{ model: hr_departments, as: 'departmentRef', required: false }] : []),
+                { model: hr_leave_balances, as: 'leaveBalances', include: [{ association: 'leaveType', required: false }], required: false }
+            ],
+            order: [['id', 'ASC']]
         });
         return res.json({ success: true, data });
     }
@@ -218,14 +426,19 @@ exports.getEmployees = async (req, res) => {
 };
 exports.getEmployee = async (req, res) => {
     try {
-        const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances } = req.propertyDb.models;
+        const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances, hr_offices, hr_departments } = req.propertyDb.models;
+        const outletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
         const data = await hr_employees.findOne({
-            where: { id: req.params.id, outlet_id: req.user.outlet_id },
+            where: { id: req.params.id, ...outletFilter },
             include: [
-                { model: hr_designations, as: 'designation' },
-                { model: hr_shifts, as: 'shift' },
-                { model: hr_pay_structures, as: 'payStructure' },
-                { model: hr_leave_balances, as: 'leaveBalances', include: ['leaveType'] }
+                { model: hr_offices, as: 'office', required: false },
+                { model: hr_designations, as: 'designation', required: false },
+                { model: hr_shifts, as: 'shift', required: false },
+                { model: hr_pay_structures, as: 'payStructure', required: false },
+                ...(hr_departments ? [{ model: hr_departments, as: 'departmentRef', required: false }] : []),
+                { model: hr_leave_balances, as: 'leaveBalances', include: [{ association: 'leaveType', required: false }], required: false }
             ]
         });
         if (!data)
@@ -320,12 +533,99 @@ exports.createEmployee = async (req, res) => {
         if (existing) {
             return res.status(400).json({ success: false, message: `Employee code '${empCode}' is already in use by another employee.` });
         }
+        // Validate unique contact_email if provided
+        const contactEmail = (employeeData.contact_email || '').toString().trim();
+        if (contactEmail) {
+            const existingEmail = await hr_employees.findOne({
+                where: {
+                    contact_email: { [Op.iLike]: contactEmail },
+                    outlet_id: req.user.outlet_id,
+                    status: { [Op.ne]: 'Terminated' }
+                }
+            });
+            if (existingEmail) {
+                return res.status(400).json({
+                    success: false,
+                    message: `The email '${contactEmail}' is already assigned to employee '${existingEmail.full_name}' (${existingEmail.employee_code}). Each employee must have a unique email address, or sign in using their unique Employee Code.`
+                });
+            }
+        }
+        // Resolve Office (Mandatory)
+        const { hr_offices } = req.propertyDb.models;
+        let officeId = employeeData.office_id ? parseInt(employeeData.office_id) : null;
+        if (!officeId) {
+            const defOffice = await hr_offices.findOne({
+                where: { outlet_id: req.user.outlet_id, is_active: true },
+                order: [['id', 'ASC']]
+            });
+            if (defOffice)
+                officeId = defOffice.id;
+        }
+        if (!officeId) {
+            return res.status(400).json({ success: false, message: 'Office selection is mandatory. Please select an Office/Branch.' });
+        }
+        // Validate Department selection is required
+        const deptId = employeeData.department_id ? parseInt(employeeData.department_id) : null;
+        const deptName = (employeeData.department || '').toString().trim();
+        if (!deptId && !deptName) {
+            return res.status(400).json({ success: false, message: 'Department selection is required for employee registration. Please select a Department.' });
+        }
+        // Hash Initial Password
+        const bcryptModule = require('bcryptjs');
+        const rawPass = String(employeeData.initial_password || employeeData.password || '123456').trim();
+        const passHash = await bcryptModule.hash(rawPass, 10);
+        delete employeeData.initial_password;
+        delete employeeData.password;
         const employee = await hr_employees.create({
             ...employeeData,
             employee_code: empCode,
+            office_id: officeId,
+            department_id: deptId,
+            department: deptName || (deptId ? `Department #${deptId}` : null),
+            password_hash: passHash,
             outlet_id: req.user.outlet_id,
             created_by: req.user.id
         });
+        // Send Welcome Email if contact_email is available
+        if (employee.contact_email && employee.contact_email.trim() !== '') {
+            try {
+                const { sendMail } = require('../../services/email.service');
+                const assignedOffice = await hr_offices.findByPk(officeId);
+                const welcomeHtml = `
+          <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 22px; border: 1px solid #E2E8F0; border-radius: 12px; background: #ffffff;">
+            <div style="text-align: center; margin-bottom: 20px;">
+              <h2 style="color: #1E3A8A; margin: 0;">Welcome to the Team!</h2>
+              <p style="color: #16A34A; font-weight: bold; margin-top: 4px;">Employee App Login Credentials</p>
+            </div>
+            <div style="background: #F8FAFC; border-radius: 8px; padding: 18px; border: 1px solid #E2E8F0;">
+              <p style="margin: 0 0 10px 0; color: #1E293B; font-size: 15px;">Hello <strong>${employee.full_name}</strong>,</p>
+              <p style="margin: 0 0 14px 0; color: #475569; font-size: 14px; line-height: 1.5;">
+                Your employee profile has been created. Use the following credentials to sign in to the Employee Mobile App:
+              </p>
+              <table style="width: 100%; border-collapse: collapse;">
+                <tr><td style="padding: 6px 0; color: #64748B; font-size: 13px;">Employee Code:</td><td style="padding: 6px 0; font-weight: bold; color: #1E293B;">${empCode}</td></tr>
+                <tr><td style="padding: 6px 0; color: #64748B; font-size: 13px;">Registered Email:</td><td style="padding: 6px 0; font-weight: bold; color: #1E293B;">${employee.contact_email}</td></tr>
+                <tr><td style="padding: 6px 0; color: #64748B; font-size: 13px;">Assigned Office:</td><td style="padding: 6px 0; font-weight: bold; color: #1E293B;">${assignedOffice ? assignedOffice.office_name : 'Head Office'}</td></tr>
+                <tr><td style="padding: 6px 0; color: #64748B; font-size: 13px;">Initial Password:</td><td style="padding: 6px 0; font-weight: bold; color: #2563EB; font-family: monospace; font-size: 15px;">${rawPass}</td></tr>
+              </table>
+              <p style="margin: 14px 0 0 0; color: #64748B; font-size: 12px; line-height: 1.4;">
+                💡 You can mark your daily geotagged GPS check-in/out and change your password anytime in the app using OTP verification.
+              </p>
+            </div>
+          </div>
+        `;
+                sendMail({
+                    db: req.propertyDb,
+                    outlet_id: req.user.outlet_id,
+                    to: employee.contact_email,
+                    subject: `🎉 Your Employee Login Credentials - ${empCode}`,
+                    html: welcomeHtml
+                }).catch(mailErr => console.warn('[WELCOME EMAIL NOTICE]', mailErr.message));
+            }
+            catch (emailErr) {
+                console.warn('[WELCOME EMAIL ERROR]', emailErr.message);
+            }
+        }
         const leaveTypes = await hr_leave_types.findAll({
             where: { is_active: true, outlet_id: req.user.outlet_id }
         });
@@ -370,6 +670,30 @@ exports.updateEmployee = async (req, res) => {
                 return res.status(400).json({ success: false, message: `Employee code '${employeeData.employee_code}' is already in use by another employee.` });
             }
         }
+        if (employeeData.contact_email && String(employeeData.contact_email).trim() !== '') {
+            const emailTrim = String(employeeData.contact_email).trim();
+            const existingEmail = await hr_employees.findOne({
+                where: {
+                    contact_email: { [Op.iLike]: emailTrim },
+                    outlet_id: req.user.outlet_id,
+                    id: { [Op.ne]: req.params.id },
+                    status: { [Op.ne]: 'Terminated' }
+                }
+            });
+            if (existingEmail) {
+                return res.status(400).json({
+                    success: false,
+                    message: `The email '${emailTrim}' is already assigned to employee '${existingEmail.full_name}' (${existingEmail.employee_code}). Each employee must have a unique email address, or sign in using their unique Employee Code.`
+                });
+            }
+        }
+        if (employeeData.password && String(employeeData.password).trim() !== '') {
+            const bcryptModule = require('bcryptjs');
+            employeeData.password_hash = await bcryptModule.hash(String(employeeData.password).trim(), 10);
+            delete employeeData.password;
+        }
+        if (employeeData.initial_password)
+            delete employeeData.initial_password;
         const [updated] = await hr_employees.update(employeeData, {
             where: { id: req.params.id, outlet_id: req.user.outlet_id }
         });
@@ -409,18 +733,40 @@ exports.updateEmployee = async (req, res) => {
 };
 exports.terminateEmployee = async (req, res) => {
     try {
-        const { hr_employees } = req.propertyDb.models;
+        const { hr_employees, hr_attendance_punches } = req.propertyDb.models;
         const { terminated_date, termination_reason } = req.body;
+        const termDate = terminated_date || moment().format('YYYY-MM-DD');
         const [updated] = await hr_employees.update({
             status: 'Terminated',
-            terminated_date,
-            termination_reason
+            terminated_date: termDate,
+            termination_reason: termination_reason || 'Employment Terminated'
         }, {
             where: { id: req.params.id, outlet_id: req.user.outlet_id }
         });
         if (!updated)
             return res.status(404).json({ success: false, message: 'Not found' });
-        return res.json({ success: true, message: 'Employee terminated' });
+        // Clean up any attendance punches on or after termination date
+        await hr_attendance_punches.destroy({
+            where: {
+                employee_id: req.params.id,
+                punch_date: { [Op.gte]: termDate }
+            }
+        });
+        return res.json({ success: true, message: 'Employee terminated and subsequent attendance records cleared.' });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.unbindEmployeeDevice = async (req, res) => {
+    try {
+        const { hr_employees } = req.propertyDb.models;
+        const { id } = req.params;
+        const emp = await hr_employees.findByPk(id);
+        if (!emp)
+            return res.status(404).json({ success: false, message: 'Employee not found' });
+        await emp.update({ bound_device_id: null, bound_device_info: null });
+        return res.json({ success: true, message: `Device binding for ${emp.full_name} has been reset successfully. Staff may now bind a new phone.` });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -431,13 +777,26 @@ async function recalculateLeaveBalances(employeeId, outletId, propertyDb) {
     try {
         const { hr_leave_balances, hr_leave_applications, hr_attendance_punches, hr_leave_types } = propertyDb.models;
         const currentYear = new Date().getFullYear();
-        // Load all active leave types to ensure balances exist for each of them
         const leaveTypes = await hr_leave_types.findAll({
             where: { is_active: true, outlet_id: outletId }
         });
+        const startOfYear = `${currentYear}-01-01`;
+        const endOfYear = `${currentYear}-12-31`;
+        const allPunches = hr_attendance_punches ? await hr_attendance_punches.findAll({
+            where: {
+                employee_id: employeeId,
+                punch_date: { [Op.between]: [startOfYear, endOfYear] },
+                outlet_id: outletId
+            }
+        }) : [];
+        const punchByDate = {};
+        allPunches.forEach(p => {
+            const dateStr = p.punch_date ? moment(p.punch_date).format('YYYY-MM-DD') : null;
+            if (dateStr)
+                punchByDate[dateStr] = p;
+        });
         for (const lt of leaveTypes) {
-            // Find or create the balance record for this leave type
-            const [bal, created] = await hr_leave_balances.findOrCreate({
+            const [bal] = await hr_leave_balances.findOrCreate({
                 where: {
                     employee_id: employeeId,
                     leave_type_id: lt.id,
@@ -450,7 +809,8 @@ async function recalculateLeaveBalances(employeeId, outletId, propertyDb) {
                     created_by: null
                 }
             });
-            let appDays = 0;
+            const fullLeaveDates = new Set();
+            const halfLeaveDates = new Set();
             if (hr_leave_applications) {
                 const apps = await hr_leave_applications.findAll({
                     where: {
@@ -460,28 +820,37 @@ async function recalculateLeaveBalances(employeeId, outletId, propertyDb) {
                         outlet_id: outletId
                     }
                 });
-                appDays = apps.reduce((sum, a) => sum + parseFloat(a.total_days || 0), 0);
-            }
-            let punchDays = 0;
-            if (hr_attendance_punches) {
-                const punches = await hr_attendance_punches.findAll({
-                    where: {
-                        employee_id: employeeId,
-                        status: 'Leave',
-                        leave_type_id: lt.id,
-                        outlet_id: outletId
+                for (const app of apps) {
+                    const start = moment(app.start_date);
+                    const end = moment(app.end_date);
+                    for (let m = start.clone(); m.isSameOrBefore(end); m.add(1, 'days')) {
+                        const dStr = m.format('YYYY-MM-DD');
+                        const p = punchByDate[dStr];
+                        if (p && (p.punch_in || ['Present', 'Late'].includes(p.status))) {
+                            continue; // Employee attended work -> leave reversed back to quota!
+                        }
+                        if (p && p.status === 'Half Day') {
+                            halfLeaveDates.add(dStr);
+                        }
+                        else {
+                            fullLeaveDates.add(dStr);
+                        }
                     }
-                });
-                punches.forEach(p => {
+                }
+            }
+            allPunches.forEach(p => {
+                if (p.leave_type_id === lt.id && p.status === 'Leave' && !p.punch_in) {
+                    const dStr = moment(p.punch_date).format('YYYY-MM-DD');
                     if (p.hours_worked > 0 && p.hours_worked <= 4) {
-                        punchDays += 0.5;
+                        halfLeaveDates.add(dStr);
                     }
                     else {
-                        punchDays += 1.0;
+                        fullLeaveDates.add(dStr);
                     }
-                });
-            }
-            bal.used_quota = appDays + punchDays;
+                }
+            });
+            const totalUsed = fullLeaveDates.size + (halfLeaveDates.size * 0.5);
+            bal.used_quota = totalUsed;
             await bal.save();
         }
     }
@@ -489,10 +858,11 @@ async function recalculateLeaveBalances(employeeId, outletId, propertyDb) {
         console.error('Error recalculating leave balances:', err.message);
     }
 }
+exports.recalculateLeaveBalances = recalculateLeaveBalances;
 exports.getAttendance = async (req, res) => {
     try {
         const { hr_attendance_punches, hr_employees, hr_offices } = req.propertyDb.models;
-        const { employee_id, month, office_id, punch_date } = req.query; // month format YYYY-MM
+        const { employee_id, month, office_id, punch_date, date, include_terminated } = req.query; // month format YYYY-MM
         const where = { outlet_id: req.user.outlet_id };
         if (employee_id)
             where.employee_id = employee_id;
@@ -502,17 +872,28 @@ exports.getAttendance = async (req, res) => {
                 { '$employee.office_id$': office_id }
             ];
         }
-        if (punch_date)
-            where.punch_date = punch_date;
+        const targetDate = punch_date || date;
+        if (targetDate)
+            where.punch_date = targetDate;
         if (month) {
             const startDate = moment(month, 'YYYY-MM').startOf('month').format('YYYY-MM-DD');
             const endDate = moment(month, 'YYYY-MM').endOf('month').format('YYYY-MM-DD');
             where.punch_date = { [Op.between]: [startDate, endDate] };
         }
+        const empWhere = {};
+        if (include_terminated !== 'true') {
+            empWhere.status = { [Op.ne]: 'Terminated' };
+        }
         const data = await hr_attendance_punches.findAll({
             where,
             include: [
-                { model: hr_employees, as: 'employee', required: false, attributes: ['id', 'employee_code', 'full_name', 'contact_email', 'mobile', 'office_id'] },
+                {
+                    model: hr_employees,
+                    as: 'employee',
+                    required: true,
+                    where: empWhere,
+                    attributes: ['id', 'employee_code', 'full_name', 'contact_email', 'mobile', 'office_id', 'status', 'terminated_date']
+                },
                 { model: hr_offices, as: 'office', required: false, attributes: ['id', 'office_code', 'office_name', 'radius_meters', 'latitude', 'longitude'] }
             ],
             order: [['punch_date', 'DESC'], ['id', 'DESC']]
@@ -546,6 +927,11 @@ exports.punchIn = async (req, res) => {
         }
         const today = moment().format('YYYY-MM-DD');
         const now = moment().toDate();
+        const empRecord = await hr_employees.findByPk(employee_id);
+        if (!empRecord || empRecord.status === 'Terminated' || (empRecord.terminated_date && today >= empRecord.terminated_date)) {
+            return res.status(400).json({ success: false, message: 'Cannot mark attendance: employee is terminated or inactive.' });
+        }
+        const resolvedOfficeId = req.body.office_id || empRecord?.office_id || null;
         const [punch, created] = await hr_attendance_punches.findOrCreate({
             where: { employee_id, punch_date: today, outlet_id: req.user.outlet_id },
             defaults: {
@@ -553,13 +939,17 @@ exports.punchIn = async (req, res) => {
                 punch_source: 'System',
                 status: 'Present',
                 outlet_id: req.user.outlet_id,
-                created_by: req.user.id
+                created_by: req.user.id,
+                office_id: resolvedOfficeId
             }
         });
         if (!created) {
             if (!punch.punch_in) {
                 punch.punch_in = now;
+                punch.status = 'Present';
+                punch.leave_type_id = null;
                 await punch.save();
+                await recalculateLeaveBalances(employee_id, req.user.outlet_id, req.propertyDb);
             }
             else {
                 return res.status(400).json({ success: false, message: 'Already punched in today' });
@@ -593,10 +983,20 @@ exports.punchOut = async (req, res) => {
             employee_id = emp.id;
         }
         const today = moment().format('YYYY-MM-DD');
+        const yesterday = moment().subtract(1, 'days').format('YYYY-MM-DD');
         const now = moment().toDate();
-        const punch = await hr_attendance_punches.findOne({
+        let punch = await hr_attendance_punches.findOne({
             where: { employee_id, punch_date: today, outlet_id: req.user.outlet_id }
         });
+        // Check overnight open punch from yesterday if no open punch today
+        if (!punch || !punch.punch_in || punch.punch_out) {
+            const yPunch = await hr_attendance_punches.findOne({
+                where: { employee_id, punch_date: yesterday, outlet_id: req.user.outlet_id, punch_out: null }
+            });
+            if (yPunch && yPunch.punch_in) {
+                punch = yPunch;
+            }
+        }
         if (!punch || !punch.punch_in) {
             return res.status(400).json({ success: false, message: 'Must punch in first' });
         }
@@ -606,28 +1006,37 @@ exports.punchOut = async (req, res) => {
         const employee = await hr_employees.findByPk(employee_id, {
             include: [{ model: hr_shifts, as: 'shift' }]
         });
+        if (!employee || employee.status === 'Terminated' || (employee.terminated_date && today >= employee.terminated_date)) {
+            return res.status(400).json({ success: false, message: 'Cannot mark punch-out: employee is terminated or inactive.' });
+        }
         punch.punch_out = now;
         const start = moment(punch.punch_in);
         const end = moment(now);
-        const workedMinutes = end.diff(start, 'minutes');
+        let workedMinutes = end.diff(start, 'minutes');
+        if (workedMinutes < 0)
+            workedMinutes += 24 * 60;
         punch.hours_worked = parseFloat((workedMinutes / 60).toFixed(2));
         if (employee && employee.shift) {
             const shift = employee.shift;
-            const shiftStartStr = `${today} ${shift.start_time}`;
+            const shiftStartStr = `${punch.punch_date} ${shift.start_time}`;
             const shiftStart = moment(shiftStartStr, 'YYYY-MM-DD HH:mm:ss');
-            const shiftEndStr = `${today} ${shift.end_time}`;
+            const shiftEndStr = `${punch.punch_date} ${shift.end_time}`;
             const shiftEnd = moment(shiftEndStr, 'YYYY-MM-DD HH:mm:ss');
             let shiftDurationMins = shiftEnd.diff(shiftStart, 'minutes');
             if (shiftDurationMins < 0)
                 shiftDurationMins += 24 * 60;
             const shiftDurationHours = shiftDurationMins / 60;
+            // If punch-in is within 5 hours of shift start, calculate lateness;
+            // otherwise, employee worked cross-shift (e.g. night-shift employee working daytime), so lateness = 0
+            const startDiffMins = Math.abs(start.diff(shiftStart, 'minutes'));
             const graceLimit = shiftStart.clone().add(shift.grace_period_mins || 0, 'minutes');
-            if (start.isAfter(graceLimit)) {
+            if (startDiffMins <= 300 && start.isAfter(graceLimit)) {
                 punch.lateness_mins = start.diff(shiftStart, 'minutes');
             }
             else {
                 punch.lateness_mins = 0;
             }
+            // Calculate overtime: any hours worked beyond shift duration count as overtime
             if (punch.hours_worked > shiftDurationHours) {
                 punch.overtime_hours = parseFloat((punch.hours_worked - shiftDurationHours).toFixed(2));
             }
@@ -637,7 +1046,7 @@ exports.punchOut = async (req, res) => {
             if (punch.hours_worked < shiftDurationHours / 2) {
                 punch.status = 'Absent';
             }
-            else if (punch.hours_worked < shiftDurationHours) {
+            else if (punch.hours_worked < (shiftDurationHours - 1.0)) {
                 punch.status = 'Half-Day';
             }
             else {
@@ -669,16 +1078,27 @@ exports.manualAttendance = async (req, res) => {
             return res.status(400).json({ success: false, message: `Attendance editing is locked. Payroll for ${latestLockedRun.pay_period} (or a later month) has already been approved and paid!` });
         }
         let resolvedOfficeId = office_id;
-        if (!resolvedOfficeId && employee_id) {
+        if (employee_id) {
             const emp = await hr_employees.findByPk(employee_id);
-            resolvedOfficeId = emp?.office_id || null;
+            if (!emp || emp.status === 'Terminated' || (emp.terminated_date && punch_date >= emp.terminated_date)) {
+                return res.status(400).json({ success: false, message: 'Cannot edit or record attendance: employee is terminated or inactive.' });
+            }
+            if (!resolvedOfficeId)
+                resolvedOfficeId = emp?.office_id || null;
         }
         let computedHours = 0;
         if (hours_worked !== undefined && hours_worked !== null) {
             computedHours = parseFloat(hours_worked);
         }
         else if (punch_in && punch_out) {
-            computedHours = parseFloat((moment(punch_out).diff(moment(punch_in), 'minutes') / 60).toFixed(2));
+            let diffMins = moment(punch_out).diff(moment(punch_in), 'minutes');
+            if (diffMins < 0)
+                diffMins += 1440; // Crosses midnight
+            computedHours = parseFloat((diffMins / 60).toFixed(2));
+        }
+        let finalPunchOut = punch_out || null;
+        if (punch_in && punch_out && moment(punch_out).isBefore(moment(punch_in))) {
+            finalPunchOut = moment(punch_out).add(1, 'day').toISOString();
         }
         let punch = await hr_attendance_punches.findOne({
             where: {
@@ -689,7 +1109,7 @@ exports.manualAttendance = async (req, res) => {
         });
         if (punch) {
             punch.punch_in = punch_in || null;
-            punch.punch_out = punch_out || null;
+            punch.punch_out = finalPunchOut;
             punch.status = status || 'Present';
             punch.hours_worked = computedHours;
             punch.overtime_hours = parseFloat(overtime_hours || 0.0);
@@ -701,6 +1121,7 @@ exports.manualAttendance = async (req, res) => {
                 punch.office_id = resolvedOfficeId;
             }
             await punch.save();
+            await recalculateLeaveBalances(employee_id, req.user.outlet_id, req.propertyDb);
         }
         else {
             punch = await hr_attendance_punches.create({
@@ -708,7 +1129,7 @@ exports.manualAttendance = async (req, res) => {
                 employee_id,
                 punch_date,
                 punch_in: punch_in || null,
-                punch_out: punch_out || null,
+                punch_out: finalPunchOut,
                 status: status || 'Present',
                 hours_worked: computedHours,
                 overtime_hours: parseFloat(overtime_hours || 0.0),
@@ -729,10 +1150,13 @@ exports.manualAttendance = async (req, res) => {
 };
 // ==================== LEAVES ====================
 exports.getLeaves = async (req, res) => {
-  try {
-    const { hr_leave_applications, hr_employees, hr_leave_types, hr_offices } = req.propertyDb.models;
-    const { employee_id, status, office_id } = req.query;
-        const where = { outlet_id: req.user.outlet_id };
+    try {
+        const { hr_leave_applications, hr_employees, hr_leave_types, hr_offices } = req.propertyDb.models;
+        const { employee_id, status, office_id } = req.query;
+        const outletWhere = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
+        const where = { ...outletWhere };
         if (employee_id)
             where.employee_id = employee_id;
         if (status)
@@ -740,14 +1164,16 @@ exports.getLeaves = async (req, res) => {
         const data = await hr_leave_applications.findAll({
             where,
             include: [
-        {
-          model: hr_employees,
-          as: 'employee',
-          where: (office_id && office_id !== 'all' && office_id !== '0') ? { office_id } : undefined,
-          include: hr_offices ? [{ model: hr_offices, as: 'office' }] : []
-        },
-                { model: hr_leave_types, as: 'leaveType' }
-            ]
+                {
+                    model: hr_employees,
+                    as: 'employee',
+                    required: false,
+                    where: (office_id && office_id !== 'all' && office_id !== '0') ? { office_id } : undefined,
+                    include: hr_offices ? [{ model: hr_offices, as: 'office', required: false }] : []
+                },
+                { model: hr_leave_types, as: 'leaveType', required: false }
+            ],
+            order: [['id', 'DESC']]
         });
         return res.json({ success: true, data });
     }
@@ -777,16 +1203,12 @@ exports.applyLeave = async (req, res) => {
         if (latestLockedRun && (startMonth <= latestLockedRun.pay_period || endMonth <= latestLockedRun.pay_period)) {
             return res.status(400).json({ success: false, message: `Leave application is locked. Payroll for ${latestLockedRun.pay_period} (or a later month) has already been approved and paid!` });
         }
-        const start = moment(start_date);
-        const end = moment(end_date);
-        let total_days = 0;
-        for (let m = start.clone(); m.isSameOrBefore(end); m.add(1, 'days')) {
-            if (m.isoWeekday() !== 6 && m.isoWeekday() !== 7) {
-                total_days++;
-            }
+        const start = moment(start_date).startOf('day');
+        const end = moment(end_date).startOf('day');
+        if (end.isBefore(start)) {
+            return res.status(400).json({ success: false, message: 'End date cannot be before start date' });
         }
-        if (total_days === 0)
-            total_days = 1;
+        const total_days = Math.max(1, end.diff(start, 'days') + 1);
         const currentYear = start.year();
         const balance = await hr_leave_balances.findOne({
             where: { employee_id, leave_type_id, year: currentYear }
@@ -837,10 +1259,7 @@ exports.approveLeave = async (req, res) => {
         const balance = await hr_leave_balances.findOne({
             where: { employee_id: app.employee_id, leave_type_id: app.leave_type_id, year: currentYear }
         });
-        if (balance) {
-            balance.used_quota = (parseFloat(balance.used_quota) || 0) + parseFloat(app.total_days || 0);
-            await balance.save();
-        }
+        // Balance handled accurately by recalculateLeaveBalances below
         const isPaid = app.leaveType ? app.leaveType.is_paid : true;
         const leaveStatus = isPaid ? 'Leave' : 'Unpaid Leave';
         const end = moment(app.end_date);
@@ -853,12 +1272,15 @@ exports.approveLeave = async (req, res) => {
                 }
             });
             if (punch) {
-                punch.status = leaveStatus;
-                punch.punch_source = 'Leave';
-                punch.updated_by = req.user?.id || 1;
-                punch.leave_type_id = app.leave_type_id;
-                if (!punch.office_id && officeId) punch.office_id = officeId;
-                await punch.save();
+                if (!punch.punch_in) {
+                    punch.status = leaveStatus;
+                    punch.punch_source = 'Leave';
+                    punch.updated_by = req.user?.id || 1;
+                    punch.leave_type_id = app.leave_type_id;
+                    if (!punch.office_id && officeId)
+                        punch.office_id = officeId;
+                    await punch.save();
+                }
             }
             else {
                 await hr_attendance_punches.create({
@@ -898,14 +1320,26 @@ exports.rejectLeave = async (req, res) => {
 // ==================== LOANS ====================
 exports.getLoans = async (req, res) => {
     try {
-        const { hr_loans, hr_loan_transactions } = req.propertyDb.models;
-        const { employee_id } = req.query;
-        const where = { outlet_id: req.user.outlet_id };
+        const { hr_loans, hr_loan_transactions, hr_employees } = req.propertyDb.models;
+        const { employee_id, status } = req.query;
+        const where = {};
+        if (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin') {
+            where[Op.or] = [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }];
+        }
+        else if (req.query.outlet_id) {
+            where.outlet_id = req.query.outlet_id;
+        }
         if (employee_id)
             where.employee_id = employee_id;
+        if (status)
+            where.status = status;
         const data = await hr_loans.findAll({
             where,
-            include: [{ model: hr_loan_transactions, as: 'transactions' }]
+            include: [
+                { model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] },
+                { model: hr_loan_transactions, as: 'transactions', required: false }
+            ],
+            order: [['id', 'DESC']]
         });
         return res.json({ success: true, data });
     }
@@ -917,54 +1351,59 @@ exports.createLoan = async (req, res) => {
     const transaction = await req.propertyDb.transaction();
     try {
         const { hr_loans, hr_employees, expenses, expense_categories, cash_ledger } = req.propertyDb.models;
-        const { loan_amount, employee_id, payment_method } = req.body;
+        const { loan_amount, employee_id, payment_method, status } = req.body;
+        const initialStatus = status || 'Pending';
         const data = await hr_loans.create({
             ...req.body,
+            status: initialStatus,
             remaining_balance: loan_amount,
             outlet_id: req.user.outlet_id,
             created_by: req.user.id
         }, { transaction });
-        const emp = await hr_employees.findByPk(employee_id, { transaction });
-        const empName = emp ? emp.full_name : 'Employee';
-        const empCode = emp ? emp.employee_code : '';
-        const method = payment_method || 'Cash';
-        // Log Expense
-        let categoryId = null;
-        if (expenses && expense_categories) {
-            const [category] = await expense_categories.findOrCreate({
-                where: { category_name: 'Loans & Advances', outlet_id: req.user.outlet_id },
-                defaults: { category_name: 'Loans & Advances', user_id: req.user.id },
-                transaction
-            });
-            categoryId = category.id;
-            await expenses.create({
-                category_id: categoryId,
-                base_amount: parseFloat(loan_amount),
-                net_payable_amount: parseFloat(loan_amount),
-                payment_date: new Date(),
-                expense_note: `Loan Reference #${data.id} issued to ${empName} (${empCode})`,
-                payment_method: method,
-                status: 'Paid',
-                outlet_id: req.user.outlet_id,
-                created_by: req.user.id
-            }, { transaction });
-        }
-        // Log Cash Ledger
-        if (cash_ledger) {
-            await cash_ledger.create({
-                outlet_id: req.user.outlet_id,
-                txn_date: moment().format('YYYY-MM-DD'),
-                transaction_type: 'EXPENSE',
-                reference_type: 'LOAN',
-                reference_id: data.id.toString(),
-                reference_no: `LOAN-ISSUED-${data.id}`,
-                party_name: empName,
-                payment_method: method,
-                notes: `Loan Reference #${data.id} issued to ${empName} (${empCode})`,
-                amount_out: parseFloat(loan_amount),
-                amount_in: 0,
-                created_by: req.user.id
-            }, { transaction });
+        // Only log expense and cash ledger if created as already approved/paid/active
+        if (initialStatus === 'Approved' || initialStatus === 'Paid' || initialStatus === 'Active') {
+            const emp = await hr_employees.findByPk(employee_id, { transaction });
+            const empName = emp ? emp.full_name : 'Employee';
+            const empCode = emp ? emp.employee_code : '';
+            const method = payment_method || 'Cash';
+            // Log Expense
+            let categoryId = null;
+            if (expenses && expense_categories) {
+                const [category] = await expense_categories.findOrCreate({
+                    where: { category_name: 'Loans & Advances', outlet_id: req.user.outlet_id },
+                    defaults: { category_name: 'Loans & Advances', user_id: req.user.id },
+                    transaction
+                });
+                categoryId = category.id;
+                await expenses.create({
+                    category_id: categoryId,
+                    base_amount: parseFloat(loan_amount),
+                    net_payable_amount: parseFloat(loan_amount),
+                    payment_date: new Date(),
+                    expense_note: `Loan Reference #${data.id} issued to ${empName} (${empCode})`,
+                    payment_method: method,
+                    status: 'Paid',
+                    outlet_id: req.user.outlet_id,
+                    created_by: req.user.id
+                }, { transaction });
+            }
+            // Log Cash Ledger
+            if (cash_ledger) {
+                await cash_ledger.create({
+                    outlet_id: req.user.outlet_id,
+                    txn_date: moment().format('YYYY-MM-DD'),
+                    transaction_type: 'EXPENSE',
+                    reference_type: 'LOAN',
+                    reference_id: data.id.toString(),
+                    reference_no: `LOAN-ISSUED-${data.id}`,
+                    party_name: empName,
+                    payment_method: method,
+                    notes: `Loan Reference #${data.id} issued to ${empName} (${empCode})`,
+                    amount_out: parseFloat(loan_amount),
+                    amount_in: 0,
+                    created_by: req.user.id
+                }, { transaction });
+            }
         }
         await transaction.commit();
         return res.json({ success: true, data });
@@ -975,17 +1414,70 @@ exports.createLoan = async (req, res) => {
     }
 };
 exports.updateLoanStatus = async (req, res) => {
+    const transaction = await req.propertyDb.transaction();
     try {
-        const { hr_loans } = req.propertyDb.models;
+        const { hr_loans, hr_employees, expenses, expense_categories, cash_ledger } = req.propertyDb.models;
         const { status } = req.body;
-        const [updated] = await hr_loans.update({ status }, {
-            where: { id: req.params.id, outlet_id: req.user.outlet_id }
+        const loan = await hr_loans.findOne({
+            where: { id: req.params.id, outlet_id: req.user.outlet_id },
+            transaction
         });
-        if (!updated)
-            return res.status(404).json({ success: false, message: 'Not found' });
+        if (!loan) {
+            await transaction.rollback();
+            return res.status(404).json({ success: false, message: 'Loan not found' });
+        }
+        const prevStatus = loan.status;
+        loan.status = status;
+        await loan.save({ transaction });
+        // When transitioning to Approved/Paid/Active, disburse and log expense & cash ledger if not already recorded
+        if ((status === 'Approved' || status === 'Paid' || status === 'Active') &&
+            (prevStatus === 'Pending' || prevStatus === 'Pending Approval' || prevStatus === 'Draft')) {
+            const emp = await hr_employees.findByPk(loan.employee_id, { transaction });
+            const empName = emp ? emp.full_name : 'Employee';
+            const empCode = emp ? emp.employee_code : '';
+            const method = loan.payment_method || 'Cash';
+            // Log Expense
+            if (expenses && expense_categories) {
+                const [category] = await expense_categories.findOrCreate({
+                    where: { category_name: 'Loans & Advances', outlet_id: req.user.outlet_id },
+                    defaults: { category_name: 'Loans & Advances', user_id: req.user.id },
+                    transaction
+                });
+                await expenses.create({
+                    category_id: category.id,
+                    base_amount: parseFloat(loan.loan_amount),
+                    net_payable_amount: parseFloat(loan.loan_amount),
+                    payment_date: new Date(),
+                    expense_note: `Loan Reference #${loan.id} disbursed to ${empName} (${empCode})`,
+                    payment_method: method,
+                    status: 'Paid',
+                    outlet_id: req.user.outlet_id,
+                    created_by: req.user.id
+                }, { transaction });
+            }
+            // Log Cash Ledger
+            if (cash_ledger) {
+                await cash_ledger.create({
+                    outlet_id: req.user.outlet_id,
+                    txn_date: moment().format('YYYY-MM-DD'),
+                    transaction_type: 'EXPENSE',
+                    reference_type: 'LOAN',
+                    reference_id: loan.id.toString(),
+                    reference_no: `LOAN-ISSUED-${loan.id}`,
+                    party_name: empName,
+                    payment_method: method,
+                    notes: `Loan Reference #${loan.id} disbursed to ${empName} (${empCode})`,
+                    amount_out: parseFloat(loan.loan_amount),
+                    amount_in: 0,
+                    created_by: req.user.id
+                }, { transaction });
+            }
+        }
+        await transaction.commit();
         return res.json({ success: true, message: 'Status updated' });
     }
     catch (err) {
+        await transaction.rollback();
         return res.status(500).json({ success: false, message: err.message });
     }
 };
@@ -1019,12 +1511,12 @@ exports.previewPayroll = async (req, res) => {
         const holidayDates = holidays.map(h => h.holiday_date);
         const { hr_pay_structures, hr_salary_components } = req.propertyDb.models;
         const { office_id } = req.body || {};
-    const empWhere = { status: 'Active', outlet_id: req.user.outlet_id };
-    if (office_id && office_id !== 'all' && office_id !== '0') {
-      empWhere.office_id = office_id;
-    }
-    const employees = await hr_employees.findAll({
-      where: empWhere,
+        const empWhere = { status: 'Active', outlet_id: req.user.outlet_id };
+        if (office_id && office_id !== 'all' && office_id !== '0') {
+            empWhere.office_id = office_id;
+        }
+        const employees = await hr_employees.findAll({
+            where: empWhere,
             include: [
                 { model: hr_shifts, as: 'shift' },
                 {
@@ -1088,7 +1580,7 @@ exports.previewPayroll = async (req, res) => {
             for (let d = moment(calcStart); d.isSameOrBefore(calcEnd); d.add(1, 'days')) {
                 const dateStr = d.format('YYYY-MM-DD');
                 const punch = punches.find(p => p.punch_date === dateStr);
-                const isHoliday = holidayDates.includes(dateStr);
+                const isHoliday = holidays.some(h => h.holiday_date === dateStr && (h.office_id == null || h.office_id === emp.office_id));
                 let isWeeklyOff = false;
                 const shift = emp.shift || {};
                 const weeklyOffs = shift.weekly_offs || ['Sunday'];
@@ -1172,13 +1664,18 @@ exports.previewPayroll = async (req, res) => {
             // Paid days = present + (0.5 × half_day) + on_leave (approved paid leave).
             // Absent deduction = absent_days × per_day_rate (no pay for missed working days).
             const absentDays = absent + (0.5 * half_day);
-            const divisor = (calculationMethod === 'Fixed Days')
-                ? fixedWorkingDays
-                : Math.max(1, activeDaysInPeriod - weekly_offs_count - holidays_count);
+            const totalDaysInMonth = monthEnd.diff(monthStart, 'days') + 1;
+            let divisor = totalDaysInMonth;
+            if (calculationMethod === 'Fixed Days') {
+                divisor = fixedWorkingDays || 26;
+            }
+            else if (calculationMethod === 'Working Days') {
+                divisor = Math.max(1, totalDaysInMonth - weekly_offs_count - holidays_count);
+            }
             const salary_days = present + (0.5 * half_day) + on_leave;
             const prorated_salary_days = Math.min(divisor, salary_days);
             const base = parseFloat(emp.base_salary) || 0;
-            // Per-day salary rate
+            // Per-day salary rate based on full month divisor
             const perDayRate = base / divisor;
             // Salary = (paid_days / divisor) × monthly_base
             let prorated_salary = parseFloat((perDayRate * prorated_salary_days).toFixed(2));
@@ -1190,23 +1687,32 @@ exports.previewPayroll = async (req, res) => {
                 prorated_salary = 0;
             }
             let commissions = 0;
-            if (hr_sales_commissions && !salaryOverrideZero) {
+            if (hr_sales_commissions) {
                 const comms = await hr_sales_commissions.findAll({
                     where: {
                         employee_id: emp.id,
-                        status: { [Op.in]: ['Queued', 'Pending'] },
-                        outlet_id: req.user.outlet_id
+                        status: { [Op.in]: ['Queued', 'Pending', 'Approved'] }
                     }
                 });
                 commissions = comms.reduce((sum, c) => sum + parseFloat(c.commission_amount || 0), 0);
             }
             let loan_deduction = 0;
             if (!salaryOverrideZero) {
+                const loanOutletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+                    ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+                    : {};
                 const loans = await hr_loans.findAll({
-                    where: { employee_id: emp.id, status: 'Active', remaining_balance: { [Op.gt]: 0 }, outlet_id: req.user.outlet_id }
+                    where: {
+                        employee_id: emp.id,
+                        status: { [Op.in]: ['Active', 'Approved', 'Disbursed', 'In Repayment', 'Paid'] },
+                        remaining_balance: { [Op.gt]: 0 },
+                        ...loanOutletFilter
+                    }
                 });
-                loans.forEach(loan => {
-                    loan_deduction += Math.min(parseFloat(loan.monthly_emi), parseFloat(loan.remaining_balance));
+                loans.forEach((loan) => {
+                    const emi = parseFloat(loan.monthly_emi || 0);
+                    const bal = parseFloat(loan.remaining_balance || loan.loan_amount || 0);
+                    loan_deduction += Math.min(emi > 0 ? emi : bal, bal);
                 });
             }
             let penalties = 0;
@@ -1216,17 +1722,45 @@ exports.previewPayroll = async (req, res) => {
                 });
                 penalties = hnds.reduce((sum, h) => sum + Math.abs(parseFloat(h.variance)), 0);
             }
+            const { hr_penalties } = req.propertyDb.models;
+            if (hr_penalties && !salaryOverrideZero) {
+                const pendingPenalties = await hr_penalties.findAll({
+                    where: {
+                        employee_id: emp.id,
+                        status: 'Pending',
+                        pay_period: { [Op.lte]: pay_period }
+                    }
+                });
+                penalties += pendingPenalties.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
+            }
             let empBonuses = 0;
-            if (hr_arrears && !salaryOverrideZero) {
+            let empArrears = 0;
+            if (hr_arrears) {
                 const arrs = await hr_arrears.findAll({
                     where: {
                         employee_id: emp.id,
-                        payment_month: { [Op.lte]: pay_period },
-                        status: { [Op.in]: ['Pending', 'Pending Approval', 'Approved'] },
-                        outlet_id: req.user.outlet_id
+                        status: { [Op.in]: ['Pending', 'Pending Approval', 'Approved'] }
                     }
                 });
-                empBonuses = arrs.reduce((sum, a) => sum + parseFloat(a.amount || 0), 0);
+                const targetPeriodPrefix = (pay_period || '').slice(0, 7);
+                for (const a of arrs) {
+                    const aMonth = (a.payment_month || '').slice(0, 7);
+                    if (aMonth && targetPeriodPrefix && aMonth > targetPeriodPrefix) {
+                        continue; // Future month, skip
+                    }
+                    const isInstant = (a.reason || '').includes('(Instant)') || a.payment_mode === 'Instant';
+                    if (isInstant) {
+                        continue; // Already paid instantly outside payroll
+                    }
+                    const r = (a.reason || '').toLowerCase();
+                    const amt = parseFloat(a.amount || 0);
+                    if (r.includes('arrear') || a.type === 'Arrear') {
+                        empArrears += amt;
+                    }
+                    else {
+                        empBonuses += amt;
+                    }
+                }
             }
             const hourlyRate = base / divisor / empWorkingHoursPerDay;
             const overtimePay = salaryOverrideZero ? 0 : parseFloat((total_overtime_hours * hourlyRate * (holidayOvertimeMultiplier || 1.5)).toFixed(2));
@@ -1310,6 +1844,21 @@ exports.previewPayroll = async (req, res) => {
             for (const comp of fixedDeductionsComps) {
                 breakdown[comp.name] = 0.00;
             }
+            if (less_hours_debit > 0) {
+                breakdown['Shortage Hours Deduction'] = less_hours_debit;
+            }
+            if (loan_deduction > 0) {
+                breakdown['Loan Repayment'] = loan_deduction;
+            }
+            if (penalties > 0) {
+                breakdown['Disciplinary Penalties & Shortages'] = penalties;
+            }
+            if (empArrears > 0) {
+                breakdown['Arrear'] = empArrears;
+            }
+            if (empBonuses > 0) {
+                breakdown['Bonus'] = empBonuses;
+            }
             const absent_deduction_amount = salaryOverrideZero ? 0 : ((base / divisor) * absentDays);
             breakdown.attendance_analytics = {
                 total_working_hours,
@@ -1335,7 +1884,7 @@ exports.previewPayroll = async (req, res) => {
             else {
                 gross_earnings = prorated_salary;
             }
-            const gross = gross_earnings + commissions + overtimePay + empBonuses;
+            const gross = gross_earnings + commissions + overtimePay + empBonuses + empArrears;
             const total_deductions = loan_deduction + penalties + extraDeductions + less_hours_debit;
             const net = gross - total_deductions;
             results.push({
@@ -1348,7 +1897,7 @@ exports.previewPayroll = async (req, res) => {
                 unpaid_leave_deduction_amount,
                 salary_days: prorated_salary_days,
                 prorated_salary,
-                commissions, bonuses: empBonuses, arrears: 0,
+                commissions, bonuses: empBonuses, arrears: empArrears,
                 overtime_pay: overtimePay,
                 earned_comp_offs: 0,
                 gross_pay: gross,
@@ -1426,7 +1975,7 @@ exports.runPayroll = async (req, res) => {
             sales_commission: d.commissions || 0.0,
             bonuses: d.bonuses || 0.0,
             arrears: d.arrears || 0.0,
-            shortage_penalties: d.penalty_deduction || 0.0,
+            shortage_penalties: (d.penalty_deduction || 0.0) + (d.less_hours_debit_amount || 0.0),
             loan_emi: d.loan_deduction || 0.0,
             statutory_deductions: d.statutory_deductions || 0.0,
             total_deductions: d.total_deductions,
@@ -1450,11 +1999,21 @@ exports.runPayroll = async (req, res) => {
                 });
             }
             if (d.loan_deduction > 0) {
+                const loanOutletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+                    ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+                    : {};
                 const loans = await hr_loans.findAll({
-                    where: { employee_id: d.employee_id, status: 'Active', remaining_balance: { [Op.gt]: 0 }, outlet_id: req.user.outlet_id }
+                    where: {
+                        employee_id: d.employee_id,
+                        status: { [Op.in]: ['Active', 'Approved', 'Disbursed', 'In Repayment', 'Paid'] },
+                        remaining_balance: { [Op.gt]: 0 },
+                        ...loanOutletFilter
+                    }
                 });
                 for (const loan of loans) {
-                    const deduction = Math.min(parseFloat(loan.monthly_emi), parseFloat(loan.remaining_balance));
+                    const emi = parseFloat(loan.monthly_emi || 0);
+                    const bal = parseFloat(loan.remaining_balance || loan.loan_amount || 0);
+                    const deduction = Math.min(emi > 0 ? emi : bal, bal);
                     if (deduction > 0) {
                         const tx = await hr_loan_transactions.create({
                             loan_id: loan.id, transaction_date: new Date(),
@@ -1490,6 +2049,10 @@ exports.runPayroll = async (req, res) => {
             if (d.penalty_deduction > 0 && hr_cashier_handovers) {
                 await hr_cashier_handovers.update({ shortage_status: 'PenaltyDeduction' }, { where: { cashier_id: d.employee_id, shortage_status: 'Pending', variance: { [Op.lt]: 0 }, outlet_id: req.user.outlet_id } });
             }
+            const { hr_penalties } = req.propertyDb.models;
+            if (hr_penalties && d.penalty_deduction > 0) {
+                await hr_penalties.update({ status: 'Deducted', payroll_run_id: run.id }, { where: { employee_id: d.employee_id, status: 'Pending', pay_period: { [Op.lte]: pay_period } } });
+            }
             // Credit Earned Comp-Offs to employee leave balance
             if (d.earned_comp_offs > 0) {
                 const { hr_leave_types, hr_leave_balances } = req.propertyDb.models;
@@ -1524,8 +2087,24 @@ exports.runPayroll = async (req, res) => {
                     await balance.save();
                 }
             }
-            if (d.bonuses > 0 && hr_arrears) {
-                await hr_arrears.update({ status: 'Paid' }, { where: { employee_id: d.employee_id, payment_month: { [Op.lte]: pay_period }, status: { [Op.in]: ['Pending', 'Pending Approval', 'Approved'] }, outlet_id: req.user.outlet_id } });
+            if (((d.bonuses && d.bonuses > 0) || (d.arrears && d.arrears > 0)) && hr_arrears) {
+                const periodPrefix = (pay_period || '').slice(0, 7);
+                const matchingArrs = await hr_arrears.findAll({
+                    where: {
+                        employee_id: d.employee_id,
+                        status: { [Op.in]: ['Pending', 'Pending Approval', 'Approved'] }
+                    }
+                });
+                for (const ma of matchingArrs) {
+                    const mMonth = (ma.payment_month || '').slice(0, 7);
+                    if (mMonth && periodPrefix && mMonth > periodPrefix)
+                        continue;
+                    const isInstant = (ma.reason || '').includes('(Instant)') || ma.payment_mode === 'Instant';
+                    if (isInstant)
+                        continue;
+                    ma.status = 'Paid';
+                    await ma.save();
+                }
             }
         }
         return res.json({ success: true, data: run });
@@ -1848,17 +2427,18 @@ exports.getHandovers = async (req, res) => {
 // ==================== UPDATE & DELETE MASTERS ====================
 // DESIGNATIONS
 exports.updateDesignation = async (req, res) => {
-  try {
-    const { hr_designations } = req.propertyDb.models;
-    const { id } = req.params;
-    const { name, is_active } = req.body;
-    const item = await hr_designations.findOne({ where: { id, outlet_id: req.user.outlet_id } });
-    if (!item) return res.status(404).json({ success: false, message: 'Designation not found' });
-    const payload = { name, is_active: is_active !== false };
-    if ('office_id' in req.body) {
-      payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    }
-    await item.update(payload);
+    try {
+        const { hr_designations } = req.propertyDb.models;
+        const { id } = req.params;
+        const { name, is_active } = req.body;
+        const item = await hr_designations.findOne({ where: { id, outlet_id: req.user.outlet_id } });
+        if (!item)
+            return res.status(404).json({ success: false, message: 'Designation not found' });
+        const payload = { name, is_active: is_active !== false };
+        if ('office_id' in req.body) {
+            payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        }
+        await item.update(payload);
         return res.json({ success: true, data: item });
     }
     catch (err) {
@@ -1886,17 +2466,18 @@ exports.deleteDesignation = async (req, res) => {
 };
 // SHIFTS
 exports.updateShift = async (req, res) => {
-  try {
-    const { hr_shifts } = req.propertyDb.models;
-    const { id } = req.params;
-    const { name, start_time, end_time, grace_period_mins, weekly_offs, is_active } = req.body;
-    const item = await hr_shifts.findOne({ where: { id, outlet_id: req.user.outlet_id } });
-    if (!item) return res.status(404).json({ success: false, message: 'Shift not found' });
-    const payload = { name, start_time, end_time, grace_period_mins, weekly_offs, is_active: is_active !== false };
-    if ('office_id' in req.body) {
-      payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    }
-    await item.update(payload);
+    try {
+        const { hr_shifts } = req.propertyDb.models;
+        const { id } = req.params;
+        const { name, start_time, end_time, grace_period_mins, weekly_offs, is_active } = req.body;
+        const item = await hr_shifts.findOne({ where: { id, outlet_id: req.user.outlet_id } });
+        if (!item)
+            return res.status(404).json({ success: false, message: 'Shift not found' });
+        const payload = { name, start_time, end_time, grace_period_mins, weekly_offs, is_active: is_active !== false };
+        if ('office_id' in req.body) {
+            payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        }
+        await item.update(payload);
         return res.json({ success: true, data: item });
     }
     catch (err) {
@@ -1924,17 +2505,18 @@ exports.deleteShift = async (req, res) => {
 };
 // LEAVE TYPES
 exports.updateLeaveType = async (req, res) => {
-  try {
-    const { hr_leave_types } = req.propertyDb.models;
-    const { id } = req.params;
-    const { name, annual_quota, is_paid, is_active } = req.body;
-    const item = await hr_leave_types.findOne({ where: { id, outlet_id: req.user.outlet_id } });
-    if (!item) return res.status(404).json({ success: false, message: 'Leave type not found' });
-    const payload = { name, annual_quota, is_paid, is_active: is_active !== false };
-    if ('office_id' in req.body) {
-      payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    }
-    await item.update(payload);
+    try {
+        const { hr_leave_types } = req.propertyDb.models;
+        const { id } = req.params;
+        const { name, annual_quota, is_paid, is_active } = req.body;
+        const item = await hr_leave_types.findOne({ where: { id, outlet_id: req.user.outlet_id } });
+        if (!item)
+            return res.status(404).json({ success: false, message: 'Leave type not found' });
+        const payload = { name, annual_quota, is_paid, is_active: is_active !== false };
+        if ('office_id' in req.body) {
+            payload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        }
+        await item.update(payload);
         return res.json({ success: true, data: item });
     }
     catch (err) {
@@ -1991,10 +2573,10 @@ exports.updatePayStructure = async (req, res) => {
         if (!item)
             return res.status(404).json({ success: false, message: 'Pay structure not found' });
         const updatePayload = { name, description: description || null, is_active: is_active !== false };
-    if ('office_id' in req.body) {
-      updatePayload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
-    }
-    await item.update(updatePayload);
+        if ('office_id' in req.body) {
+            updatePayload.office_id = req.body.office_id && req.body.office_id !== 'all' && req.body.office_id !== '0' ? parseInt(req.body.office_id) : null;
+        }
+        await item.update(updatePayload);
         if (Array.isArray(componentIds)) {
             // Clear old components and bulk insert new ones
             await hr_pay_structure_components.destroy({ where: { pay_structure_id: id } });
@@ -2224,14 +2806,19 @@ exports.bulkRevise = async (req, res) => {
     const transaction = await req.propertyDb.transaction();
     try {
         const { hr_employees, hr_salary_revisions } = req.propertyDb.models;
-        const { type, value, designation_id, employee_ids, effective_date } = req.body;
+        const { type, value, designation_id, office_id, employee_ids, effective_date } = req.body;
         // Find target employees (designation_id represents Grade / pay_structure_id)
         const where = { status: 'Active', outlet_id: req.user.outlet_id };
         if (employee_ids && employee_ids.length > 0) {
             where.id = employee_ids;
         }
-        else if (designation_id) {
-            where.pay_structure_id = designation_id;
+        else {
+            if (designation_id) {
+                where.pay_structure_id = designation_id;
+            }
+            if (office_id) {
+                where.office_id = office_id;
+            }
         }
         const employees = await hr_employees.findAll({ where, transaction });
         if (employees.length === 0) {
@@ -2265,6 +2852,36 @@ exports.bulkRevise = async (req, res) => {
     }
     catch (err) {
         await transaction.rollback();
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.createBonusOrArrear = async (req, res) => {
+    try {
+        const { hr_arrears, hr_employees } = req.propertyDb.models;
+        const { employee_id, amount, reason, payment_month, type, payment_mode, payment_method } = req.body;
+        if (!employee_id)
+            return res.status(400).json({ success: false, message: 'Employee is required' });
+        const amt = parseFloat(amount || 0);
+        if (isNaN(amt) || amt <= 0)
+            return res.status(400).json({ success: false, message: 'Valid amount is required' });
+        const emp = await hr_employees.findByPk(employee_id);
+        if (!emp)
+            return res.status(404).json({ success: false, message: 'Employee not found' });
+        const month = payment_month || moment().format('YYYY-MM');
+        const isInstant = payment_mode === 'Instant';
+        const status = isInstant ? 'Paid' : 'Pending Approval';
+        const arrear = await hr_arrears.create({
+            outlet_id: req.user?.outlet_id || emp.outlet_id || 1,
+            employee_id: parseInt(employee_id),
+            amount: amt,
+            payment_month: month,
+            reason: `${type || 'Arrear'} - ${reason || 'Salary Adjustment'}${isInstant ? ' (Instant)' : ''}`,
+            status,
+            created_by: req.user?.id || 1
+        });
+        return res.json({ success: true, data: arrear, message: `${type || 'Arrear/Bonus'} of ₹${amt.toFixed(2)} recorded successfully.` });
+    }
+    catch (err) {
         return res.status(500).json({ success: false, message: err.message });
     }
 };
@@ -2368,8 +2985,11 @@ exports.bulkBonus = async (req, res) => {
 exports.getRevisions = async (req, res) => {
     try {
         const { hr_salary_revisions, hr_employees } = req.propertyDb.models;
+        const outletWhere = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
         const data = await hr_salary_revisions.findAll({
-            where: { outlet_id: req.user.outlet_id },
+            where: outletWhere,
             include: [{ model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
             order: [['id', 'DESC']]
         });
@@ -2382,8 +3002,11 @@ exports.getRevisions = async (req, res) => {
 exports.getBonuses = async (req, res) => {
     try {
         const { hr_arrears, hr_employees } = req.propertyDb.models;
+        const outletWhere = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
         const data = await hr_arrears.findAll({
-            where: { outlet_id: req.user.outlet_id },
+            where: outletWhere,
             include: [{ model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
             order: [['id', 'DESC']]
         });
@@ -2396,32 +3019,43 @@ exports.getBonuses = async (req, res) => {
 exports.getApprovals = async (req, res) => {
     try {
         const { hr_leave_applications, hr_loans, hr_employees, hr_leave_types, hr_salary_revisions, hr_arrears } = req.propertyDb.models;
+        const outletWhere = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
         const leaves = await hr_leave_applications.findAll({
-            where: { outlet_id: req.user.outlet_id },
+            where: outletWhere,
             include: [
-                { model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] },
-                { model: hr_leave_types, as: 'leaveType', attributes: ['id', 'name'] }
+                { model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] },
+                { model: hr_leave_types, as: 'leaveType', required: false, attributes: ['id', 'name'] }
             ],
             order: [['id', 'DESC']]
         });
         const loans = await hr_loans.findAll({
-            where: { outlet_id: req.user.outlet_id },
-            include: [{ model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
+            where: outletWhere,
+            include: [{ model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
             order: [['id', 'DESC']]
         });
         const revisions = await hr_salary_revisions.findAll({
-            where: { outlet_id: req.user.outlet_id, status: 'Pending' },
-            include: [{ model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
+            where: { ...outletWhere, status: 'Pending' },
+            include: [{ model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
             order: [['id', 'DESC']]
         });
-        const bonuses = await hr_arrears.findAll({
-            where: { outlet_id: req.user.outlet_id, status: 'Pending Approval' },
-            include: [{ model: hr_employees, as: 'employee', attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
+        const pendingArrearsAndBonuses = await hr_arrears.findAll({
+            where: { ...outletWhere, status: 'Pending Approval' },
+            include: [{ model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
             order: [['id', 'DESC']]
+        });
+        const bonuses = pendingArrearsAndBonuses.filter((b) => {
+            const r = (b.reason || '').toLowerCase();
+            return !r.includes('arrear');
+        });
+        const arrears = pendingArrearsAndBonuses.filter((b) => {
+            const r = (b.reason || '').toLowerCase();
+            return r.includes('arrear');
         });
         return res.json({
             success: true,
-            data: { leaves, loans, revisions, bonuses }
+            data: { leaves, loans, revisions, bonuses, arrears }
         });
     }
     catch (err) {
@@ -2505,15 +3139,19 @@ exports.approveBonus = async (req, res) => {
     try {
         const { hr_arrears, hr_employees, expenses, expense_categories, cash_ledger } = req.propertyDb.models;
         const { id } = req.params;
+        const outletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
         const bon = await hr_arrears.findOne({
-            where: { id, outlet_id: req.user.outlet_id },
+            where: { id, ...outletFilter },
             include: [{ model: hr_employees, as: 'employee' }]
         });
         if (!bon)
-            return res.status(404).json({ success: false, message: 'Bonus not found' });
+            return res.status(404).json({ success: false, message: 'Arrear or Bonus not found' });
+        const isArrear = (bon.reason || '').toLowerCase().includes('arrear') || bon.type === 'Arrear';
         // Check if it is an instant payment or a monthly payroll cycle payout
         const isInstant = bon.reason && bon.reason.includes('(Instant)');
-        bon.status = isInstant ? 'Paid' : 'Pending';
+        bon.status = isInstant ? 'Paid' : 'Approved';
         await bon.save();
         if (isInstant) {
             const amount = parseFloat(bon.amount) || 0.0;
@@ -2521,8 +3159,8 @@ exports.approveBonus = async (req, res) => {
                 let categoryId = null;
                 if (expenses && expense_categories) {
                     const [category] = await expense_categories.findOrCreate({
-                        where: { category_name: 'Salaries & Wages', outlet_id: req.user.outlet_id },
-                        defaults: { category_name: 'Salaries & Wages', user_id: req.user.id }
+                        where: { category_name: 'Salaries & Wages', outlet_id: req.user?.outlet_id || 1 },
+                        defaults: { category_name: 'Salaries & Wages', user_id: req.user?.id || 1 }
                     });
                     categoryId = category.id;
                     await expenses.create({
@@ -2530,32 +3168,32 @@ exports.approveBonus = async (req, res) => {
                         base_amount: amount,
                         net_payable_amount: amount,
                         payment_date: new Date(),
-                        expense_note: `Instant Bonus paid to ${bon.employee?.full_name} (${bon.employee?.employee_code}): ${bon.reason}`,
+                        expense_note: `Instant ${isArrear ? 'Arrear' : 'Bonus'} paid to ${bon.employee?.full_name} (${bon.employee?.employee_code}): ${bon.reason}`,
                         payment_method: 'Cash',
                         status: 'Paid',
-                        outlet_id: req.user.outlet_id,
-                        created_by: req.user.id
+                        outlet_id: req.user?.outlet_id || bon.outlet_id || 1,
+                        created_by: req.user?.id || 1
                     });
                 }
                 if (cash_ledger) {
                     await cash_ledger.create({
-                        outlet_id: req.user.outlet_id,
+                        outlet_id: req.user?.outlet_id || bon.outlet_id || 1,
                         txn_date: moment().format('YYYY-MM-DD'),
                         transaction_type: 'EXPENSE',
-                        reference_type: 'BONUS',
+                        reference_type: isArrear ? 'ARREAR' : 'BONUS',
                         reference_id: bon.id.toString(),
-                        reference_no: `BONUS-${bon.id}`,
+                        reference_no: `${isArrear ? 'ARREAR' : 'BONUS'}-${bon.id}`,
                         party_name: 'Salaries & Wages',
                         payment_method: 'Cash',
-                        notes: `Instant Bonus paid to ${bon.employee?.full_name} (${bon.employee?.employee_code}): ${bon.reason}`,
+                        notes: `Instant ${isArrear ? 'Arrear' : 'Bonus'} paid to ${bon.employee?.full_name} (${bon.employee?.employee_code}): ${bon.reason}`,
                         amount_out: amount,
                         amount_in: 0,
-                        created_by: req.user.id
+                        created_by: req.user?.id || 1
                     });
                 }
             }
         }
-        return res.json({ success: true, message: 'Bonus approved successfully' });
+        return res.json({ success: true, message: `${isArrear ? 'Arrear' : 'Bonus'} approved successfully` });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -2565,10 +3203,16 @@ exports.rejectBonus = async (req, res) => {
     try {
         const { hr_arrears } = req.propertyDb.models;
         const { id } = req.params;
-        const [updated] = await hr_arrears.update({ status: 'Rejected' }, { where: { id, outlet_id: req.user.outlet_id } });
-        if (!updated)
-            return res.status(404).json({ success: false, message: 'Bonus not found' });
-        return res.json({ success: true, message: 'Bonus rejected' });
+        const outletFilter = (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin')
+            ? { [Op.or]: [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }] }
+            : {};
+        const bon = await hr_arrears.findOne({ where: { id, ...outletFilter } });
+        if (!bon)
+            return res.status(404).json({ success: false, message: 'Arrear or Bonus not found' });
+        bon.status = 'Rejected';
+        await bon.save();
+        const isArrear = (bon.reason || '').toLowerCase().includes('arrear') || bon.type === 'Arrear';
+        return res.json({ success: true, message: `${isArrear ? 'Arrear' : 'Bonus'} rejected` });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -2591,7 +3235,8 @@ exports.getHolidays = async (req, res) => {
 exports.createHoliday = async (req, res) => {
     try {
         const { hr_holidays, hr_employees, hr_attendance_punches, hr_payroll_runs } = req.propertyDb.models;
-        const { name, holiday_date, is_recurring } = req.body;
+        const { name, holiday_date, is_recurring, office_id } = req.body;
+        const parsedOfficeId = (office_id !== undefined && office_id !== null && `${office_id}`.trim() !== '') ? Number(office_id) : null;
         const monthStr = moment(holiday_date).format('YYYY-MM');
         const latestLockedRun = await hr_payroll_runs.findOne({
             where: { status: 'Approved', outlet_id: req.user.outlet_id },
@@ -2603,13 +3248,18 @@ exports.createHoliday = async (req, res) => {
         // 1. Create holiday record
         const holiday = await hr_holidays.create({
             outlet_id: req.user.outlet_id,
+            office_id: parsedOfficeId,
             name,
             holiday_date,
             is_recurring: !!is_recurring
         });
-        // 2. Batch mark attendance as Holiday for all active employees on that date
+        // 2. Batch mark attendance as Holiday for active employees (all or matching office)
+        const empWhere = { outlet_id: req.user.outlet_id, status: 'Active' };
+        if (parsedOfficeId !== null) {
+            empWhere.office_id = parsedOfficeId;
+        }
         const employees = await hr_employees.findAll({
-            where: { outlet_id: req.user.outlet_id, status: 'Active' }
+            where: empWhere
         });
         for (const emp of employees) {
             const existing = await hr_attendance_punches.findOne({
@@ -2646,7 +3296,7 @@ exports.createHoliday = async (req, res) => {
 };
 exports.deleteHoliday = async (req, res) => {
     try {
-        const { hr_holidays, hr_attendance_punches, hr_payroll_runs } = req.propertyDb.models;
+        const { hr_holidays, hr_employees, hr_attendance_punches, hr_payroll_runs } = req.propertyDb.models;
         const { id } = req.params;
         const holiday = await hr_holidays.findOne({
             where: { id, outlet_id: req.user.outlet_id }
@@ -2662,15 +3312,24 @@ exports.deleteHoliday = async (req, res) => {
             return res.status(400).json({ success: false, message: `Holiday deletion is locked. Payroll for ${latestLockedRun.pay_period} (or a later month) has already been approved and paid!` });
         }
         const dateStr = holiday.holiday_date;
+        const holidayOfficeId = holiday.office_id;
         await holiday.destroy();
-        // Revert/delete the System-created Holiday punches for this date
+        // Revert/delete the System-created Holiday punches for this date (scoped by office if applicable)
+        const punchWhere = {
+            outlet_id: req.user.outlet_id,
+            punch_date: dateStr,
+            status: 'Holiday',
+            punch_source: 'System'
+        };
+        if (holidayOfficeId != null) {
+            const officeEmps = await hr_employees.findAll({
+                where: { outlet_id: req.user.outlet_id, office_id: holidayOfficeId },
+                attributes: ['id']
+            });
+            punchWhere.employee_id = officeEmps.map((e) => e.id);
+        }
         await hr_attendance_punches.destroy({
-            where: {
-                outlet_id: req.user.outlet_id,
-                punch_date: dateStr,
-                status: 'Holiday',
-                punch_source: 'System'
-            }
+            where: punchWhere
         });
         return res.json({ success: true, message: 'Holiday deleted and attendance reverted successfully' });
     }
@@ -2737,7 +3396,8 @@ exports.autoWeeklyOffs = async (req, res) => {
                             hours_worked: 0.0,
                             overtime_hours: 0.0,
                             lateness_mins: 0,
-                            punch_source: 'System'
+                            punch_source: 'System',
+                            office_id: emp.office_id || null
                         });
                         createdCount++;
                     }
@@ -2765,7 +3425,7 @@ exports.autoWeeklyOffs = async (req, res) => {
 exports.payPayrollDetails = async (req, res) => {
     try {
         const { detail_ids, payment_methods } = req.body;
-        const { hr_payroll_runs, hr_payroll_details, expenses, expense_categories, cash_ledger, hr_employees } = req.propertyDb.models;
+        const { hr_payroll_runs, hr_payroll_details, expenses, expense_categories, cash_ledger, hr_employees, hr_arrears } = req.propertyDb.models;
         if (!detail_ids || !Array.isArray(detail_ids)) {
             return res.status(400).json({ success: false, message: 'detail_ids array is required' });
         }
@@ -2795,6 +3455,26 @@ exports.payPayrollDetails = async (req, res) => {
             detail.components_breakdown = breakdown;
             detail.changed('components_breakdown', true);
             await detail.save();
+            // Ensure any linked arrears/bonuses for this employee are also updated to Paid
+            if (hr_arrears && detail.employee_id && detail.payrollRun?.pay_period) {
+                const pPeriod = (detail.payrollRun.pay_period || '').slice(0, 7);
+                const empArrs = await hr_arrears.findAll({
+                    where: {
+                        employee_id: detail.employee_id,
+                        status: { [Op.in]: ['Pending', 'Pending Approval', 'Approved'] }
+                    }
+                });
+                for (const ea of empArrs) {
+                    const eaMonth = (ea.payment_month || '').slice(0, 7);
+                    if (eaMonth && pPeriod && eaMonth > pPeriod)
+                        continue;
+                    const isInst = (ea.reason || '').includes('(Instant)') || ea.payment_mode === 'Instant';
+                    if (isInst)
+                        continue;
+                    ea.status = 'Paid';
+                    await ea.save();
+                }
+            }
             // Log Expense
             let categoryId = null;
             if (expenses && expense_categories) {
@@ -2925,7 +3605,10 @@ exports.bulkImportAttendance = async (req, res) => {
                     : moment(`${punchDate} ${outStr}`, 'YYYY-MM-DD HH:mm').toDate();
             }
             if (punchInDate && punchOutDate) {
-                const diffMs = punchOutDate.getTime() - punchInDate.getTime();
+                let diffMs = punchOutDate.getTime() - punchInDate.getTime();
+                if (diffMs < 0) {
+                    diffMs += 24 * 60 * 60 * 1000;
+                }
                 hoursWorked = Math.max(0, parseFloat((diffMs / (1000 * 60 * 60)).toFixed(2)));
             }
             let status = row.status || (hoursWorked >= 4.0 ? 'Present' : (hoursWorked > 0 ? 'Half-Day' : 'Present'));
@@ -2938,8 +3621,14 @@ exports.bulkImportAttendance = async (req, res) => {
             if (matchedEmp.shift && matchedEmp.shift.start_time) {
                 const shiftStart = moment(`${punchDate} ${matchedEmp.shift.start_time}`, 'YYYY-MM-DD HH:mm:ss');
                 const inMoment = moment(punchInDate);
-                if (inMoment.isAfter(shiftStart)) {
+                const startDiffMins = Math.abs(inMoment.diff(shiftStart, 'minutes'));
+                // If punch-in is within 5 hours of shift start, calculate lateness;
+                // otherwise, employee worked cross-shift (e.g. night-shift employee working daytime), so lateness = 0
+                if (startDiffMins <= 300 && inMoment.isAfter(shiftStart)) {
                     latenessMins = inMoment.diff(shiftStart, 'minutes');
+                }
+                else {
+                    latenessMins = 0;
                 }
                 if (matchedEmp.shift.end_time) {
                     const shiftEnd = moment(`${punchDate} ${matchedEmp.shift.end_time}`, 'YYYY-MM-DD HH:mm:ss');
@@ -2972,6 +3661,7 @@ exports.bulkImportAttendance = async (req, res) => {
                     status,
                     punch_source: 'Excel_Import',
                     remarks: row.remarks || 'Imported via Excel Attendance',
+                    office_id: matchedEmp.office_id || null,
                     updated_by: req.user.id
                 },
                 transaction
@@ -3231,9 +3921,80 @@ exports.receiveBiometricPushWebhook = async (req, res) => {
         return res.status(500).json({ ret: 0, success: false, message: err.message });
     }
 };
+// ==================== PENALTIES & SHORTAGES ====================
+exports.getPenalties = async (req, res) => {
+    try {
+        const { hr_penalties, hr_employees } = req.propertyDb.models;
+        const { employee_id, status, pay_period } = req.query;
+        const where = {};
+        if (req.user && req.user.outlet_id && req.user.role !== 'Admin' && req.user.role !== 'Superadmin') {
+            where[Op.or] = [{ outlet_id: req.user.outlet_id }, { outlet_id: null }, { outlet_id: 0 }];
+        }
+        if (employee_id)
+            where.employee_id = employee_id;
+        if (status)
+            where.status = status;
+        if (pay_period)
+            where.pay_period = pay_period;
+        if (!hr_penalties)
+            return res.json({ success: true, data: [] });
+        const data = await hr_penalties.findAll({
+            where,
+            include: [{ model: hr_employees, as: 'employee', required: false, attributes: ['id', 'full_name', 'employee_code', 'office_id'] }],
+            order: [['penalty_date', 'DESC'], ['id', 'DESC']]
+        });
+        return res.json({ success: true, data });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.createPenalty = async (req, res) => {
+    try {
+        const { hr_penalties, hr_employees } = req.propertyDb.models;
+        const { employee_id, amount, reason, category, penalty_date, pay_period } = req.body;
+        if (!employee_id)
+            return res.status(400).json({ success: false, message: 'Employee is required' });
+        const amt = parseFloat(amount || 0);
+        if (isNaN(amt) || amt <= 0)
+            return res.status(400).json({ success: false, message: 'Valid penalty amount is required' });
+        const emp = await hr_employees.findByPk(employee_id);
+        const outletId = req.user?.outlet_id || emp?.outlet_id || 1;
+        const pDate = penalty_date || moment().format('YYYY-MM-DD');
+        const period = pay_period || moment(pDate).format('YYYY-MM');
+        const penalty = await hr_penalties.create({
+            outlet_id: outletId,
+            employee_id: parseInt(employee_id),
+            amount: amt,
+            reason: reason || 'Disciplinary / Shortage Penalty',
+            category: category || 'Disciplinary',
+            penalty_date: pDate,
+            pay_period: period,
+            status: 'Pending',
+            created_by: req.user?.id || 1
+        });
+        return res.json({ success: true, data: penalty, message: `Penalty of ₹${amt.toFixed(2)} recorded successfully and queued for salary deduction.` });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+exports.deletePenalty = async (req, res) => {
+    try {
+        const { hr_penalties } = req.propertyDb.models;
+        const { id } = req.params;
+        const penalty = await hr_penalties.findByPk(id);
+        if (!penalty)
+            return res.status(404).json({ success: false, message: 'Penalty not found' });
+        await penalty.destroy();
+        return res.json({ success: true, message: 'Penalty removed successfully' });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
 // Export new Office Master, Employee Portal Auth, Geotagged Punch, and Dashboard Overview functions
 const portalCtrl = require('./hrms_office_portal.controller');
 Object.assign(exports, portalCtrl);
-
 module.exports = exports;
 exports.default = exports;

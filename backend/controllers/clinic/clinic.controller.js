@@ -860,43 +860,19 @@ const getClinicDoctors = async (req, res) => {
             },
             order: [['id', 'ASC']]
         });
-        // If no doctors exist yet, check if there are appointments with doctor names or seed default doctor
-        if (doctors.length === 0) {
-            const clinic = await req.propertyDb.models.property_info.findOne({ where: { outlet_id } });
-            const clinicName = clinic?.property_name || 'Clinic';
-            const defaultDoc = await req.propertyDb.models.users.create({
-                outlet_id,
-                username: `dr_${Date.now()}`,
-                full_name: 'Dr. Primary Consultant',
-                role: 'DOCTOR',
-                speciality: 'General Physician',
-                qualification: 'MBBS, MD',
-                registration_no: 'MCI-REG-101',
-                experience_years: 8,
-                consultation_fee: 500.00,
-                mobile: clinic?.mobile || '',
-                whatsapp_no: clinic?.mobile || '',
-                contact_email: clinic?.email || '',
-                is_public_listed: true,
-                doctor_city: clinic?.city || 'General',
-                doctor_bio: 'Senior Consultant providing comprehensive patient care and clinical consultations.',
-                available_days: 'Mon,Tue,Wed,Thu,Fri,Sat',
-                public_display_options: {
-                    show_clinic_name: true,
-                    show_doctor_name: true,
-                    show_address: true,
-                    show_phone: true,
-                    show_whatsapp: true,
-                    show_email: true,
-                    show_fees: true
-                },
-                is_active: true
-            });
-            doctors = [defaultDoc];
-        }
+        // Do NOT auto-create a default doctor/user profile if none exist; return empty list cleanly.
         // Enrich with stats: patients attended, fees collected by mode, medicine referral sales
         const results = [];
-        for (const d of doctors) {
+        // Ensure doctors list contains strictly unique doctor IDs
+        const seenDoctorIds = new Set();
+        const dedupedDoctors = doctors.filter((d) => {
+            const id = Number(d.id);
+            if (!id || seenDoctorIds.has(id))
+                return false;
+            seenDoctorIds.add(id);
+            return true;
+        });
+        for (const d of dedupedDoctors) {
             const rawName = (d.full_name || d.username).trim();
             const cleanName = rawName.replace(/^Dr\.?\s+/i, '').trim();
             const appointments = await req.propertyDb.models.clinic_appointments.findAll({
@@ -1691,8 +1667,9 @@ const getPublicDoctors = async (req, res) => {
         }
         const allOutlets = await req.propertyDb.models.outlets.findAll({ bypassOutletFilter: true }).catch(() => []);
         const outletMap = new Map();
-        for (const o of allOutlets) { outletMap.set(o.id, o); }
-
+        for (const o of allOutlets) {
+            outletMap.set(o.id, o);
+        }
         // Group doctors by clinic outlet to support multi-doctor clinics
         const doctorsByOutlet = new Map();
         for (const d of doctorUsers) {
@@ -2045,7 +2022,7 @@ const bookAppointmentPublic = async (req, res) => {
             status: 'SCHEDULED',
             source: 'ONLINE_WEB'
         });
-        // Record in Financial Ledger and Customer Credit
+        // Record in Financial Ledger and Customer Credit if prepaid
         if (payment_status === 'PAID' && finalPaid > 0) {
             try {
                 const { createLedgerEntry } = require('../../services/cashLedger.service');
@@ -2081,7 +2058,6 @@ const bookAppointmentPublic = async (req, res) => {
                         is_deleted: false,
                         notes: `Online OPD Prepaid Fee: Token #${token_number} (${appointment.doctor_name || 'Clinic'})`
                     }).catch(() => null);
-
                     if (createdSale && createdSale.id) {
                         await appointment.update({
                             billing_sale_id: createdSale.id,
@@ -3003,7 +2979,8 @@ const getPatientCreditStatus = async (req, res) => {
         const whereMatch = [];
         if (phone && phone.trim()) {
             whereMatch.push({ customer_phone: phone.trim() });
-        } else if (name && name.trim()) {
+        }
+        else if (name && name.trim()) {
             whereMatch.push({ customer_name: { [sequelize_1.Op.iLike]: `%${name.trim()}%` } });
         }
         const whereCondition = {
@@ -3066,7 +3043,8 @@ const settlePatientCredit = async (req, res) => {
         const whereMatch = [];
         if (phone && phone.trim()) {
             whereMatch.push({ customer_phone: phone.trim() });
-        } else if (name && name.trim()) {
+        }
+        else if (name && name.trim()) {
             whereMatch.push({ customer_name: { [sequelize_1.Op.iLike]: `%${name.trim()}%` } });
         }
         let targetSale = null;

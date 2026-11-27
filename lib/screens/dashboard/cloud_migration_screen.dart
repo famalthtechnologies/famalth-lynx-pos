@@ -1,8 +1,11 @@
+import 'dart:async';
+import '../../core/config/app_config.dart';
 import '../../core/settings/local_preferences.dart';
 import 'package:flutter/material.dart';
 import '../../core/auth/token_storage.dart';
 import '../../core/services/cloud_migration_service.dart';
 import '../splash_screen.dart';
+import '../auth/login_screen.dart';
 
 enum MigrationDirection {
   offlineToCloud,
@@ -32,13 +35,20 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
   final _cloudUrlCtrl = TextEditingController(text: "https://");
   final _outletCodeCtrl = TextEditingController();
   final _adminPassCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+
+  bool _isRequestingOtp = false;
+  bool _otpSent = false;
+  String _maskedEmail = "";
+  int _resendCooldown = 0;
+  Timer? _cooldownTimer;
 
   MigrationStep _currentStep = MigrationStep.configure;
   String _statusMessage = "";
   String _errorMessage = "";
   Map<String, dynamic> _migratedStats = {};
   String _migratedOutletCode = "";
-  String _migrationScope = 'OUTLET'; // 'OUTLET' or 'ALL'
+  final String _migrationScope = 'OUTLET'; // Locked to single outlet (one-by-one)
 
   @override
   void initState() {
@@ -61,7 +71,74 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
     _cloudUrlCtrl.dispose();
     _outletCodeCtrl.dispose();
     _adminPassCtrl.dispose();
+    _otpCtrl.dispose();
+    _cooldownTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _requestSecurityOtp() async {
+    final cloudUrl = _cloudUrlCtrl.text.trim();
+    final outletCode = _outletCodeCtrl.text.trim();
+    final isOfflineMode = _direction == MigrationDirection.offlineToCloud;
+
+    if (!isOfflineMode && (cloudUrl.isEmpty || cloudUrl == 'https://')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid Cloud Server URL to verify outlet.')),
+      );
+      return;
+    }
+
+    if (outletCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your specific Outlet Code.')),
+      );
+      return;
+    }
+
+    setState(() => _isRequestingOtp = true);
+
+    // Target server to request OTP:
+    // If downloading from cloud (Online -> Offline), request OTP from Cloud Server
+    // If uploading to cloud (Offline -> Online), request OTP from local backend
+    final targetServer = isOfflineMode ? (AppConfig.baseUrl) : cloudUrl;
+
+    final res = await CloudMigrationService.requestMigrationOtp(
+      serverUrl: targetServer,
+      outletCode: outletCode,
+      scope: 'OUTLET',
+    );
+
+    if (!mounted) return;
+    setState(() => _isRequestingOtp = false);
+
+    if (res['success'] == true) {
+      setState(() {
+        _otpSent = true;
+        _maskedEmail = res['masked_email'] ?? '';
+        _resendCooldown = 60;
+      });
+      _cooldownTimer?.cancel();
+      _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (_resendCooldown > 0) {
+          if (mounted) setState(() => _resendCooldown--);
+        } else {
+          timer.cancel();
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'OTP sent to registered email!'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'Failed to send OTP.'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
   }
 
   Future<void> _startMigration() async {
@@ -76,10 +153,20 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
       return;
     }
 
-    final isAllScope = _migrationScope == 'ALL';
-    if (_direction == MigrationDirection.cloudToOffline && !isAllScope && outletCode.isEmpty) {
+    if (outletCode.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Outlet Code is required to download cloud store data')),
+        const SnackBar(content: Text('Outlet Code is required to migrate store data')),
+      );
+      return;
+    }
+
+    final otp = _otpCtrl.text.trim();
+    if (otp.isEmpty || otp.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('🔒 Security Verification: Please request and enter the 6-digit Email OTP before migrating.'),
+          backgroundColor: Color(0xFFEA580C),
+        ),
       );
       return;
     }
@@ -105,10 +192,14 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         // --- PATH A: OFFLINE TO CLOUD (RELATIONAL ID TRANSLATION) ---
         setState(() {
           _currentStep = MigrationStep.exporting;
-          _statusMessage = "Packaging local products, customers, transactions and settings...";
+          _statusMessage = "Packaging local products, customers, transactions and settings for outlet $outletCode...";
         });
 
-        final exportRes = await CloudMigrationService.exportLocalStoreBundle(scope: _migrationScope);
+        final exportRes = await CloudMigrationService.exportLocalStoreBundle(
+          outletCode: outletCode,
+          scope: _migrationScope,
+          otp: otp,
+        );
         if (exportRes['success'] != true || exportRes['bundle'] == null) {
           setState(() {
             _currentStep = MigrationStep.failed;
@@ -130,6 +221,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
           targetOutletCode: outletCode.isNotEmpty ? outletCode : null,
           adminPassword: adminPass.isNotEmpty ? adminPass : null,
           mode: "MERGE_OUTLET",
+          otp: otp,
         );
 
         if (importRes['success'] != true) {
@@ -142,7 +234,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
         setState(() {
           _currentStep = MigrationStep.switching;
-          _statusMessage = "Switching terminal configuration to Cloud Mode...";
+          _statusMessage = "Finalizing outlet cloud synchronization...";
         });
 
         final finalOutlet = importRes['outlet_code'] ?? outletCode;
@@ -172,9 +264,10 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
         final pullRes = await CloudMigrationService.pullOnlineToOffline(
           cloudUrl: cloudUrl,
-          outletCode: isAllScope ? 'ALL' : outletCode,
+          outletCode: outletCode,
           adminPassword: adminPass.isNotEmpty ? adminPass : null,
-          scope: _migrationScope,
+          scope: 'OUTLET',
+          otp: otp,
         );
 
         if (pullRes['success'] != true) {
@@ -187,22 +280,30 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
         setState(() {
           _currentStep = MigrationStep.switching;
-          _statusMessage = "Configuring local station offline mode...";
+          _statusMessage = "Finalizing local offline outlet restore...";
         });
 
         await CloudMigrationService.completeCloudMigrationSwitch(
           cloudUrl: "http://127.0.0.1:3000",
           outletCode: outletCode,
-          token: pullRes['token'],
-          user: pullRes['user'],
         );
+
+        // Auto-logout: clear all active session tokens and cached credentials when migrating from online to offline
+        await TokenStorage.clear();
         await LocalPreferences.setLastOutletCode(outletCode);
 
         setState(() {
           _currentStep = MigrationStep.completed;
-          _statusMessage = "Cloud store downloaded and restored to local offline station!";
+          _statusMessage = "Cloud store restored to local offline station! Auto-logging out...";
           _migratedStats = Map<String, dynamic>.from(pullRes['stats'] ?? {});
           _migratedOutletCode = outletCode;
+        });
+
+        // Auto-redirect to LoginScreen after 2.5s so user sees completion stats and is cleanly logged out
+        Timer(const Duration(milliseconds: 2500), () {
+          if (mounted && _currentStep == MigrationStep.completed) {
+            _finishAndLaunch();
+          }
         });
       }
 
@@ -215,11 +316,21 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
   }
 
   void _finishAndLaunch() {
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const SplashScreen()),
-      (route) => false,
-    );
+    if (_direction == MigrationDirection.cloudToOffline) {
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LoginScreen(initialOutletCode: _migratedOutletCode),
+        ),
+        (route) => false,
+      );
+    } else {
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const SplashScreen()),
+        (route) => false,
+      );
+    }
   }
 
   @override
@@ -380,91 +491,44 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Migration Scope Selector
+        // Migration Scope Badge (Strictly single outlet: one-by-one)
         Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF0F9FF),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+            border: Border.all(color: isDark ? const Color(0xFF1E3A5F) : const Color(0xFFBAE6FD)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.tune_rounded, size: 15, color: Color(0xFF0284C7)),
-                  SizedBox(width: 6),
-                  Text('Migration Scope Selector:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                ],
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.storefront_rounded, size: 20, color: Color(0xFF0284C7)),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _migrationScope = 'OUTLET'),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: _migrationScope == 'OUTLET'
-                              ? (isDark ? const Color(0xFF0284C7).withValues(alpha: 0.2) : Colors.blue.shade50)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _migrationScope == 'OUTLET' ? const Color(0xFF0284C7) : Colors.grey.shade300,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _migrationScope == 'OUTLET' ? Icons.radio_button_checked : Icons.radio_button_off,
-                              size: 15,
-                              color: _migrationScope == 'OUTLET' ? const Color(0xFF0284C7) : Colors.grey,
-                            ),
-                            const SizedBox(width: 6),
-                            const Expanded(
-                              child: Text('Selected Outlet Only', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5)),
-                            ),
-                          ],
-                        ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Migration Scope: Single Outlet (One-by-One)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Each store outlet must be migrated individually. Offline licenses do not work on Cloud and will require activation via the Console.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        height: 1.3,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _migrationScope = 'ALL'),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: _migrationScope == 'ALL'
-                              ? (isDark ? Colors.green.withValues(alpha: 0.2) : Colors.green.shade50)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _migrationScope == 'ALL' ? Colors.green.shade600 : Colors.grey.shade300,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _migrationScope == 'ALL' ? Icons.radio_button_checked : Icons.radio_button_off,
-                              size: 15,
-                              color: _migrationScope == 'ALL' ? Colors.green.shade600 : Colors.grey,
-                            ),
-                            const SizedBox(width: 6),
-                            const Expanded(
-                              child: Text('All Outlets (Enterprise DB)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -532,12 +596,54 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         TextField(
           controller: _outletCodeCtrl,
           decoration: InputDecoration(
-            labelText: isOfflineMode ? 'Target Outlet Code (Optional)' : 'Source Cloud Outlet Code (Required)',
-            hintText: 'e.g. NYC_STORE',
+            labelText: isOfflineMode
+                ? 'Outlet Code to Migrate (Offline ➔ Cloud)'
+                : 'Outlet Code to Migrate (Cloud ➔ Offline)',
+            hintText: 'e.g. OUTLET202611102255',
             prefixIcon: const Icon(Icons.storefront_rounded),
             border: const OutlineInputBorder(),
+            helperText: 'Each outlet is migrated separately. Other linked outlets will remain safe and untouched.',
           ),
+          onChanged: (_) => setState(() {}),
         ),
+        if (AppConfig.outlets.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Linked Outlets:',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.grey[400] : Colors.grey[700],
+                ),
+              ),
+              ...AppConfig.outlets.map((code) {
+                final isSelected = _outletCodeCtrl.text.trim() == code;
+                return ChoiceChip(
+                  label: Text(
+                    code,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                  selected: isSelected,
+                  onSelected: (selected) {
+                    if (selected) {
+                      setState(() {
+                        _outletCodeCtrl.text = code;
+                      });
+                    }
+                  },
+                );
+              }),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
 
         // Admin Password
@@ -549,6 +655,122 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
             hintText: 'Leave empty to preserve existing password',
             prefixIcon: Icon(Icons.lock_outline_rounded),
             border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 18),
+
+        // Security Authorization Section (Email OTP)
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _otpSent
+                  ? const Color(0xFF10B981)
+                  : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)),
+              width: _otpSent ? 1.5 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.security_rounded,
+                    color: _otpSent ? const Color(0xFF10B981) : const Color(0xFF0284C7),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Email Security Authorization (Required)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'To prevent unauthorized data access or restore, an OTP verification code must be sent to the outlet owner\'s registered email address.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (_otpSent) ...[
+                if (_maskedEmail.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Verification code sent to $_maskedEmail (Valid for 10 min)',
+                            style: const TextStyle(
+                              color: Color(0xFF059669),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _otpCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                          counterText: '',
+                          labelText: '6-Digit Email OTP *',
+                          hintText: 'Enter 6-digit code',
+                          prefixIcon: Icon(Icons.password_rounded),
+                          border: OutlineInputBorder(),
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      ),
+                      onPressed: (_resendCooldown > 0 || _isRequestingOtp) ? null : _requestSecurityOtp,
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: Text(_resendCooldown > 0 ? '${_resendCooldown}s' : 'Resend OTP'),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: BorderSide(
+                        color: isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
+                      ),
+                    ),
+                    onPressed: _isRequestingOtp ? null : _requestSecurityOtp,
+                    icon: _isRequestingOtp
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.mark_email_read_outlined, size: 18),
+                    label: Text(_isRequestingOtp ? 'Sending OTP to Registered Email...' : 'Send Security OTP to Registered Email'),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(height: 24),
@@ -709,7 +931,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         Text(
           isOfflineMode
               ? 'Your store data has been safely transferred to the online cloud server with relational ID translation.'
-              : 'Your cloud store has been restored locally in standalone offline mode.',
+              : 'Your cloud store has been restored locally in standalone offline mode. Auto-logging out to sign in with offline credentials...',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13.5,
@@ -746,19 +968,61 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 28),
+        if (isOfflineMode) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF451A03).withValues(alpha: 0.3) : const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFF59E0B)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Cloud License Activation Required',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                          color: Color(0xFFD97706),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Store data migrated successfully! Note: Offline licenses do not work on online cloud servers. The cloud license is EXPIRED and must be activated via the Management Console before terminal operations can proceed.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 24),
 
         FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF10B981),
+            backgroundColor: isOfflineMode ? const Color(0xFF0284C7) : const Color(0xFF10B981),
             foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
           onPressed: _finishAndLaunch,
-          icon: const Icon(Icons.rocket_launch_rounded),
+          icon: Icon(isOfflineMode ? Icons.login_rounded : Icons.rocket_launch_rounded),
           label: Text(
-            isOfflineMode ? 'Open Cloud POS Now' : 'Open Local Offline POS Now',
+            isOfflineMode ? 'Proceed to Login / Console Activation' : 'Sign In to Restored Offline Store (Logged Out)',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),

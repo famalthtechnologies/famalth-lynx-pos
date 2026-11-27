@@ -94,6 +94,10 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
   void _handleTabSelection() {
     if (_tabController != null && !_tabController!.indexIsChanging) {
       _currentTabIndex = _tabController!.index;
+      // Reload system settings dynamically when switching to Security & Gateways tab
+      if (_currentTabIndex == 1 && mounted) {
+        context.read<SystemSettingsController>().load();
+      }
     }
   }
 
@@ -518,6 +522,14 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
       {'key': 'AUDIT_LOGS', 'label': 'Audit Logs'},
     ];
 
+    final masterModules = [
+      {'key': 'RETAIL_MASTERS', 'label': 'Retail Masters'},
+      {'key': 'HR_MASTERS', 'label': 'HR & Payroll Masters (Incl. Employees)'},
+      {'key': 'CLINIC_MASTERS', 'label': 'Clinic Masters'},
+      {'key': 'RESTAURANT_MASTERS', 'label': 'Restaurant Masters'},
+      {'key': 'USERS', 'label': 'Users (Excl. admin_<outlet>)'},
+    ];
+
     final selectedModules = {'SALES', 'INVENTORY', 'PURCHASES', 'FINANCE', 'HRMS', 'CLINIC', 'AUDIT_LOGS'};
     String dateFilterType = 'OLDER_THAN';
     int olderThanYears = 5;
@@ -525,10 +537,12 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
     DateTime? endDate;
     bool createBackupFirst = true;
     bool emailBackupToOperator = true;
+    bool resetSettingsToDefault = false;
     String recipientEmail = '';
     final confirmController = TextEditingController();
 
     int previewRecordCount = 0;
+    List<Map<String, dynamic>> previewBreakdown = [];
     bool isPreviewLoading = false;
     String? previewError;
     bool hasStartedInitialFetch = false;
@@ -568,6 +582,8 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                 if (dialogContext.mounted) {
                   setDialogState(() {
                     previewRecordCount = (preview['totalMatchingRecords'] as num?)?.toInt() ?? 0;
+                    final rawBd = (preview['breakdown'] as List?) ?? [];
+                    previewBreakdown = rawBd.map((e) => Map<String, dynamic>.from(e as Map)).toList();
                     isPreviewLoading = false;
                   });
                 }
@@ -837,6 +853,68 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                         }).toList(),
                       ),
                       const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            '3. Master Data & Users to Purge (Outlet-Scoped):',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                          ),
+                          TextButton(
+                            onPressed: isPurgeInProgress
+                                ? null
+                                : () {
+                                    setDialogState(() {
+                                      final allMasterKeys = masterModules.map((m) => m['key'] as String).toSet();
+                                      final hasAll = allMasterKeys.every((k) => selectedModules.contains(k));
+                                      if (hasAll) {
+                                        selectedModules.removeAll(allMasterKeys);
+                                      } else {
+                                        selectedModules.addAll(allMasterKeys);
+                                      }
+                                    });
+                                    fetchPreview();
+                                  },
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              masterModules.every((m) => selectedModules.contains(m['key']))
+                                  ? 'Deselect All Masters'
+                                  : 'Delete All Master Data',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: masterModules.map((m) {
+                          final key = m['key'] as String;
+                          final isSel = selectedModules.contains(key);
+                          return FilterChip(
+                            label: Text(m['label'] as String, style: TextStyle(fontSize: 12, color: isSel ? Colors.red.shade900 : null)),
+                            selected: isSel,
+                            selectedColor: Colors.red.withValues(alpha: 0.15),
+                            checkmarkColor: Colors.red.shade900,
+                            onSelected: isPurgeInProgress ? null : (selected) {
+                              setDialogState(() {
+                                if (selected) {
+                                  selectedModules.add(key);
+                                } else {
+                                  selectedModules.remove(key);
+                                }
+                              });
+                              fetchPreview();
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 14),
 
                       // Dry-Run Preview Badge
                       Container(
@@ -860,17 +938,34 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                               ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                isPreviewLoading
-                                    ? 'Scanning database matching this policy...'
-                                    : (previewRecordCount > 0
-                                        ? '$previewRecordCount records will be permanently removed'
-                                        : 'No records found matching this retention criteria.'),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: previewRecordCount > 0 ? Colors.orange.shade900 : Colors.green.shade900,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isPreviewLoading
+                                        ? 'Scanning database matching this policy...'
+                                        : (previewRecordCount > 0
+                                            ? '$previewRecordCount records will be permanently removed'
+                                            : 'No records found matching this retention criteria.'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: previewRecordCount > 0 ? Colors.orange.shade900 : Colors.green.shade900,
+                                    ),
+                                  ),
+                                  if (!isPreviewLoading && previewRecordCount > 0 && previewBreakdown.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      previewBreakdown
+                                          .map((b) => '${b['table']}: ${b['count']}')
+                                          .join(' • '),
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: Colors.orange.shade800,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ],
@@ -940,6 +1035,25 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                                 ),
                               ),
                             ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      InkWell(
+                        onTap: isPurgeInProgress ? null : () => setDialogState(() => resetSettingsToDefault = !resetSettingsToDefault),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: resetSettingsToDefault,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: isPurgeInProgress ? null : (v) => setDialogState(() => resetSettingsToDefault = v ?? false),
+                            ),
+                            const Expanded(
+                              child: Text(
+                                'Reset sequences & outlet settings to default (Preserves Property Info, Outlet Info, Admin, Gmail & WhatsApp config)',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -1016,8 +1130,10 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                                   endDate: endDate,
                                   modules: selectedModules.toList(),
                                   backupFirst: createBackupFirst,
+                                  resetSettingsToDefault: resetSettingsToDefault,
                                   recipientEmail: emailBackupToOperator ? recipientEmail : null,
                                   outletCode: currentOutletCode,
+                                  allOutlets: false,
                                 );
 
                                 if (res['success'] == true) {
@@ -1773,9 +1889,13 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                     'Storage & Tenant Backups',
                     'Enterprise storage analytics, portable outlet snapshots, and server migration.',
                     [
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: StorageBackupCard(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: StorageBackupCard(
+                          onBackupChanged: () {
+                            context.read<SystemSettingsController>().load();
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -1783,39 +1903,36 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                     'Data & Security',
                     'Manage your cloud configuration and manual system backups.',
                     [
-                      if (AppConfig.isLocalServer)
-                        _settingRow(
-                          title: 'Enable Cloud Backup',
-                          description: 'Automatically sync your store data to the Cloud',
-                          control: Switch.adaptive(
-                            value: s.isCloudEnabled,
-                            onChanged: (bool newValue) async {
-                              setState(() => s.isCloudEnabled = newValue);
-                              final success = await BackupService.toggleCloudSync(newValue);
-                              ctrl.save(s);
-                              if (mounted) {
-                                if (success) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(newValue
-                                          ? 'Cloud backup enabled successfully!'
-                                          : 'Cloud backup paused.'),
-                                      backgroundColor: newValue ? Colors.green : Colors.orange,
-                                    ),
-                                  );
-                                } else {
-                                  setState(() => s.isCloudEnabled = !newValue);
-                                  showErrorSnackbar('Failed to update setting. Check internet.');
-                                }
+                      _settingRow(
+                        title: 'Enable Cloud Backup',
+                        description: 'Automatically create hourly backups and sync your store data to the Cloud',
+                        control: Switch.adaptive(
+                          value: s.isCloudEnabled,
+                          onChanged: (bool newValue) async {
+                            setState(() => s.isCloudEnabled = newValue);
+                            final success = await BackupService.toggleCloudSync(newValue);
+                            ctrl.save(s);
+                            if (mounted) {
+                              if (success) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(newValue
+                                        ? 'Cloud backup enabled successfully!'
+                                        : 'Cloud backup paused.'),
+                                    backgroundColor: newValue ? Colors.green : Colors.orange,
+                                  ),
+                                );
+                              } else {
+                                setState(() => s.isCloudEnabled = !newValue);
+                                showErrorSnackbar('Failed to update setting. Check internet.');
                               }
-                            },
-                          ),
+                            }
+                          },
                         ),
+                      ),
                       _settingRow(
                         title: 'Create Manual Backup',
-                        description: (kIsWeb || AppConfig.isCloudServer)
-                            ? 'Export an isolated backup archive (.fambak) for your outlet.'
-                            : 'Export an isolated outlet archive (.fambak) or full encrypted system snapshot (.enc) to your Downloads folder.',
+                        description: 'Export an isolated, secured backup archive (.fambak) for your outlet to your Downloads folder.',
                         control: Wrap(
                           spacing: 10,
                           runSpacing: 8,
@@ -1825,7 +1942,7 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                                 backgroundColor: const Color(0xFFEF4444),
                                 foregroundColor: Colors.white,
                               ),
-                              onPressed: (_isCreatingFambakBackup || _isCreatingEncBackup)
+                              onPressed: _isCreatingFambakBackup
                                   ? null
                                   : () async {
                                       setState(() => _isCreatingFambakBackup = true);
@@ -1856,39 +1973,6 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                                   : const Icon(Icons.archive_outlined, size: 18),
                               label: Text(_isCreatingFambakBackup ? 'Exporting...' : 'Create .fambak Backup'),
                             ),
-                            if (AppConfig.isLocalServer)
-                              FilledButton.icon(
-                                onPressed: (_isCreatingEncBackup || _isCreatingFambakBackup)
-                                    ? null
-                                    : () async {
-                                        setState(() => _isCreatingEncBackup = true);
-                                        try {
-                                          final savedPath = await BackupService.createAndSaveLocalEncBackup();
-                                          if (!mounted) return;
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(
-                                              content: Text('.enc backup saved: ' + savedPath),
-                                              backgroundColor: Colors.green,
-                                            ),
-                                          );
-                                        } catch (e) {
-                                          if (!mounted) return;
-                                          showErrorSnackbar('Failed to create backup: ' + e.toString());
-                                        } finally {
-                                          if (mounted) {
-                                            setState(() => _isCreatingEncBackup = false);
-                                          }
-                                        }
-                                      },
-                                icon: _isCreatingEncBackup
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                      )
-                                    : const Icon(Icons.enhanced_encryption_outlined, size: 18),
-                                label: Text(_isCreatingEncBackup ? 'Backing up...' : 'Create .enc Backup'),
-                              ),
                           ],
                         ),
                       ),

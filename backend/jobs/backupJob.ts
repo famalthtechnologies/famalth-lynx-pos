@@ -59,23 +59,88 @@ function getReadableTimestamp(): string {
         String(now.getSeconds()).padStart(2, '0');
 }
 
-function cleanOldLocalBackups(dir: string, maxKeep: number = 5): void {
+function getDayKey(ts: number): string {
+    const d = new Date(ts);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function getStaggeredMinute(outletCode: string, explicitMinute?: number): number {
+    if (typeof explicitMinute === 'number' && Number.isInteger(explicitMinute) && explicitMinute >= 0 && explicitMinute <= 59) {
+        return explicitMinute;
+    }
+    let hash = 0;
+    const normalized = String(outletCode || 'unknown').trim().toLowerCase();
+    for (let i = 0; i < normalized.length; i++) {
+        hash = ((hash << 5) - hash + normalized.charCodeAt(i)) | 0;
+    }
+    return Math.abs(hash) % 60;
+}
+
+/**
+ * Smart Local Retention Policy per outlet:
+ * - Today: keep up to 12 hourly backups
+ * - Past 10 completed days: keep only 1 final (latest) backup per day
+ * - Older than 10 days: auto-delete
+ */
+function cleanOldLocalBackups(dir: string, outletCode?: string): void {
     if (!fs.existsSync(dir)) return;
 
+    const normalizedOutlet = outletCode ? outletCode.trim().toLowerCase() : '';
     const files = fs.readdirSync(dir)
-        .filter(f => f.endsWith('.enc') || f.endsWith('.fambak') || f.endsWith('.posbak'))
-        .map(f => ({
-            path: path.join(dir, f),
-            time: fs.statSync(path.join(dir, f)).mtime.getTime()
-        }))
+        .filter(f => {
+            const isBackup = f.endsWith('.enc') || f.endsWith('.fambak') || f.endsWith('.posbak');
+            if (!isBackup) return false;
+            if (normalizedOutlet && !f.toLowerCase().includes(normalizedOutlet)) return false;
+            return true;
+        })
+        .map(f => {
+            const fullPath = path.join(dir, f);
+            return {
+                path: fullPath,
+                time: fs.statSync(fullPath).mtime.getTime()
+            };
+        })
         .sort((a, b) => b.time - a.time);
 
-    if (files.length > maxKeep) {
-        const filesToDelete = files.slice(maxKeep);
-        for (const f of filesToDelete) {
-            fs.unlinkSync(f.path);
+    const now = new Date();
+    const todayKey = getDayKey(now.getTime());
+    const cutoffMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 10).getTime();
+
+    const byDay = new Map<string, Array<{ path: string; time: number }>>();
+    let deletedCount = 0;
+
+    for (const f of files) {
+        if (f.time < cutoffMs) {
+            try {
+                fs.unlinkSync(f.path);
+                deletedCount++;
+            } catch (_) {}
+            continue;
         }
-        logMessage(`Cleaned ${filesToDelete.length} old local backups. Retention limit: ${maxKeep}.`);
+        const dayKey = getDayKey(f.time);
+        if (!byDay.has(dayKey)) byDay.set(dayKey, []);
+        byDay.get(dayKey)!.push(f);
+    }
+
+    for (const [dayKey, dayFiles] of byDay.entries()) {
+        // dayFiles is already sorted newest-first
+        const maxKeepForDay = dayKey === todayKey ? 12 : 1;
+        if (dayFiles.length > maxKeepForDay) {
+            const toDelete = dayFiles.slice(maxKeepForDay);
+            for (const f of toDelete) {
+                try {
+                    fs.unlinkSync(f.path);
+                    deletedCount++;
+                } catch (_) {}
+            }
+        }
+    }
+
+    if (deletedCount > 0) {
+        logMessage(`Cleaned ${deletedCount} old local backups${outletCode ? ` for [${outletCode}]` : ''} (Policy: 12 today, 1/day for last 10 days).`);
     }
 }
 
@@ -96,6 +161,30 @@ async function verifyLocalBackup(encFilePath: string): Promise<void> {
     }
 }
 
+async function isOutletCloudBackupEnabled(activeDb: any, outletCode: string, outletId?: number): Promise<boolean> {
+    try {
+        let resolvedId = Number(outletId || 0);
+        if (!resolvedId && outletCode) {
+            const [outRows]: any = await activeDb.query(
+                `SELECT id FROM outlets WHERE LOWER(TRIM(outlet_code)) = LOWER(TRIM($1)) LIMIT 1;`,
+                { bind: [outletCode] }
+            );
+            resolvedId = Number(outRows?.[0]?.id || 0);
+        }
+        if (resolvedId) {
+            const [rows]: any = await activeDb.query(
+                `SELECT is_cloud_enabled FROM system_settings WHERE outlet_id = $1 LIMIT 1;`,
+                { bind: [resolvedId] }
+            );
+            if (rows && rows[0] && typeof rows[0].is_cloud_enabled !== 'undefined') {
+                return rows[0].is_cloud_enabled === true;
+            }
+        }
+    } catch (_) {}
+    const localStatus = getBackupStatus(outletCode);
+    return localStatus?.isCloudEnabled === true;
+}
+
 export async function startBackupJob(client: any, config: any): Promise<void> {
     const outletCode = client && client.outlet_code ? client.outlet_code : "unknown";
 
@@ -108,60 +197,55 @@ export async function startBackupJob(client: any, config: any): Promise<void> {
     const propertyDb = require('../db/models');
 
     activeBackupJobs.add(outletCode);
-    logMessage("Backup scheduler initialized. Running cron: 0 * * * *");
-    cron.schedule("0 * * * *", async () => {
+    const staggerMinute = getStaggeredMinute(outletCode, client?.staggerMinute);
+    const cronExpr = `${staggerMinute} * * * *`;
+    logMessage(`Backup scheduler initialized for [${outletCode}]. Running cron: ${cronExpr}`);
+    cron.schedule(cronExpr, async () => {
         await withDistributedLock(propertyDb, `backup_job_${outletCode}`, async () => {
             try {
+                const { TenantBackupService } = require('../services/tenantBackup.service');
+                const activeDb = propertyDb.sequelize || propertyDb;
+                const isCloudEnabled = await isOutletCloudBackupEnabled(activeDb, outletCode, client?.outlet_id);
+
+                if (!isCloudEnabled) {
+                    logMessage(`Skipping auto-backup for outlet [${outletCode}]: cloud/auto backup is disabled.`);
+                    return;
+                }
+
                 if (!fs.existsSync(BACKUP_DIR)) {
                     fs.mkdirSync(BACKUP_DIR, { recursive: true });
                     logMessage(`Created backup directory at: ${BACKUP_DIR}`);
                 }
 
-                logMessage("Hourly backup job started.");
+                logMessage(`Hourly backup job started for outlet [${outletCode}]. Securing into proprietary .fambak archive...`);
 
-                const tempFile = await retry(() => processBackup(config.db_database));
+                const fambakResult = await retry(() => TenantBackupService.createFambakBackup(activeDb, {
+                    scope: 'OUTLET',
+                    outletId: client?.outlet_id,
+                    outletCode: outletCode,
+                    saveToDrive: true
+                }));
 
-            if (!tempFile || !fs.existsSync(tempFile)) {
-                throw new Error(`Backup file missing at temporary path: ${tempFile}`);
-            }
+                const finalFilePath = fambakResult.filePath;
+                const fileName = fambakResult.filename;
 
-            const stats = fs.statSync(tempFile);
-            const fileSizeMB = (stats.size / 1024 / 1024).toFixed(2);
-            logMessage(`Backup created. File size: ${fileSizeMB} MB`);
+                logMessage(`Secured .fambak archive created: ${fileName} (${fambakResult.sizePretty}, ${fambakResult.totalRecords} records).`);
 
-            if (stats.size === 0) throw new Error("Backup file size is 0 bytes.");
-            if (Number(fileSizeMB) > 35) logMessage("Warning: Backup file size exceeds 35 MB threshold.", true);
-
-            logMessage("Verifying backup integrity before local retention and upload.");
-            try {
-                await verifyLocalBackup(tempFile);
-            } catch (verifyErr: any) {
-                if (fs.existsSync(tempFile)) {
-                    try { fs.unlinkSync(tempFile); } catch (e) {}
+                // Verify archive integrity
+                const fileBuf = fs.readFileSync(finalFilePath);
+                const manifest = await TenantBackupService.inspectBackupManifest(fileBuf);
+                if (!manifest || manifest.totalRecords === undefined) {
+                    throw new Error("Backup integrity verification failed: empty manifest.");
                 }
-                throw new Error(`Backup integrity verification failed: ${verifyErr.message}`);
-            }
+                logMessage(`Archive verified: format=${manifest.format}, scope=${manifest.scope}, tables=${manifest.tables.length}, total_records=${manifest.totalRecords}.`);
 
-            const fileName = `backup_${getReadableTimestamp()}.enc`;
-            const finalFilePath = path.join(BACKUP_DIR, fileName);
+                updateSyncSuccess(outletCode);
+                logMessage("Cloud sync recorded successfully.");
 
-            fs.renameSync(tempFile, finalFilePath);
-            const currentOutlet = outletCode;
-
-            const status = getBackupStatus(currentOutlet);
-
-            if (status.isCloudEnabled) {
-                logMessage(`Cloud Sync enabled for outlet [${currentOutlet}]. Initiating upload.`);
-                await uploadBackupViaScript(finalFilePath, fileName, client.folderId);
-                await cleanOldBackups(client.folderId);
-
-                updateSyncSuccess(currentOutlet);
-                logMessage("Cloud upload sequence completed successfully.");
-            } else {
-                logMessage(`Cloud Sync disabled for outlet [${currentOutlet}]. Bypassing upload.`);
-            }
-
-            cleanOldLocalBackups(BACKUP_DIR, 500);
+                cleanOldLocalBackups(BACKUP_DIR, outletCode);
+                if (finalFilePath && path.dirname(finalFilePath) !== BACKUP_DIR) {
+                    cleanOldLocalBackups(path.dirname(finalFilePath), outletCode);
+                }
 
             logMessage("Hourly backup job execution finished.");
 

@@ -10,6 +10,7 @@ import crypto from 'crypto';
 const { sendMail } = require('../../services/email.service');
 const jwtUtil = require('../../utils/jwt.util');
 const { isCloudEnvironment } = require('../../utils/backupTracker');
+const { getBaseUrl } = require('../../utils/urlHelper');
 
 function formatBytes(bytes: number, decimals: number = 2): string {
   if (bytes === 0) return '0 Bytes';
@@ -80,6 +81,16 @@ export class BackupManagementController {
 
       stats.isEnterpriseConsole = isSuperAdmin;
       stats.canManageAll = isSuperAdmin;
+
+      let isCloudEnabled = false;
+      try {
+        const [settingsRow]: any = await activeDb.query(
+          `SELECT is_cloud_enabled FROM system_settings WHERE outlet_id = :outletId LIMIT 1;`,
+          { replacements: { outletId }, type: QueryTypes.SELECT }
+        );
+        isCloudEnabled = settingsRow?.is_cloud_enabled === true;
+      } catch (_) {}
+      stats.isCloudEnabled = isCloudEnabled;
 
       storageStatsCache.set(cacheKey, {
         data: stats,
@@ -160,21 +171,21 @@ export class BackupManagementController {
         return res.status(400).json({ success: false, message: 'Filename required.' });
       }
 
+      const activeDb = (req as any).propertyDb;
       const userRole = String(req.user?.role || '').toUpperCase();
       const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
       const outletCode = String((req as any).outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
 
-      const filePath = TenantBackupService.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-      if (!filePath || !fs.existsSync(filePath)) {
+      const fileBuffer = await TenantBackupService.readBackupBuffer(activeDb, filename, outletCode, isSuperAdmin);
+      if (!fileBuffer || fileBuffer.length === 0) {
         return res.status(404).json({ success: false, message: 'Backup file not found or access denied.' });
       }
 
-      const safeFilename = path.basename(filePath);
+      const safeFilename = path.basename(filename);
       res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
       res.setHeader('Content-Type', 'application/octet-stream');
 
-      const fileStream = fs.createReadStream(filePath);
-      return fileStream.pipe(res);
+      return res.send(fileBuffer);
     } catch (err: any) {
       console.error('downloadBackup error:', err);
       return res.status(500).json({ success: false, message: err.message });
@@ -203,10 +214,7 @@ export class BackupManagementController {
       if (base64) {
         fileBuffer = Buffer.from(base64, 'base64');
       } else if (filename) {
-        const filePath = TenantBackupService.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-        if (filePath && fs.existsSync(filePath)) {
-          fileBuffer = await fsPromises.readFile(filePath);
-        }
+        fileBuffer = await TenantBackupService.readBackupBuffer((req as any).propertyDb, filename, outletCode, isSuperAdmin);
       }
 
       if (!fileBuffer || fileBuffer.length === 0) {
@@ -251,7 +259,8 @@ export class BackupManagementController {
       const outletCode = String((req as any).outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
 
       BackupManagementController.invalidateStatsCache();
-      const result = await TenantBackupService.deleteBackup(filename, outletCode, isSuperAdmin);
+      const activeDb = (req as any).propertyDb;
+      const result = await TenantBackupService.deleteBackup(filename, outletCode, isSuperAdmin, activeDb);
       if (!result.success) {
         return res.status(404).json({ success: false, message: result.message || 'Backup file not found or access denied.' });
       }
@@ -353,11 +362,11 @@ export class BackupManagementController {
       const isCloud = isCloudEnvironment();
       const scope: 'ALL' | 'OUTLET' = (String(req.body?.scope || 'OUTLET').toUpperCase() === 'ALL') ? 'ALL' : 'OUTLET';
 
-      // On cloud-hosted servers, ALL outlets backup is strictly forbidden - only own outlet backup allowed
-      if (isCloud && scope === 'ALL') {
+      // On cloud-hosted servers, ALL outlets backup is restricted to Enterprise Super Admins - store terminals can only backup their own outlet
+      if (isCloud && scope === 'ALL' && !isMasterAdmin) {
         return res.status(403).json({
           success: false,
-          message: 'When hosted on cloud, only your own outlet backup (.fambak) is allowed. Multi-outlet system backups are disabled on cloud instances.',
+          message: 'When hosted on cloud, store terminals can only backup their own outlet (.fambak). Multi-outlet system backups are restricted to Enterprise Admins.',
         });
       }
 
@@ -365,7 +374,7 @@ export class BackupManagementController {
       if (scope === 'ALL' && !isLoopback && !isMasterAdmin) {
         return res.status(403).json({
           success: false,
-          message: 'All Outlets (Enterprise DB) backups can only be created directly on the Local Server PC. Cloud servers and client terminals are restricted to their own outlet backup.',
+          message: 'All Outlets (Enterprise DB) backups can only be created by Enterprise Super Admins or directly on the Local Server PC. Client terminals are restricted to their own outlet backup.',
         });
       }
       const outletId = Number(req.body?.outletId || (req as any).outlet_id || req.user?.outlet_id || 1);
@@ -433,10 +442,7 @@ export class BackupManagementController {
       if (base64) {
         fileBuffer = Buffer.from(base64, 'base64');
       } else if (filename) {
-        const filePath = TenantBackupService.resolveBackupFilePath(filename, outletCode, isSuperAdmin);
-        if (filePath && fs.existsSync(filePath)) {
-          fileBuffer = await fsPromises.readFile(filePath);
-        }
+        fileBuffer = await TenantBackupService.readBackupBuffer((req as any).propertyDb, filename, outletCode, isSuperAdmin);
       }
 
       if (!fileBuffer || fileBuffer.length === 0) {
@@ -513,10 +519,7 @@ export class BackupManagementController {
       if (base64) {
         fileBuffer = Buffer.from(base64, 'base64');
       } else if (filename) {
-        const filePath = TenantBackupService.resolveBackupFilePath(filename, userOutletCode, isSuperAdmin);
-        if (filePath && fs.existsSync(filePath)) {
-          fileBuffer = await fsPromises.readFile(filePath);
-        }
+        fileBuffer = await TenantBackupService.readBackupBuffer(activeDb, filename, userOutletCode, isSuperAdmin);
       }
 
       if (!fileBuffer || fileBuffer.length === 0) {
@@ -526,8 +529,32 @@ export class BackupManagementController {
         });
       }
 
-      let effectiveTargetCode = String(targetOutletCode || userOutletCode || '').trim();
-      let effectiveTargetId = Number(targetOutletId || (req as any).outlet_id || req.user?.outlet_id || 0);
+      const userOutletId = Number((req as any).outlet_id || req.user?.outlet_id || 0);
+      if (!isSuperAdmin && requestedScope === 'ALL') {
+        return res.status(403).json({
+          success: false,
+          message: 'Only Super Admins can restore all outlets at once.',
+        });
+      }
+      if (!isSuperAdmin && targetOutletId && Number(targetOutletId) !== userOutletId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Cross-outlet restore denied: you can only restore into your own outlet.',
+        });
+      }
+      if (!isSuperAdmin && targetOutletCode && userOutletCode && String(targetOutletCode).trim().toLowerCase() !== userOutletCode.trim().toLowerCase()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Cross-outlet restore denied: you can only restore into your own outlet.',
+        });
+      }
+
+      let effectiveTargetCode = isSuperAdmin
+        ? String(targetOutletCode || userOutletCode || '').trim()
+        : userOutletCode.trim();
+      let effectiveTargetId = isSuperAdmin
+        ? Number(targetOutletId || userOutletId)
+        : userOutletId;
 
       if (effectiveTargetCode && !effectiveTargetId) {
         try {
@@ -600,7 +627,7 @@ export class BackupManagementController {
       // On Cloud server or remote client, always force outletCode isolation
       const targetOutlet = (isLocalServerSuperAdmin && requestedScope === 'ALL') ? 'ALL' : outletCode;
 
-      const snapshots = await TenantBackupService.listCloudSnapshots(targetOutlet, isLocalServerSuperAdmin);
+      const snapshots = await TenantBackupService.listCloudSnapshots(targetOutlet, isLocalServerSuperAdmin, (req as any).propertyDb);
 
       return res.json({
         success: true,
@@ -675,9 +702,8 @@ export class BackupManagementController {
       { expiresIn: '7d' }
     );
 
-    const host = req.get('host') || 'localhost:3000';
-    const protocol = req.protocol || 'http';
-    const downloadUrl = `${protocol}://${host}/api/backup/email-download?token=${encodeURIComponent(downloadToken)}`;
+    const baseUrl = getBaseUrl(req);
+    const downloadUrl = `${baseUrl}/api/backup/email-download?token=${encodeURIComponent(downloadToken)}`;
 
     let offsiteS3Status = false;
     let offsiteDriveStatus: any = null;
