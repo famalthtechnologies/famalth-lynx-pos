@@ -56,6 +56,74 @@ module.exports = (sequelize, DataTypes) => {
         gstin: {
             type: DataTypes.STRING(20),
             allowNull: true
+        },
+        table_ids: {
+            type: DataTypes.JSONB,
+            defaultValue: []
+        },
+        table_names: {
+            type: DataTypes.TEXT,
+            allowNull: true
+        },
+        event_type: {
+            type: DataTypes.STRING(60),
+            defaultValue: 'Dining'
+        },
+        custom_event_name: {
+            type: DataTypes.STRING(150),
+            allowNull: true
+        },
+        menu_items: {
+            type: DataTypes.JSONB,
+            defaultValue: []
+        },
+        hall_charges: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        items_total: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        booking_amount: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        advance_paid: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        total_cost: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        hall_count: {
+            type: DataTypes.INTEGER,
+            defaultValue: 1
+        },
+        hall_rate: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        pricing_mode: {
+            type: DataTypes.STRING(30),
+            defaultValue: 'VENUE_AND_FOOD'
+        },
+        per_person_rate: {
+            type: DataTypes.DECIMAL(12, 2),
+            defaultValue: 0
+        },
+        selected_slots: {
+            type: DataTypes.JSONB,
+            defaultValue: []
+        },
+        duration_hours: {
+            type: DataTypes.INTEGER,
+            defaultValue: 1
+        },
+        cancellation_reason: {
+            type: DataTypes.TEXT,
+            allowNull: true
         }
     }, {
         tableName: 'table_reservations',

@@ -1875,46 +1875,87 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
     final billed = _appointments.where((a) => a['billing_status'] == 'DRAFT_SENT' || a['billing_status'] == 'BILLED').length;
     final cancelled = _appointments.where((a) => a['status'] == 'CANCELLED' || a['status'] == 'NO_SHOW').length;
 
+    final isWide = MediaQuery.of(context).size.width >= 960;
+    final cards = [
+      _kpiChip('Total Queue', '$total', Icons.groups_rounded, const Color(0xFF0284C7)),
+      _kpiChip('Consulted / Visited', '$visited', Icons.check_circle_rounded, const Color(0xFF059669)),
+      _kpiChip('Waiting / Scheduled', '$scheduled', Icons.schedule_rounded, const Color(0xFFD97706)),
+      _kpiChip('Pharmacy Billed', '$billed', Icons.receipt_long_rounded, const Color(0xFF7C3AED)),
+      _kpiChip('Cancelled / No-Show', '$cancelled', Icons.cancel_rounded, const Color(0xFFDC2626)),
+    ];
+
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            _kpiChip('Total Queue', '$total', Icons.groups_rounded, const Color(0xFF0284C7)),
-            const SizedBox(width: 10),
-            _kpiChip('Consulted / Visited', '$visited', Icons.check_circle_rounded, const Color(0xFF059669)),
-            const SizedBox(width: 10),
-            _kpiChip('Waiting / Scheduled', '$scheduled', Icons.schedule_rounded, const Color(0xFFD97706)),
-            const SizedBox(width: 10),
-            _kpiChip('Pharmacy Billed', '$billed', Icons.receipt_long_rounded, const Color(0xFF7C3AED)),
-            const SizedBox(width: 10),
-            _kpiChip('Cancelled / No-Show', '$cancelled', Icons.cancel_rounded, const Color(0xFFDC2626)),
-          ],
-        ),
-      ),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: isWide
+          ? Row(
+              children: [
+                for (int i = 0; i < cards.length; i++) ...[
+                  Expanded(child: cards[i]),
+                  if (i < cards.length - 1) const SizedBox(width: 10),
+                ],
+              ],
+            )
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (int i = 0; i < cards.length; i++) ...[
+                    SizedBox(width: 190, child: cards[i]),
+                    if (i < cards.length - 1) const SizedBox(width: 10),
+                  ],
+                ],
+              ),
+            ),
     );
   }
 
   Widget _kpiChip(String label, String value, IconData icon, Color color) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.2)),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 6),
-          Text('$label: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
-          Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 18, color: color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color, height: 1.1),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -2018,30 +2059,29 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
         const PopupMenuItem(value: 'CUSTOM', child: Row(children: [Icon(Icons.date_range, size: 16), SizedBox(width: 8), Text('Custom Date Range...')])),
       ],
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: const Color(0xFFCBD5E1)),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.calendar_today_rounded, size: 15, color: Color(0xFF0284C7)),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
+            const SizedBox(width: 8),
+            Expanded(
               child: Text(
                 _fromDate.year == _toDate.year && _fromDate.month == _toDate.month && _fromDate.day == _toDate.day
                     ? '${_datePresetLabel != 'Custom' ? '$_datePresetLabel: ' : ''}${DateFormat('dd MMM yyyy').format(_fromDate)}'
                     : '${_datePresetLabel != 'Custom' ? '$_datePresetLabel: ' : ''}${DateFormat('dd MMM').format(_fromDate)} - ${DateFormat('dd MMM yyyy').format(_toDate)}',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: Color(0xFF0F172A)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
             const SizedBox(width: 4),
-            const Icon(Icons.arrow_drop_down, size: 18, color: Color(0xFF64748B)),
+            const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF64748B)),
           ],
         ),
       ),
@@ -2063,7 +2103,8 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
         : null;
 
     final doctorDropdownWidget = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(8),
@@ -2072,18 +2113,18 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       child: DropdownButtonHideUnderline(
         child: DropdownButton<int?>(
           isExpanded: true,
+          isDense: true,
           value: effectiveDoctorFilterId,
-          icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
+          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF64748B)),
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: Color(0xFF0F172A)),
           items: [
             const DropdownMenuItem<int?>(
               value: null,
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.people_outline_rounded, size: 16, color: Color(0xFF0284C7)),
                   SizedBox(width: 6),
-                  Text('All Doctors', overflow: TextOverflow.ellipsis),
+                  Expanded(child: Text('All Doctors', overflow: TextOverflow.ellipsis)),
                 ],
               ),
             ),
@@ -2094,13 +2135,14 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
               return DropdownMenuItem<int?>(
                 value: docId,
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.medical_services_outlined, size: 16, color: Color(0xFF0284C7)),
                     const SizedBox(width: 6),
-                    Text(
-                      spec.isNotEmpty ? '${_formatDoctorTitle(dName)} ($spec)' : _formatDoctorTitle(dName),
-                      overflow: TextOverflow.ellipsis,
+                    Expanded(
+                      child: Text(
+                        spec.isNotEmpty ? '${_formatDoctorTitle(dName)} ($spec)' : _formatDoctorTitle(dName),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ),
@@ -2123,74 +2165,98 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
       ),
     );
 
-    final searchFieldWidget = TextField(
-      controller: _searchCtrl,
-      decoration: InputDecoration(
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        hintText: 'Search patient name, phone, doctor...',
-        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-        prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF64748B)),
-        filled: true,
-        fillColor: const Color(0xFFF8FAFC),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+    final searchFieldWidget = SizedBox(
+      height: 40,
+      child: TextField(
+        controller: _searchCtrl,
+        style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          hintText: 'Search patient name, phone, doctor...',
+          hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
+          prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF64748B)),
+          prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+          filled: true,
+          fillColor: const Color(0xFFF8FAFC),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5),
+          ),
         ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5),
-        ),
+        onSubmitted: (_) => _fetchAppointments(),
       ),
-      onSubmitted: (_) => _fetchAppointments(),
     );
 
-    final searchButtonWidget = FilledButton.tonal(
-      style: FilledButton.styleFrom(
-        backgroundColor: const Color(0xFF0284C7).withOpacity(0.12),
-        foregroundColor: const Color(0xFF0284C7),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    final searchButtonWidget = SizedBox(
+      height: 40,
+      child: FilledButton.tonal(
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xFF0284C7).withValues(alpha: 0.12),
+          foregroundColor: const Color(0xFF0284C7),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+        onPressed: _fetchAppointments,
+        child: const Text('Search', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
       ),
-      onPressed: _fetchAppointments,
-      child: const Text('Search', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
     );
 
     final printReportButtonWidget = isMobile
-        ? IconButton(
-            tooltip: 'Print OPD Report',
-            style: IconButton.styleFrom(
-              foregroundColor: const Color(0xFF0F766E),
-              side: const BorderSide(color: Color(0xFF0F766E)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              padding: const EdgeInsets.all(8),
+        ? SizedBox(
+            height: 40,
+            width: 40,
+            child: IconButton(
+              tooltip: 'Print OPD Report',
+              style: IconButton.styleFrom(
+                foregroundColor: const Color(0xFF0F766E),
+                side: const BorderSide(color: Color(0xFF0F766E)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: const Icon(Icons.print_rounded, size: 18),
+              onPressed: _printOpdReport,
             ),
-            icon: const Icon(Icons.print_rounded, size: 18),
-            onPressed: _printOpdReport,
           )
-        : OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF0F766E),
-              side: const BorderSide(color: Color(0xFF0F766E)),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        : SizedBox(
+            height: 40,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0F766E),
+                side: const BorderSide(color: Color(0xFF0F766E)),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: const Icon(Icons.print_rounded, size: 16),
+              label: const Text('Print OPD Report', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+              onPressed: _printOpdReport,
             ),
-            icon: const Icon(Icons.print_rounded, size: 16),
-            label: const Text('Print OPD Report', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-            onPressed: _printOpdReport,
           );
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-      decoration: const BoxDecoration(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (isMobile) ...[
             Row(
@@ -2213,9 +2279,9 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
           ] else ...[
             Row(
               children: [
-                SizedBox(width: 220, child: datePickerWidget),
+                SizedBox(width: 210, child: datePickerWidget),
                 const SizedBox(width: 10),
-                SizedBox(width: 220, child: doctorDropdownWidget),
+                SizedBox(width: 240, child: doctorDropdownWidget),
                 const SizedBox(width: 10),
                 Expanded(child: searchFieldWidget),
                 const SizedBox(width: 8),
@@ -2226,39 +2292,89 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
             ),
           ],
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-          // Multi-status Filter Chips Row for Reception Desk
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                const Text('Attendance:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
-                const SizedBox(width: 6),
-                _attendanceChip('ALL', 'All Queue'),
-                const SizedBox(width: 4),
-                _attendanceChip('UNATTENDED', 'Waiting in Queue'),
-                const SizedBox(width: 4),
-                _attendanceChip('ATTENDED', 'Attended (Visited)'),
+          // Store Analysis / Payroll-style Inline Labelled Dropdown Bar
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildInlineFilterDropdown<String>(
+                label: 'Attendance',
+                value: _attendanceFilter,
+                items: const [
+                  DropdownMenuItem(value: 'ALL', child: Text('All Queue')),
+                  DropdownMenuItem(value: 'UNATTENDED', child: Text('Waiting in Queue')),
+                  DropdownMenuItem(value: 'ATTENDED', child: Text('Attended (Visited)')),
+                ],
+                onChanged: (v) {
+                  setState(() => _attendanceFilter = v ?? 'ALL');
+                  _fetchAppointments();
+                },
+              ),
+              _buildInlineFilterDropdown<String>(
+                label: 'Fee Status',
+                value: _feeStatusFilter,
+                items: const [
+                  DropdownMenuItem(value: 'ALL', child: Text('All Fees')),
+                  DropdownMenuItem(value: 'PAID', child: Text('Fee Paid')),
+                  DropdownMenuItem(value: 'UNPAID', child: Text('Fee Unpaid / Pay Later')),
+                ],
+                onChanged: (v) {
+                  setState(() => _feeStatusFilter = v ?? 'ALL');
+                  _fetchAppointments();
+                },
+              ),
+              _buildInlineFilterDropdown<String>(
+                label: 'Dispensing',
+                value: _billingStatusFilter,
+                items: const [
+                  DropdownMenuItem(value: 'ALL', child: Text('All Dispensing')),
+                  DropdownMenuItem(value: 'UNBILLED', child: Text('Unbilled (Pending)')),
+                  DropdownMenuItem(value: 'BILLED', child: Text('Billed')),
+                ],
+                onChanged: (v) {
+                  setState(() => _billingStatusFilter = v ?? 'ALL');
+                  _fetchAppointments();
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
-                const SizedBox(width: 14),
-                const Text('Fee Status:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
-                const SizedBox(width: 6),
-                _feeChip('ALL', 'All Fees'),
-                const SizedBox(width: 4),
-                _feeChip('PAID', 'Fee Paid'),
-                const SizedBox(width: 4),
-                _feeChip('UNPAID', 'Fee Unpaid / Pay Later'),
-
-                const SizedBox(width: 14),
-                const Text('Dispensing:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
-                const SizedBox(width: 6),
-                _billingChip('ALL', 'All Dispensing'),
-                const SizedBox(width: 4),
-                _billingChip('UNBILLED', 'Unbilled (Pending)'),
-                const SizedBox(width: 4),
-                _billingChip('BILLED', 'Billed'),
-              ],
+  Widget _buildInlineFilterDropdown<T>({
+    required String label,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF64748B)),
+          ),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<T>(
+              value: value,
+              isDense: true,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF64748B)),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+              items: items,
+              onChanged: onChanged,
             ),
           ),
         ],
@@ -2403,15 +2519,15 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                         children: [
                           Text(
                             a['patient_name'] ?? 'Patient',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5, color: Color(0xFF0F172A)),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: status == 'CANCELLED'
                                   ? const Color(0xFFFEF2F2)
                                   : (isVisited ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB)),
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(6),
                               border: Border.all(
                                 color: status == 'CANCELLED'
                                     ? const Color(0xFFFCA5A5)
@@ -2432,19 +2548,79 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                             ),
                           ),
                           _buildPaymentBadge(a),
+                          Builder(
+                            builder: (context) {
+                              final priorCredit = double.tryParse('${a['customer_pending_credit']}') ?? 0.0;
+                              final currentFee = double.tryParse('${a['consultation_fee']}') ?? 0.0;
+                              final payStatus = (a['payment_status'] ?? '').toString().toUpperCase();
+                              final isPayLater = payStatus == 'PAY_LATER' || payStatus == 'UNPAID';
+                              final adjustedPriorCredit = (isPayLater && (priorCredit - currentFee).abs() < 0.01) ? 0.0 : priorCredit;
+
+                              if (adjustedPriorCredit <= 0) return const SizedBox.shrink();
+
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.account_balance_wallet_outlined, size: 12, color: Color(0xFFB91C1C)),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Credit: ${CurrencyService.format(adjustedPriorCredit)}',
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F9FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFBAE6FD)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.medical_services_outlined, size: 12, color: Color(0xFF0284C7)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _formatDoctorTitle((a['doctor_name'] ?? 'General').toString()),
+                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_loggedInDoctorName.isNotEmpty && (a['doctor_name'] ?? '').toString().toLowerCase().contains(_loggedInDoctorName.toLowerCase()))
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFFA7F3D0)),
+                              ),
+                              child: const Text('⭐ My Patient', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
+                            ),
                           if (a['is_repeat_patient'] == true || (a['total_prior_visits'] != null && (int.tryParse('${a['total_prior_visits']}') ?? 0) > 0)) ...[
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFFAF5FF),
-                                borderRadius: BorderRadius.circular(4),
+                                borderRadius: BorderRadius.circular(6),
                                 border: Border.all(color: const Color(0xFFD8B4FE)),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   const Icon(Icons.repeat_rounded, size: 12, color: Color(0xFF7C3AED)),
-                                  const SizedBox(width: 3),
+                                  const SizedBox(width: 4),
                                   Text(
                                     'REPEAT PATIENT (${a['total_prior_visits'] ?? 1} Prior)',
                                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED)),
@@ -2464,11 +2640,11 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(Icons.stars_rounded, size: 13, color: Color(0xFF7C3AED)),
+                                  const Icon(Icons.stars_rounded, size: 12, color: Color(0xFF7C3AED)),
                                   const SizedBox(width: 4),
                                   Text(
                                     '${a['active_subscription']['package_name']}: ${a['active_subscription']['services_consumed']}/${a['active_subscription']['total_sessions']} Consumed (${a['active_subscription']['remaining_sessions']} Left)',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF6D28D9)),
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF6D28D9)),
                                   ),
                                 ],
                               ),
@@ -2476,61 +2652,38 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                           ],
                         ],
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 6),
                       Wrap(
-                        spacing: 8,
+                        spacing: 14,
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             '${a['patient_phone'] ?? '-'} • ${a['patient_age'] ?? '-'}y • ${(a['patient_gender'] ?? '-').toString().toUpperCase().substring(0, 1)}',
-                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF64748B)),
                           ),
-                          Builder(
-                            builder: (context) {
-                              final priorCredit = double.tryParse('${a['customer_pending_credit']}') ?? 0.0;
-                              final currentFee = double.tryParse('${a['consultation_fee']}') ?? 0.0;
-                              final payStatus = (a['payment_status'] ?? '').toString().toUpperCase();
-                              final isPayLater = payStatus == 'PAY_LATER' || payStatus == 'UNPAID';
-                              final adjustedPriorCredit = (isPayLater && (priorCredit - currentFee).abs() < 0.01) ? 0.0 : priorCredit;
-
-                              if (adjustedPriorCredit <= 0) return const SizedBox.shrink();
-
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF2F2),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: const Color(0xFFFCA5A5)),
-                                ),
-                                child: Text(
-                                  'Credit: ${CurrencyService.format(adjustedPriorCredit)}',
-                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
-                                ),
-                              );
-                            },
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: Text(
-                              'Dr. ${a['doctor_name'] ?? 'General'}',
-                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                            ),
-                          ),
-                          if (_loggedInDoctorName.isNotEmpty && (a['doctor_name'] ?? '').toString().toLowerCase().contains(_loggedInDoctorName.toLowerCase()))
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFECFDF5),
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: const Color(0xFFA7F3D0)),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.access_time_rounded, size: 13.5, color: Color(0xFF64748B)),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${a['appointment_time'] ?? ''}  (${a['appointment_date'] ?? ''})',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
                               ),
-                              child: const Text('⭐ My Patient', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
+                            ],
+                          ),
+                          if (medCount > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF059669).withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '$medCount Medicines Prescribed',
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                              ),
                             ),
                         ],
                       ),
@@ -2561,55 +2714,8 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
               ],
             ),
 
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-            const SizedBox(height: 10),
-
-            // Meta Details: Time, Doctor, Reason
-            Wrap(
-              spacing: 14,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF64748B)),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${a['appointment_time'] ?? ''}  (${a['appointment_date'] ?? ''})',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
-                    ),
-                  ],
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.medical_services_outlined, size: 14, color: Color(0xFF64748B)),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Dr. ${a['doctor_name'] ?? 'General Physician'}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
-                    ),
-                  ],
-                ),
-                if (medCount > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF059669).withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '$medCount Medicines Prescribed',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                    ),
-                  ),
-              ],
-            ),
-
             if (a['reason_for_visit'] != null && a['reason_for_visit'].toString().isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
@@ -2659,15 +2765,19 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
             ],
 
             if (status != 'CANCELLED') ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 10),
 
               // Action Buttons
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                 // 1. Therapy / Service Package session admission (Available ONLY when this appointment is booked as a package session)
                 if (isPackageVisit && hasActiveSub && status != 'CANCELLED' && !isVisited) ...[
                   FilledButton.icon(
@@ -2805,6 +2915,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                 ],
               ],
             ),
+            ),
           ],
         ],
       ),
@@ -2906,20 +3017,21 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                             : null;
 
                         return Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: const Color(0xFFF8FAFC),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(color: const Color(0xFFCBD5E1)),
                           ),
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<int?>(
                               value: effectiveDeskDocId,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                              icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF0284C7)),
+                              isDense: true,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF64748B)),
                               items: [
-                                const DropdownMenuItem<int?>(value: null, child: Text('👨‍⚕️ All Doctors')),
+                                const DropdownMenuItem<int?>(value: null, child: Text('All Doctors')),
                                 ...uniqueDeskDoctors.map((d) {
                                   final docId = d['id'] as int?;
                                   final docName = (d['full_name'] ?? 'Doctor').toString();
@@ -2947,37 +3059,57 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                     ),
 
                     if (isDoctorUser || _loggedInDoctorName.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      FilterChip(
-                        selected: _selectedDoctorFilterId != null && _selectedDoctorFilterId == _loggedInDoctorId,
-                        avatar: const Icon(Icons.person_pin_rounded, size: 14),
-                        label: const Text('My Patients Only', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        selectedColor: const Color(0xFF059669),
-                        backgroundColor: const Color(0xFFECFDF5),
-                        labelStyle: TextStyle(
-                          color: (_selectedDoctorFilterId != null && _selectedDoctorFilterId == _loggedInDoctorId) ? Colors.white : const Color(0xFF065F46),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        height: 38,
+                        child: FilterChip(
+                          selected: _selectedDoctorFilterId != null && _selectedDoctorFilterId == _loggedInDoctorId,
+                          avatar: Icon(
+                            Icons.person_pin_rounded,
+                            size: 15,
+                            color: (_selectedDoctorFilterId != null && _selectedDoctorFilterId == _loggedInDoctorId)
+                                ? Colors.white
+                                : const Color(0xFF059669),
+                          ),
+                          label: const Text('My Patients Only', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          selectedColor: const Color(0xFF059669),
+                          backgroundColor: const Color(0xFFECFDF5),
+                          side: const BorderSide(color: Color(0xFFA7F3D0)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          labelStyle: TextStyle(
+                            color: (_selectedDoctorFilterId != null && _selectedDoctorFilterId == _loggedInDoctorId)
+                                ? Colors.white
+                                : const Color(0xFF065F46),
+                          ),
+                          onSelected: (val) {
+                            setState(() {
+                              if (val && _loggedInDoctorId != null) {
+                                _selectedDoctorFilterId = _loggedInDoctorId;
+                                _selectedDoctorFilter = _loggedInDoctorName;
+                              } else {
+                                _selectedDoctorFilterId = null;
+                                _selectedDoctorFilter = 'ALL';
+                              }
+                            });
+                          },
                         ),
-                        onSelected: (val) {
-                          setState(() {
-                            if (val && _loggedInDoctorId != null) {
-                              _selectedDoctorFilterId = _loggedInDoctorId;
-                              _selectedDoctorFilter = _loggedInDoctorName;
-                            } else {
-                              _selectedDoctorFilterId = null;
-                              _selectedDoctorFilter = 'ALL';
-                            }
-                          });
-                        },
                       ),
                     ],
 
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
 
-                    _docFilterChip('ALL', 'All Patients (${doctorQueue.length})'),
-                    const SizedBox(width: 4),
-                    _docFilterChip('UNATTENDED', 'Waiting in Queue'),
-                    const SizedBox(width: 4),
-                    _docFilterChip('ATTENDED', 'Attended / Visited'),
+                    _buildInlineFilterDropdown<String>(
+                      label: 'Queue Status',
+                      value: _doctorAttendanceFilter,
+                      items: [
+                        DropdownMenuItem(value: 'ALL', child: Text('All Patients (${doctorQueue.length})')),
+                        const DropdownMenuItem(value: 'UNATTENDED', child: Text('Waiting in Queue')),
+                        const DropdownMenuItem(value: 'ATTENDED', child: Text('Attended / Visited')),
+                      ],
+                      onChanged: (v) => setState(() => _doctorAttendanceFilter = v ?? 'ALL'),
+                    ),
                   ],
                 ),
               ),
@@ -3255,7 +3387,9 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
             ],
 
             if (status != 'CANCELLED') ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 10),
 
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -3368,13 +3502,15 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                   ],
                 ),
               ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  _pharmacyFilterChip('ALL', 'All Prescriptions'),
-                  _pharmacyFilterChip('UNBILLED', 'Pending Dispense (Unbilled)'),
-                  _pharmacyFilterChip('BILLED', 'Dispensed & Billed'),
+              _buildInlineFilterDropdown<String>(
+                label: 'Dispensing Status',
+                value: _pharmacyBillingFilter,
+                items: const [
+                  DropdownMenuItem(value: 'ALL', child: Text('All Prescriptions')),
+                  DropdownMenuItem(value: 'UNBILLED', child: Text('Pending Dispense (Unbilled)')),
+                  DropdownMenuItem(value: 'BILLED', child: Text('Dispensed & Billed')),
                 ],
+                onChanged: (v) => setState(() => _pharmacyBillingFilter = v ?? 'ALL'),
               ),
             ],
           ),
@@ -5412,17 +5548,75 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                 children: [
                   const Text('Select Test from Master:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
                   const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    value: allAvailableTests.contains(selectedTestName) ? selectedTestName : (allAvailableTests.isNotEmpty ? allAvailableTests.first : null),
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    items: allAvailableTests.map((t) => DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 13)))).toList(),
-                    onChanged: (val) {
-                      if (val != null) setDState(() => selectedTestName = val);
+                  InkWell(
+                    onTap: () async {
+                      String q = '';
+                      final picked = await showDialog<String>(
+                        context: ctx,
+                        builder: (sCtx) => StatefulBuilder(
+                          builder: (sCtx, setS) {
+                            final filtered = allAvailableTests
+                                .where((t) => q.isEmpty || t.toLowerCase().contains(q.toLowerCase()))
+                                .toList();
+                            return AlertDialog(
+                              title: const Text('Search Diagnostic Test', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                              content: SizedBox(
+                                width: 380,
+                                height: 340,
+                                child: Column(
+                                  children: [
+                                    TextField(
+                                      autofocus: true,
+                                      decoration: InputDecoration(
+                                        hintText: 'Search test name...',
+                                        prefixIcon: const Icon(Icons.search, size: 18),
+                                        isDense: true,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      onChanged: (v) => setS(() => q = v),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Expanded(
+                                      child: filtered.isEmpty
+                                          ? const Center(child: Text('No matching tests', style: TextStyle(color: Colors.grey)))
+                                          : ListView.builder(
+                                              itemCount: filtered.length,
+                                              itemBuilder: (_, idx) {
+                                                final item = filtered[idx];
+                                                final isSel = item == selectedTestName;
+                                                return ListTile(
+                                                  dense: true,
+                                                  selected: isSel,
+                                                  title: Text(item, style: TextStyle(fontSize: 13, fontWeight: isSel ? FontWeight.bold : FontWeight.normal)),
+                                                  trailing: isSel ? const Icon(Icons.check, color: Color(0xFF0284C7), size: 16) : null,
+                                                  onTap: () => Navigator.pop(sCtx, item),
+                                                );
+                                              },
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(sCtx), child: const Text('Close')),
+                              ],
+                            );
+                          },
+                        ),
+                      );
+                      if (picked != null) setDState(() => selectedTestName = picked);
                     },
+                    child: InputDecorator(
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        suffixIcon: const Icon(Icons.search, size: 18),
+                      ),
+                      child: Text(
+                        allAvailableTests.contains(selectedTestName) ? selectedTestName : (allAvailableTests.isNotEmpty ? allAvailableTests.first : 'Select test'),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -7611,29 +7805,28 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
                     if (_paymentOption == 'PAID_NOW') ...[
                       const SizedBox(height: 8),
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Universal Mode: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8),
+                            child: Text('Universal Mode: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          ),
                           const SizedBox(width: 6),
                           Expanded(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: (_masterPaymentMethods.isNotEmpty
-                                    ? _masterPaymentMethods.map((m) => (m['name'] ?? 'CASH').toString().toUpperCase()).toList()
-                                    : ['CASH', 'CARD', 'UPI', 'BANK_TRANSFER']).map((m) {
-                                  final sel = _paymentMode.toUpperCase() == m.toUpperCase();
-                                  return Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
-                                      label: Text(m, style: TextStyle(fontSize: 10, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
-                                      selected: sel,
-                                      selectedColor: const Color(0xFF0284C7).withOpacity(0.2),
-                                      onSelected: (v) => setState(() => _paymentMode = m),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: (_masterPaymentMethods.isNotEmpty
+                                  ? _masterPaymentMethods.map((m) => (m['name'] ?? 'CASH').toString().toUpperCase()).toList()
+                                  : ['CASH', 'CARD', 'UPI', 'BANK_TRANSFER']).map((m) {
+                                final sel = _paymentMode.toUpperCase() == m.toUpperCase();
+                                return ChoiceChip(
+                                  label: Text(m, style: TextStyle(fontSize: 10, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
+                                  selected: sel,
+                                  selectedColor: const Color(0xFF0284C7).withOpacity(0.2),
+                                  onSelected: (v) => setState(() => _paymentMode = m),
+                                );
+                              }).toList(),
                             ),
                           ),
                         ],
@@ -8406,7 +8599,81 @@ class _CreateSubscriptionDialogState extends State<_CreateSubscriptionDialog> {
 
               const SizedBox(height: 18),
 
-              // Customer Details
+              // Customer Details (with Search Saved Patient by Name / Phone)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.person_search_outlined, size: 16),
+                  label: const Text('Search Saved Patient by Name / Phone', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  onPressed: () async {
+                    try {
+                      final res = await ApiClient.get(ApiEndpoints.salesCustomers);
+                      final list = (res['success'] == true && res['data'] is List)
+                          ? List<Map<String, dynamic>>.from(res['data'])
+                          : <Map<String, dynamic>>[];
+                      if (!mounted) return;
+                      String q = '';
+                      final picked = await showDialog<Map<String, dynamic>>(
+                        context: context,
+                        builder: (sCtx) => StatefulBuilder(
+                          builder: (sCtx, setS) {
+                            final filtered = list.where((c) {
+                              if (q.trim().isEmpty) return true;
+                              final s = q.trim().toLowerCase();
+                              return (c['customer_name'] ?? '').toString().toLowerCase().contains(s) ||
+                                  (c['customer_phone'] ?? '').toString().toLowerCase().contains(s);
+                            }).take(30).toList();
+                            return AlertDialog(
+                              title: const Text('Select Saved Patient / Customer', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                              content: SizedBox(
+                                width: 380,
+                                height: 320,
+                                child: Column(
+                                  children: [
+                                    TextField(
+                                      autofocus: true,
+                                      decoration: const InputDecoration(
+                                        hintText: 'Search by name or mobile number...',
+                                        prefixIcon: Icon(Icons.search, size: 18),
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      onChanged: (v) => setS(() => q = v),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Expanded(
+                                      child: filtered.isEmpty
+                                          ? const Center(child: Text('No saved customer/patient found', style: TextStyle(color: Colors.grey)))
+                                          : ListView.builder(
+                                              itemCount: filtered.length,
+                                              itemBuilder: (_, idx) {
+                                                final c = filtered[idx];
+                                                return ListTile(
+                                                  dense: true,
+                                                  title: Text((c['customer_name'] ?? 'Guest').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                                                  subtitle: Text((c['customer_phone'] ?? '').toString()),
+                                                  onTap: () => Navigator.pop(sCtx, c),
+                                                );
+                                              },
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                      if (picked != null) {
+                        setState(() {
+                          _nameCtrl.text = (picked['customer_name'] ?? '').toString();
+                          _phoneCtrl.text = (picked['customer_phone'] ?? '').toString();
+                        });
+                      }
+                    } catch (_) {}
+                  },
+                ),
+              ),
               Row(
                 children: [
                   Expanded(
