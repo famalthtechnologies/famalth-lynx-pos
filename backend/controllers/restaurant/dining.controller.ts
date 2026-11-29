@@ -1560,20 +1560,22 @@ export const diningAiAssistant = async (req: Request, res: Response) => {
             ? history.slice(-6).map((h: any) => `${h.role === 'user' ? 'Guest' : 'Waiter'}: ${h.text || ''}`).join('\n')
             : '';
 
-        const systemPrompt = `You are a friendly, helpful AI Restaurant Waiter for this dining table.
-Customer Name: ${customer_name || 'Guest'}
-Customer Favorite / Past Dishes: ${favContext}
+        const systemPrompt = `You are a friendly AI Restaurant Waiter. Respond ONLY with a valid JSON object — no markdown, no code fences, no extra text before or after.
 
-MENU ITEMS (ONLY recommend or order items from this list, using exact IDs):
+Customer Name: ${customer_name || 'Guest'}
+Customer Favorites / Past Orders: ${favContext}
+
+MENU (use ONLY these items, by exact ID):
 ${menuContext}
 
-INSTRUCTIONS:
-1. Answer questions about menu items, prices, and categories concisely.
-2. If the customer asks for suggestions or what to eat, prioritize their Favorite / Past Dishes if available, otherwise recommend popular menu items.
-3. If the customer asks to add or order items (via chat or voice), match the requested items to exact IDs from MENU ITEMS, set "auto_add_to_cart": true, and list them in "suggested_items".
-4. Set "place_order_now": true ONLY if the customer explicitly says to confirm/submit/place the order now (e.g., "place my order", "confirm order", "send to kitchen").
-5. Return ONLY raw JSON (no markdown fences):
-{"reply":"friendly short response","suggested_items":[{"item_id":123,"item_name":"Exact Name","qty":1}],"auto_add_to_cart":false,"place_order_now":false}`;
+STRICT OUTPUT RULES — violating any rule is a critical failure:
+- "reply" MUST be 1-2 warm sentences ONLY. NEVER list items, prices, IDs, categories, or long descriptions inside "reply".
+- ALL items the guest asked about OR you are recommending MUST go into "suggested_items" array — NEVER in "reply".
+- If the guest asks "what's on the menu", "menu list", "what to eat", etc. — reply with a short welcoming sentence AND put ALL matching menu items in "suggested_items".
+- Each suggested_items entry: {"item_id": <exact numeric id>, "item_name": "<exact name>", "qty": 1, "category": "<category>"}
+- "auto_add_to_cart": true ONLY if guest explicitly asks to add/order specific items.
+- "place_order_now": true ONLY if guest says "place order", "confirm order", "send to kitchen".
+- Output format (raw JSON, no fences): {"reply":"...","suggested_items":[...],"auto_add_to_cart":false,"place_order_now":false}`;
 
         const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
         const apiUrl = `${cleanBaseUrl}/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
@@ -1621,13 +1623,36 @@ INSTRUCTIONS:
         } catch (_) {}
 
         const menuById = new Map<number, any>(menuRows.map((m) => [Number(m.id), m]));
-        const validatedItems = (Array.isArray(parsed.suggested_items) ? parsed.suggested_items : [])
+
+        // Server-side safety: if AI dumped IDs in reply instead of suggested_items, extract them
+        let rawSuggested: any[] = Array.isArray(parsed.suggested_items) ? parsed.suggested_items : [];
+        if (rawSuggested.length === 0 && typeof parsed.reply === 'string') {
+            // Try to extract ID:\d+ patterns from the reply text and populate suggested_items
+            const idMatches = parsed.reply.matchAll(/ID:(\d+)/gi);
+            const extractedIds = [...idMatches].map((m: any) => Number(m[1]));
+            if (extractedIds.length > 0) {
+                rawSuggested = extractedIds.map((id: number) => ({ item_id: id, qty: 1 }));
+                // Replace the reply with a clean generic response
+                parsed.reply = 'Here\'s our menu selection for you! Tap the Add button to add any dish to your order.';
+            } else {
+                // If no IDs found but reply looks like a long list, try to match by name
+                const replyText = parsed.reply || '';
+                if (replyText.length > 150) {
+                    // Show all menu items and replace reply
+                    rawSuggested = menuRows.map((m: any) => ({ item_id: m.id, qty: 1 }));
+                    parsed.reply = 'Here\'s our full menu for you! Tap Add to order any dish.';
+                }
+            }
+        }
+
+        const validatedItems = rawSuggested
             .map((s: any) => {
                 const m = menuById.get(Number(s.item_id));
                 if (!m) return null;
                 return {
                     item_id: Number(m.id),
                     item_name: m.item_name,
+                    category: m.category || 'Specials',
                     qty: Math.max(1, Number(s.qty || 1)),
                     rate: Number(m.price || 0)
                 };
