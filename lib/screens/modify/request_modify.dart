@@ -958,8 +958,23 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
               }
             }
 
-            final isPending = status == 'PENDING' || status == 'AUTO';
-            final isApproved = status == 'APPROVED' || status == 'COMPLETED';
+            final isGreen = status == 'CLOSED' || status == 'ISSUED' || status == 'APPROVED' || status == 'COMPLETED';
+            final isRed = status == 'CANCELLED' || status == 'REJECTED';
+            final badgeBg = isGreen
+                ? Colors.green.shade50
+                : isRed
+                    ? Colors.red.shade50
+                    : Colors.amber.shade50;
+            final badgeBorder = isGreen
+                ? Colors.green.shade300
+                : isRed
+                    ? Colors.red.shade300
+                    : Colors.amber.shade300;
+            final badgeText = isGreen
+                ? Colors.green.shade800
+                : isRed
+                    ? Colors.red.shade800
+                    : Colors.amber.shade900;
 
             return InkWell(
               onTap: () => _loadDetails(id),
@@ -998,18 +1013,10 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: isApproved
-                                      ? Colors.green.shade50
-                                      : isPending
-                                          ? Colors.orange.shade50
-                                          : Colors.red.shade50,
+                                  color: badgeBg,
                                   borderRadius: BorderRadius.circular(4),
                                   border: Border.all(
-                                    color: isApproved
-                                        ? Colors.green.shade200
-                                        : isPending
-                                            ? Colors.orange.shade200
-                                            : Colors.red.shade200,
+                                    color: badgeBorder,
                                     width: 0.5,
                                   ),
                                 ),
@@ -1018,11 +1025,7 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
                                   style: TextStyle(
                                     fontSize: 9.5,
                                     fontWeight: FontWeight.bold,
-                                    color: isApproved
-                                        ? Colors.green.shade800
-                                        : isPending
-                                            ? Colors.orange.shade800
-                                            : Colors.red.shade800,
+                                    color: badgeText,
                                   ),
                                 ),
                               ),
@@ -1123,23 +1126,50 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
                           Text('Request #$reqNo', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
                           const SizedBox(width: 8),
                           Chip(
-                            label: Text(status, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            label: Text(
+                              status,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: (status == 'CLOSED' || status == 'ISSUED' || status == 'APPROVED' || status == 'COMPLETED')
+                                    ? Colors.green.shade900
+                                    : (status == 'CANCELLED' || status == 'REJECTED')
+                                        ? Colors.red.shade900
+                                        : Colors.amber.shade900,
+                              ),
+                            ),
                             padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
-                            backgroundColor: status == 'APPROVED' ? Colors.green.shade100 : Colors.orange.shade100,
+                            backgroundColor: (status == 'CLOSED' || status == 'ISSUED' || status == 'APPROVED' || status == 'COMPLETED')
+                                ? Colors.green.shade100
+                                : (status == 'CANCELLED' || status == 'REJECTED')
+                                    ? Colors.red.shade100
+                                    : Colors.amber.shade100,
                           ),
-                          if (approvalStatus.isNotEmpty)
+                          if (approvalStatus.isNotEmpty) ...[
+                            const SizedBox(width: 6),
                             Chip(
-                              label: Text(approvalStatus,
-                                  style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold)),
+                              label: Text(
+                                approvalStatus,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: approvalStatus == 'APPROVED'
+                                      ? Colors.green.shade900
+                                      : (approvalStatus == 'REJECTED' || approvalStatus == 'CANCELLED')
+                                          ? Colors.red.shade900
+                                          : Colors.amber.shade900,
+                                ),
+                              ),
                               padding: EdgeInsets.zero,
                               visualDensity: VisualDensity.compact,
                               backgroundColor: approvalStatus == 'APPROVED'
                                   ? Colors.green.shade100
-                                  : Colors.orange.shade100,
+                                  : (approvalStatus == 'REJECTED' || approvalStatus == 'CANCELLED')
+                                      ? Colors.red.shade100
+                                      : Colors.amber.shade100,
                             ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 4),

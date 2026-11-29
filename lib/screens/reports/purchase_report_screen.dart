@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dropdown_search/dropdown_search.dart';
 import 'package:excel/excel.dart' as exc;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:open_file/open_file.dart';
@@ -434,20 +435,38 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                 const Text('No items found.')
               else
                 Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.vertical,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowColor: WidgetStateProperty.all(
-                          Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: Builder(
+                    builder: (dCtx) {
+                      final hCtrl = ScrollController();
+                      return ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(dCtx).copyWith(
+                          dragDevices: {
+                            PointerDeviceKind.touch,
+                            PointerDeviceKind.mouse,
+                            PointerDeviceKind.trackpad,
+                          },
                         ),
+                        child: Scrollbar(
+                          controller: hCtrl,
+                          thumbVisibility: true,
+                          notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+                          child: SingleChildScrollView(
+                            controller: hCtrl,
+                            scrollDirection: Axis.horizontal,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.vertical,
+                              child: DataTable(
+                                columnSpacing: 24,
+                                headingRowColor: WidgetStateProperty.all(
+                                  Theme.of(context).colorScheme.surfaceContainerHighest,
+                                ),
                         columns: const [
                           DataColumn(label: Text('Item')),
                           DataColumn(label: Text('Brand')),
                           DataColumn(label: Text('Unit')),
                           DataColumn(label: Text('Qty')),
                           DataColumn(label: Text('Rate')),
+                          DataColumn(label: Text('Amount')),
                           DataColumn(label: Text('Tax %')),
                           DataColumn(label: Text('GST Amt')),
                           DataColumn(label: Text('After GST')),
@@ -459,10 +478,9 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                           final qty = double.tryParse(item['qty']?.toString() ?? '') ?? 0;
                           final rate = double.tryParse(item['rate']?.toString() ?? '') ?? 0;
                           final tax = double.tryParse(item['tax']?.toString() ?? '') ?? 0;
-                          final baseAmt = qty * rate;
-                          final gstAmt = (baseAmt * tax) / 100.0;
-                          final parsedAmt = double.tryParse(item['amount']?.toString() ?? '') ?? 0;
-                          final afterGst = parsedAmt > 0 ? parsedAmt : (baseAmt + gstAmt);
+                          final baseAmt = double.tryParse(item['amount']?.toString() ?? '') ?? (qty * rate);
+                          final gstAmt = double.tryParse(item['tax_amount']?.toString() ?? '') ?? ((baseAmt * tax) / 100.0);
+                          final afterGst = double.tryParse(item['total_after_tax']?.toString() ?? '') ?? (baseAmt + gstAmt);
 
                           return DataRow(
                             cells: [
@@ -471,14 +489,19 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                               DataCell(Text(unit)),
                               DataCell(Text(qty.toString())),
                               DataCell(Text(CurrencyService.format(rate))),
+                              DataCell(Text(CurrencyService.format(baseAmt))),
                               DataCell(Text('${tax.toStringAsFixed(2)}%')),
                               DataCell(Text(CurrencyService.format(gstAmt))),
                               DataCell(Text(CurrencyService.format(afterGst), style: const TextStyle(fontWeight: FontWeight.bold))),
                             ],
                           );
                         }).toList(),
-                      ),
-                    ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
             ],
