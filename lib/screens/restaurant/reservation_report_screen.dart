@@ -519,7 +519,33 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
                         final tot = double.tryParse((r['total_cost'] ?? 0).toString()) ?? 0;
                         final adv = double.tryParse((r['advance_paid'] ?? 0).toString()) ?? 0;
 
-                        return DataRow(cells: [
+                        final st = (r['status'] ?? 'Pending').toString();
+                        final stLower = st.toLowerCase();
+                        final isCancelled = stLower == 'cancelled' || stLower == 'rejected';
+                        final isCompletedOrSeated = stLower == 'completed' || stLower == 'seated';
+                        final isUpcoming = !isCancelled && !isCompletedOrSeated;
+
+                        final Color rowBg = isCancelled
+                            ? const Color(0xFFFEF2F2)
+                            : isCompletedOrSeated
+                                ? const Color(0xFFF0FDF4)
+                                : const Color(0xFFEFF6FF);
+                        final Color badgeBg = isCancelled
+                            ? const Color(0xFFFEE2E2)
+                            : isCompletedOrSeated
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFDBEAFE);
+                        final Color badgeFg = isCancelled
+                            ? const Color(0xFFB91C1C)
+                            : isCompletedOrSeated
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFF1D4ED8);
+                        final String badgeLabel = isUpcoming ? 'Upcoming ($st)' : st;
+                        final reason = isCancelled ? ReservationQuotationHelper.extractCancellationReason(r) : '';
+
+                        return DataRow(
+                          color: WidgetStateProperty.all(rowBg),
+                          cells: [
                           DataCell(Text(dtStr)),
                           DataCell(Text('${r['customer_name'] ?? 'Guest'}\n${r['customer_phone'] ?? ''}')),
                           DataCell(Text(ReservationQuotationHelper.formatEvent(r))),
@@ -530,19 +556,27 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
                           DataCell(Text(CurrencyService.format(tot), style: const TextStyle(fontWeight: FontWeight.bold))),
                           DataCell(Text(CurrencyService.format(adv), style: const TextStyle(color: Colors.green))),
                           DataCell(
-                            Builder(builder: (_) {
-                              final st = (r['status'] ?? 'Pending').toString();
-                              final reason = st.toLowerCase() == 'cancelled' ? ReservationQuotationHelper.extractCancellationReason(r) : '';
-                              if (reason.isEmpty) return Text(st);
-                              return Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(st, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600)),
-                                  Text(reason, style: const TextStyle(fontSize: 10.5, color: Color(0xFFDC2626))),
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: badgeBg,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    badgeLabel,
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: badgeFg),
+                                  ),
+                                ),
+                                if (reason.isNotEmpty) ...[
+                                  const SizedBox(height: 3),
+                                  Text(reason, style: const TextStyle(fontSize: 10.5, color: Color(0xFFDC2626), fontWeight: FontWeight.w500)),
                                 ],
-                              );
-                            }),
+                              ],
+                            ),
                           ),
                           DataCell(Row(
                             mainAxisSize: MainAxisSize.min,

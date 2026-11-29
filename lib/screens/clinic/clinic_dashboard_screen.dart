@@ -2855,31 +2855,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                   ),
                 ],
 
-                // Doctor Consultation / View Rx
-                Builder(
-                  builder: (context) {
-                    final isPrescribingDoctor = _canDoctorEditAppointment(a);
-
-                    return ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0284C7),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: Icon(isPrescribingDoctor ? Icons.edit_note_rounded : Icons.visibility_rounded, size: 18),
-                      label: Text(
-                        isVisited
-                            ? (isPrescribingDoctor ? 'View / Edit Prescription' : 'View Prescription')
-                            : (isPrescribingDoctor ? 'Doctor Consultation' : 'View Prescription'),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                      onPressed: () => _openConsultationDialog(a),
-                    );
-                  },
-                ),
-
-                // If already bill made then show reprint bill on press get selected bill which made in reprint section
+                // Reprint Bill (if already billed)
                 if (isBilled) ...[
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -2895,22 +2871,6 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                     onPressed: () => _openReprintScreen(a),
-                  ),
-                ] else ...[
-                  // Send to Billing Draft
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isDraftSent ? const Color(0xFF059669) : const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: Icon(isDraftSent ? Icons.check_circle_rounded : Icons.point_of_sale_rounded, size: 16),
-                    label: Text(
-                      isDraftSent ? 'Open in POS Cart ✓' : 'Add to POS Cart',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                    onPressed: () => _sendToBilling(a),
                   ),
                 ],
               ],

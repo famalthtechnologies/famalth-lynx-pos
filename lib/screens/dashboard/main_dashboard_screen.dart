@@ -279,6 +279,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   bool _hasInitializedDiningCalls = false;
   final Set<String> _seenReservationIds = {};
   bool _hasInitializedReservations = false;
+  static final Set<String> _dismissedTodayEventDates = {};
   bool _hasShownTodayEventAlert = false;
   bool _isReservationAlertOpen = false;
   String currentVersion = "";
@@ -1018,8 +1019,23 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
           }
           _hasInitializedReservations = true;
 
-          if (todayEvents.isNotEmpty && !_hasShownTodayEventAlert && !_isReservationAlertOpen && !_isDiningAlertOpen && !_isCustomerOrderAlertOpen && mounted) {
+          final todayKey = DateFormat('yyyy-MM-dd').format(now);
+          bool alreadyDismissed = _dismissedTodayEventDates.contains(todayKey);
+          if (!alreadyDismissed) {
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              alreadyDismissed = prefs.getBool('today_event_alert_dismissed_$todayKey') ?? false;
+              if (alreadyDismissed) _dismissedTodayEventDates.add(todayKey);
+            } catch (_) {}
+          }
+
+          if (todayEvents.isNotEmpty && !alreadyDismissed && !_hasShownTodayEventAlert && !_isReservationAlertOpen && !_isDiningAlertOpen && !_isCustomerOrderAlertOpen && mounted) {
             _hasShownTodayEventAlert = true;
+            _dismissedTodayEventDates.add(todayKey);
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('today_event_alert_dismissed_$todayKey', true);
+            } catch (_) {}
             _showReservationAlertDialog(
               todayEvents.first,
               isTodayEventReminder: true,

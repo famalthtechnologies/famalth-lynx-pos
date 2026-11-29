@@ -222,7 +222,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
 
       if (matchesTable) {
         final String resvStatus = (resv['status'] ?? '').toString().toLowerCase();
-        if (resvStatus != 'cancelled' && resvStatus != 'completed' && resvStatus != 'rejected') {
+        if (resvStatus != 'cancelled' && resvStatus != 'completed' && resvStatus != 'rejected' && resvStatus != 'seated') {
           final DateTime? resvTime = DateTime.tryParse(resv['reservation_time'] ?? '')?.toLocal();
           if (resvTime != null) {
             final isSameDay = resvTime.year == _selectedDate.year &&

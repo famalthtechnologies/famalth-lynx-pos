@@ -3751,30 +3751,85 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                   }
 
                   final dynamicSlots = _generateSlotsForDoctor();
-                  return Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: dynamicSlots.map((s) {
-                      final sel = _selectedSlot == s;
-                      return ChoiceChip(
-                        label: Text(s),
-                        selected: sel,
-                        selectedColor: const Color(0xFF0F766E),
-                        backgroundColor: Colors.white,
-                        side: BorderSide(color: sel ? const Color(0xFF0F766E) : const Color(0xFFCBD5E1)),
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                        visualDensity: VisualDensity.compact,
-                        labelStyle: TextStyle(
-                          color: sel ? Colors.white : const Color(0xFF0F172A),
-                          fontSize: 11,
-                          fontWeight: sel ? FontWeight.bold : FontWeight.w500,
+                  bool isSlotPast(String s) {
+                    final now = DateTime.now();
+                    final isToday = _selectedDate.year == now.year &&
+                        _selectedDate.month == now.month &&
+                        _selectedDate.day == now.day;
+                    if (!isToday) return false;
+                    try {
+                      final parts = s.trim().split(' ');
+                      final hm = parts[0].split(':');
+                      int h = int.parse(hm[0]);
+                      final m = int.parse(hm[1]);
+                      if (parts.length > 1) {
+                        final p = parts[1].toUpperCase();
+                        if (p == 'PM' && h < 12) h += 12;
+                        if (p == 'AM' && h == 12) h = 0;
+                      }
+                      final slotDt = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day, h, m);
+                      return slotDt.isBefore(now);
+                    } catch (_) {
+                      return false;
+                    }
+                  }
+
+                  final availableSlots = dynamicSlots.where((s) => !isSlotPast(s)).toList();
+                  if (availableSlots.isNotEmpty && (!availableSlots.contains(_selectedSlot))) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && availableSlots.isNotEmpty && !availableSlots.contains(_selectedSlot)) {
+                        setState(() => _selectedSlot = availableSlots.first);
+                      }
+                    });
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: dynamicSlots.map((s) {
+                          final disabled = isSlotPast(s);
+                          final sel = !disabled && _selectedSlot == s;
+                          return ChoiceChip(
+                            label: Text(s),
+                            selected: sel,
+                            selectedColor: const Color(0xFF0F766E),
+                            disabledColor: const Color(0xFFF1F5F9),
+                            backgroundColor: Colors.white,
+                            side: BorderSide(
+                              color: disabled
+                                  ? const Color(0xFFE2E8F0)
+                                  : (sel ? const Color(0xFF0F766E) : const Color(0xFFCBD5E1)),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                            visualDensity: VisualDensity.compact,
+                            labelStyle: TextStyle(
+                              color: disabled
+                                  ? const Color(0xFF94A3B8)
+                                  : (sel ? Colors.white : const Color(0xFF0F172A)),
+                              fontSize: 11,
+                              fontWeight: sel ? FontWeight.bold : FontWeight.w500,
+                              decoration: disabled ? TextDecoration.lineThrough : null,
+                            ),
+                            onSelected: disabled
+                                ? null
+                                : (val) {
+                                    if (val) setState(() => _selectedSlot = s);
+                                  },
+                          );
+                        }).toList(),
+                      ),
+                      if (availableSlots.isEmpty) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'All time slots for today have passed. Please choose another date.',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFFD97706), fontWeight: FontWeight.w600),
                         ),
-                        onSelected: (val) {
-                          if (val) setState(() => _selectedSlot = s);
-                        },
-                      );
-                    }).toList(),
+                      ],
+                    ],
                   );
                 },
               ),

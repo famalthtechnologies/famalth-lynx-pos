@@ -1269,18 +1269,26 @@ exports.applyLeave = async (req: any, res: any) => {
     
     const alloc = parseFloat(balance?.allocated_quota ?? balance?.total_quota ?? 0);
     const used = parseFloat(balance?.used_quota ?? 0);
-    if (!balance || (alloc - used) < total_days) {
-      return res.status(400).json({ success: false, message: `Insufficient leave balance. Available: ${Math.max(0, alloc - used)} day(s), Requested: ${total_days} day(s)` });
+    const available = Math.max(0, alloc - used);
+    const paidDays = Math.min(total_days, available);
+    const unpaidDays = Math.max(0, total_days - paidDays);
+
+    let finalReason = (reason || '').toString().trim();
+    if (unpaidDays > 0 && !finalReason.includes('[Split:')) {
+      finalReason = `${finalReason} [Split: ${paidDays} Paid + ${unpaidDays} Unpaid/LOP]`.trim();
     }
-    
+
     const application = await hr_leave_applications.create({
-      employee_id, leave_type_id, start_date, end_date, total_days, reason,
+      employee_id, leave_type_id, start_date, end_date, total_days, reason: finalReason,
       status: 'Pending',
       outlet_id: outlet_id,
       created_by: req.user?.id || employee_id
     });
-    
-    return res.json({ success: true, data: application, message: 'Leave application submitted successfully for approval' });
+
+    const msg = unpaidDays > 0
+      ? `Leave request submitted (${paidDays} Paid + ${unpaidDays} Unpaid LOP)`
+      : 'Leave application submitted successfully for approval';
+    return res.json({ success: true, data: application, message: msg });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1322,10 +1330,15 @@ exports.approveLeave = async (req: any, res: any) => {
     // Balance handled accurately by recalculateLeaveBalances below
     
     const isPaid = app.leaveType ? app.leaveType.is_paid : true;
-    const leaveStatus = isPaid ? 'Leave' : 'Unpaid Leave';
-    
+    const alloc = parseFloat(balance?.allocated_quota ?? balance?.total_quota ?? 0);
+    const used = parseFloat(balance?.used_quota ?? 0);
+    const availablePaid = isPaid ? Math.max(0, alloc - used) : 0;
+
     const end = moment(app.end_date);
+    let dayIndex = 0;
     for (let m = start.clone(); m.isSameOrBefore(end); m.add(1, 'days')) {
+      const leaveStatus = (isPaid && dayIndex < availablePaid) ? 'Leave' : 'Unpaid Leave';
+      dayIndex++;
       const dateStr = m.format('YYYY-MM-DD');
       let punch = await hr_attendance_punches.findOne({
         where: {

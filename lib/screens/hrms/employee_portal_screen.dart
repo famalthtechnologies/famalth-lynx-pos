@@ -43,6 +43,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
   List<dynamic> _myLeaves = [];
   Map<String, dynamic> _stats = {};
   List<dynamic> _recentPunches = [];
+  int _visiblePunchCount = 5;
   List<dynamic> _loans = [];
   List<dynamic> _salaryRevisions = [];
   List<dynamic> _salarySlips = [];
@@ -862,8 +863,25 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     ),
                   ),
                   if (totalDays > remaining) ...[
-                    const SizedBox(height: 4),
-                    Text('⚠️ Requested days exceed available balance ($remaining days left).', style: const TextStyle(color: dangerRed, fontSize: 11)),
+                    const SizedBox(height: 6),
+                    Builder(builder: (_) {
+                      final paidDays = remaining.clamp(0, totalDays.toDouble());
+                      final unpaidDays = (totalDays - paidDays).clamp(0, totalDays.toDouble());
+                      final pStr = paidDays % 1 == 0 ? paidDays.toInt().toString() : paidDays.toStringAsFixed(1);
+                      final uStr = unpaidDays % 1 == 0 ? unpaidDays.toInt().toString() : unpaidDays.toStringAsFixed(1);
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Text(
+                          'Split Leave: $pStr day(s) Paid Leave + $uStr day(s) Unpaid Leave (LOP) will be applied.',
+                          style: const TextStyle(color: Color(0xFFB45309), fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                      );
+                    }),
                   ],
                   const SizedBox(height: 12),
 
@@ -2132,14 +2150,27 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
     final allowedRadius = double.tryParse(geofenceRadius?.toString() ?? '') ?? 100.0;
     final isWithinGeofence = _distanceFromOffice != null && _distanceFromOffice! <= allowedRadius;
 
-    return RefreshIndicator(
-      onRefresh: () async {
-        await _loadProfileData();
-        await _refreshCurrentGps();
+    return NotificationListener<ScrollNotification>(
+      onNotification: (scrollInfo) {
+        if (scrollInfo.metrics.pixels >= scrollInfo.metrics.maxScrollExtent - 80) {
+          final totalValid = _recentPunches.where((p) => p['punch_in'] != null).length;
+          if (_visiblePunchCount < totalValid) {
+            setState(() {
+              _visiblePunchCount = (_visiblePunchCount + 10).clamp(5, totalValid);
+            });
+          }
+        }
+        return false;
       },
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      child: RefreshIndicator(
+        onRefresh: () async {
+          _visiblePunchCount = 5;
+          await _loadProfileData();
+          await _refreshCurrentGps();
+        },
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
           _buildHeaderCard(),
           const SizedBox(height: 14),
 
@@ -2591,63 +2622,95 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
           ),
           const SizedBox(height: 14),
 
-          // 6. Recent Punch History
+          // 6. Recent Punch History (5 initial, 10-by-10 reel-style pagination)
           if (_recentPunches.isNotEmpty) ...[
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: borderSubtle),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'RECENT PUNCH HISTORY',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF64748B), letterSpacing: 0.8),
-                  ),
-                  const SizedBox(height: 10),
-                  ..._recentPunches.where((p) => p['punch_in'] != null).map((p) {
-                    final date = p['punch_date'] ?? '';
-                    final inT = p['punch_in'] != null ? DateFormat('hh:mm a').format(DateTime.parse(p['punch_in']).toLocal()) : '--:--';
-                    final outT = p['punch_out'] != null ? DateFormat('hh:mm a').format(DateTime.parse(p['punch_out']).toLocal()) : '--:--';
-                    final rawDist = double.tryParse(p['checkin_distance_meters']?.toString() ?? '');
-                    final inDist = rawDist != null ? '${rawDist.toStringAsFixed(0)}m' : '—';
-                    final isComp = p['is_geofence_compliant'] != false;
+            Builder(builder: (_) {
+              final validPunches = _recentPunches.where((p) => p['punch_in'] != null).toList();
+              final displayedPunches = validPunches.take(_visiblePunchCount).toList();
+              final remainingCount = validPunches.length - displayedPunches.length;
+              return Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'RECENT PUNCH HISTORY',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF64748B), letterSpacing: 0.8),
+                        ),
+                        Text(
+                          'Showing ${displayedPunches.length} of ${validPunches.length}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ...displayedPunches.map((p) {
+                      final date = p['punch_date'] ?? '';
+                      final inT = p['punch_in'] != null ? DateFormat('hh:mm a').format(DateTime.parse(p['punch_in']).toLocal()) : '--:--';
+                      final outT = p['punch_out'] != null ? DateFormat('hh:mm a').format(DateTime.parse(p['punch_out']).toLocal()) : '--:--';
+                      final rawDist = double.tryParse(p['checkin_distance_meters']?.toString() ?? '');
+                      final inDist = rawDist != null ? '${rawDist.toStringAsFixed(0)}m' : '—';
+                      final isComp = p['is_geofence_compliant'] != false;
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(date, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: primaryNavy)),
-                              Text('In: $inT ($inDist) • Out: $outT', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                            ],
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isComp ? const Color(0xFFDCFCE7) : const Color(0xFFFEF2F2),
-                              borderRadius: BorderRadius.circular(4),
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(date, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: primaryNavy)),
+                                Text('In: $inT ($inDist) • Out: $outT', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                              ],
                             ),
-                            child: Text(
-                              isComp ? 'Compliant' : 'Out of Bounds',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isComp ? successGreen : dangerRed),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isComp ? const Color(0xFFDCFCE7) : const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                isComp ? 'Compliant' : 'Out of Bounds',
+                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isComp ? successGreen : dangerRed),
+                              ),
                             ),
+                          ],
+                        ),
+                      );
+                    }),
+                    if (remainingCount > 0) ...[
+                      const SizedBox(height: 8),
+                      Center(
+                        child: TextButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _visiblePunchCount = (_visiblePunchCount + 10).clamp(5, validPunches.length);
+                            });
+                          },
+                          icon: const Icon(Icons.expand_more_rounded, size: 18),
+                          label: Text(
+                            'Load ${remainingCount > 10 ? 10 : remainingCount} More ($remainingCount left)',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                           ),
-                        ],
+                        ),
                       ),
-                    );
-                  }),
-                ],
-              ),
-            ),
+                    ],
+                  ],
+                ),
+              );
+            }),
           ],
         ],
+      ),
       ),
     );
   }

@@ -2998,18 +2998,25 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
         final code = (emp['employee_code'] ?? item['employee_code'] ?? '').toString().toLowerCase();
         if (!name.contains(q) && !code.contains(q)) return false;
       }
-      // Date filter
-      final dateStr = (item['effective_date'] ?? item['start_date'] ?? item['penalty_date'] ?? item['run_date'] ?? item['created_at'] ?? item['payment_month'] ?? '').toString();
-      if (dateStr.isNotEmpty && dateStr.length >= 7) {
-        DateTime? dt;
-        if (dateStr.length == 7) {
-          dt = DateTime.tryParse('$dateStr-01');
-        } else {
-          dt = DateTime.tryParse(dateStr.substring(0, 10));
+      // Date filter (for Salary Revision Report, match either effective_date OR created_at so app-requested future revisions appear)
+      bool matchesDateInRange(String raw) {
+        if (raw.isEmpty || raw.length < 7) return false;
+        final dt = raw.length == 7 ? DateTime.tryParse('$raw-01') : DateTime.tryParse(raw.substring(0, 10));
+        if (dt == null) return false;
+        if (dt.isBefore(DateTime(_reportFromDate.year, _reportFromDate.month, _reportFromDate.day))) return false;
+        if (dt.isAfter(DateTime(_reportToDate.year, _reportToDate.month, _reportToDate.day, 23, 59, 59))) return false;
+        return true;
+      }
+      if (_selectedReportIndex == 0) {
+        final effStr = (item['effective_date'] ?? '').toString();
+        final creStr = (item['created_at'] ?? '').toString();
+        if ((effStr.isNotEmpty || creStr.isNotEmpty) && !matchesDateInRange(effStr) && !matchesDateInRange(creStr)) {
+          return false;
         }
-        if (dt != null) {
-          if (dt.isBefore(DateTime(_reportFromDate.year, _reportFromDate.month, _reportFromDate.day))) return false;
-          if (dt.isAfter(DateTime(_reportToDate.year, _reportToDate.month, _reportToDate.day, 23, 59, 59))) return false;
+      } else {
+        final dateStr = (item['effective_date'] ?? item['start_date'] ?? item['penalty_date'] ?? item['run_date'] ?? item['created_at'] ?? item['payment_month'] ?? '').toString();
+        if (dateStr.isNotEmpty && dateStr.length >= 7 && !matchesDateInRange(dateStr)) {
+          return false;
         }
       }
       return true;

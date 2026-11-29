@@ -583,13 +583,35 @@ exports.mergeTables = mergeTables;
 const listReservations = async (req, res) => {
     try {
         const outlet_id = req.user?.outlet_id;
-        const reservations = await req.propertyDb.models.table_reservations.findAll({
+        const models = req.propertyDb.models;
+        const reservations = await models.table_reservations.findAll({
             where: { outlet_id },
             include: [
-                { model: req.propertyDb.models.restaurant_tables, as: 'table', attributes: ['table_name'] }
+                { model: models.restaurant_tables, as: 'table', attributes: ['table_name'] }
             ],
             order: [['reservation_time', 'ASC']]
         });
+        // Auto-complete Pending/Confirmed reservations whose booked time slot(s) have ended
+        const nowMs = Date.now();
+        for (const r of reservations) {
+            const st = String(r.status || '').toLowerCase();
+            if (st === 'pending' || st === 'confirmed') {
+                const startDt = r.reservation_time ? new Date(r.reservation_time) : null;
+                if (startDt && !isNaN(startDt.getTime())) {
+                    const hrs = Math.max(1, Number(r.duration_hours || (Array.isArray(r.selected_slots) && r.selected_slots.length > 0 ? r.selected_slots.length : 1)));
+                    const endMs = startDt.getTime() + hrs * 60 * 60 * 1000;
+                    if (endMs < nowMs) {
+                        await r.update({ status: 'Completed' });
+                        const tIds = Array.isArray(r.table_ids) && r.table_ids.length > 0
+                            ? r.table_ids.map((tid) => Number(tid)).filter((tid) => tid > 0)
+                            : (r.table_id ? [Number(r.table_id)] : []);
+                        if (tIds.length > 0) {
+                            await models.restaurant_tables.update({ status: 'Available' }, { where: { id: tIds, outlet_id, status: 'Reserved' } });
+                        }
+                    }
+                }
+            }
+        }
         res.json({ success: true, data: reservations });
     }
     catch (err) {
@@ -649,9 +671,15 @@ const createReservation = async (req, res) => {
             advance_paid: aPaid,
             total_cost: tCost
         }, { transaction: t });
-        // Update all selected tables' status to Reserved
-        for (const tb of tables) {
-            await tb.update({ status: 'Reserved' }, { transaction: t });
+        // Mark tables Reserved only if reservation is within the next 90 minutes (so future-day bookings don't block today's tables)
+        const resvMs = reservation_time ? new Date(reservation_time).getTime() : NaN;
+        const isImmediateSlot = !isNaN(resvMs) && Math.abs(resvMs - Date.now()) <= 90 * 60 * 1000;
+        if (isImmediateSlot) {
+            for (const tb of tables) {
+                if (tb.status === 'Available') {
+                    await tb.update({ status: 'Reserved' }, { transaction: t });
+                }
+            }
         }
         // Auto-add or update reservation customer details in customer database
         if (phone || customer_name) {
@@ -735,14 +763,11 @@ const updateReservationStatus = async (req, res) => {
             where: { id: targetIds, outlet_id },
             transaction: t
         });
-        if (status === 'Seated') {
+        if (status === 'Seated' || status === 'Cancelled' || status === 'Completed') {
             for (const tb of tables) {
-                await tb.update({ status: 'Occupied', current_guest_count: reservation.guest_count }, { transaction: t });
-            }
-        }
-        else if (status === 'Cancelled') {
-            for (const tb of tables) {
-                await tb.update({ status: 'Available' }, { transaction: t });
+                if (tb.status === 'Reserved' || status === 'Cancelled' || status === 'Completed') {
+                    await tb.update({ status: 'Available' }, { transaction: t });
+                }
             }
         }
         await t.commit();
