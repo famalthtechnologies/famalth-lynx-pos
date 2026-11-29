@@ -965,11 +965,13 @@ class _NightAuditScreenState extends State<NightAuditScreen>
                         Navigator.pop(dialogCtx);
                         scaffoldMessenger.showSnackBar(
                           const SnackBar(
-                            content: Text('✅ Shift Handover submitted successfully!'),
+                            content: Text('✅ Shift Handover submitted! Logging out...'),
                             backgroundColor: Colors.green,
                           ),
                         );
-                        await auditCtrl.fetchStatus();
+                        await TokenStorage.clear();
+                        if (!mounted) return;
+                        Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
                       }
                     } catch (e) {
                       scaffoldMessenger.showSnackBar(

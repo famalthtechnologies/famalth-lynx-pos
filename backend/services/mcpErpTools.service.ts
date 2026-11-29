@@ -1396,18 +1396,20 @@ export async function toolCreateMasterRecord(db: any, scope: any, args: any) {
         const itemCode = rawItemCode || await getNextMasterCode(activeDb, 'item_master', 'item_code', outletId, 'ITM', 3);
         const category = String(row.item_group || row.category || 'General').trim();
         const subCategory = String(row.sub_category || row.subCategory || row.subcategory || 'General').trim();
+        const brandName = String(row.brand || row.brand_name || row.brandName || '').trim();
+        const isTaxInclusive = Boolean(row.is_tax_inclusive ?? row.isTaxInclusive ?? row.tax_inclusive ?? false);
         const buyPrice = Number(row.rate ?? row.buy_price ?? row.buyPrice ?? 0);
         const salePrice = Number(row.retail_sale_price ?? row.sale_price ?? row.salePrice ?? buyPrice);
         const mrp = Number(row.mrp ?? salePrice);
         const [rows] = await activeDb.query(
-          `INSERT INTO item_master (outlet_id, item_code, item_name, hsn_sac_code, item_group, sub_category, brand, unit, barcode, rate, retail_sale_price, mrp, tax_percent, opening_balance, min_level, is_active, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-           RETURNING id, item_code, item_name, item_group, sub_category, unit, rate, retail_sale_price, mrp, opening_balance`,
+          `INSERT INTO item_master (outlet_id, item_code, item_name, hsn_sac_code, item_group, sub_category, brand, unit, barcode, rate, retail_sale_price, mrp, tax_percent, is_tax_inclusive, opening_balance, min_level, is_active, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           RETURNING id, item_code, item_name, item_group, sub_category, brand, unit, rate, retail_sale_price, mrp, tax_percent, is_tax_inclusive, opening_balance`,
           {
             bind: [
               outletId, itemCode, itemName, row.hsn_sac_code || row.hsnCode || null, category,
-              subCategory, row.brand || '', row.unit || 'PCS', row.barcode || null, buyPrice,
-              salePrice, mrp, Number(row.tax_percent ?? row.taxPercent ?? 0),
+              subCategory, brandName, row.unit || 'PCS', row.barcode || null, buyPrice,
+              salePrice, mrp, Number(row.tax_percent ?? row.taxPercent ?? 0), isTaxInclusive,
               Number(row.opening_balance ?? row.openingBalance ?? 0), Number(row.min_level ?? row.minLevel ?? 5),
             ],
           }

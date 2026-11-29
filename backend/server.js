@@ -687,7 +687,7 @@ else {
                     const staggerMinute = Math.floor((idx * 60) / total) % 60;
                     const status = (0, backupTracker_1.getBackupStatus)(client.outlet_code);
                     console.log(`▶️ Scheduling backups for outlet: [${client.outlet_code}] | Minute: :${String(staggerMinute).padStart(2, '0')} | Cloud Sync: ${status.isCloudEnabled ? 'ON' : 'OFF'}`);
-                    (0, backupJob_1.startBackupJob)(Object.assign(Object.assign({}, client), { staggerMinute }), config);
+                    (0, backupJob_1.startBackupJob)({ ...client, staggerMinute }, config);
                 });
             }
             catch (error) {
@@ -699,9 +699,6 @@ else {
         (0, analyticsRefreshJob_1.startAnalyticsRefreshJob)(propertyDb);
         (0, subscriptionDeliveryJob_1.startSubscriptionDeliveryJob)(propertyDb);
         (0, luckyDrawJob_1.startLuckyDrawJob)(propertyDb);
-        // Start background Monthly Stock Closing worker (auto-closes previous month & preserves opening balance)
-        const { startMonthlyStockClosingJob } = require('./jobs/monthlyStockClosingJob');
-        startMonthlyStockClosingJob(propertyDb);
         // Start background WhatsApp message queue worker
         (0, whatsappQueueJob_1.startWhatsappQueueJob)(propertyDb);
         // Start background recurring expenses worker
@@ -712,6 +709,11 @@ else {
         (0, notesReminderJob_1.startNotesReminderJob)(propertyDb);
         // Start background License Expiry & 10-Day Renewal Invoice notification dispatcher
         (0, licenseExpiryNotificationJob_1.startLicenseExpiryNotificationJob)(propertyDb);
+        // Start background Monthly Stock Closing worker (auto-closes previous month & preserves opening balance)
+        const { startMonthlyStockClosingJob } = require('./jobs/monthlyStockClosingJob');
+        startMonthlyStockClosingJob(propertyDb);
+        const { startPayrollSchedulerJob } = require('./jobs/payrollSchedulerJob');
+        startPayrollSchedulerJob(propertyDb);
         // Auto-sync client properties to Master Control Plane
         await (0, masterSync_1.syncClientsJsonToMaster)(propertyDb);
     }

@@ -59,7 +59,11 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
 
   bool _isIssuedRequest(Map request) {
     final status = (request['status'] ?? '').toString().toUpperCase().trim();
-    return status == 'ISSUED' || status == 'PARTIAL' || status == 'CLOSED';
+    if (status == 'CANCELLED' || status == 'REJECTED') return false;
+    return status == 'ISSUED' ||
+        status == 'PARTIAL' ||
+        status == 'CLOSED' ||
+        request['is_issued'] == true;
   }
 
   bool _isPendingRequest(Map request) {
@@ -521,7 +525,17 @@ class _RequestModifyScreenState extends State<RequestModifyScreen> {
   Widget _buildTabButton(String key, String label, {int? badgeCount}) {
     final bool isSelected = _statusFilter == key;
     return InkWell(
-        onTap: () => setState(() => _statusFilter = key),
+        onTap: () {
+          setState(() => _statusFilter = key);
+          final list = _filteredRequests;
+          if (list.isNotEmpty) {
+            final hasCurrent = list.any((r) => int.tryParse(r['id']?.toString() ?? '') == selectedRequestId);
+            if (!hasCurrent) {
+              final nextId = int.tryParse(list.first['id']?.toString() ?? '');
+              if (nextId != null) _loadDetails(nextId);
+            }
+          }
+        },
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

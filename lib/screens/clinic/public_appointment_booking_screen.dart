@@ -509,8 +509,29 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
     final date = apt['appointment_date'] ?? '';
     final time = apt['appointment_time'] ?? '';
     final notes = apt['prescription_notes'] ?? 'None recorded';
+    final diagnosis = (apt['diagnosis'] ?? apt['reason_for_visit'] ?? '').toString().trim();
     final medicines = apt['prescribed_medicines'] is List ? apt['prescribed_medicines'] as List : [];
-    final fee = double.tryParse('${apt['consultation_fee'] ?? 0}') ?? 0.0;
+    final rawFee = double.tryParse('${apt['consultation_fee'] ?? 0}') ?? 0.0;
+    final rawPaid = double.tryParse('${apt['paid_amount'] ?? 0}') ?? 0.0;
+    final fee = rawFee > 0 ? rawFee : rawPaid;
+    final payStatus = (apt['payment_status'] ?? 'PAY_LATER').toString().toUpperCase();
+    final payMode = (apt['payment_mode'] ?? '').toString().trim();
+    final double paidConsultation = payStatus == 'PAID' ? (rawPaid > 0 ? rawPaid : fee) : rawPaid;
+
+    double medicineBill = 0.0;
+    for (final m in medicines) {
+      if (m is Map) {
+        final qty = double.tryParse('${m['qty'] ?? 1}') ?? 1.0;
+        final rate = double.tryParse('${m['unit_price'] ?? m['retail_sale_price'] ?? m['rate'] ?? m['price'] ?? 0}') ?? 0.0;
+        final lineTot = double.tryParse('${m['total'] ?? m['amount'] ?? 0}') ?? 0.0;
+        medicineBill += lineTot > 0 ? lineTot : (qty * rate);
+      }
+    }
+    if (medicineBill <= 0) {
+      medicineBill = double.tryParse('${apt['medicine_bill'] ?? apt['pharmacy_total'] ?? 0}') ?? 0.0;
+    }
+    final double totalBill = fee + medicineBill;
+    final double balanceDue = (totalBill - paidConsultation) > 0 ? (totalBill - paidConsultation) : 0.0;
 
     pdf.addPage(
       pw.Page(
@@ -617,7 +638,10 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                               fontWeight: pw.FontWeight.bold,
                               color: PdfColors.teal900)),
                       pw.SizedBox(height: 4),
-                      pw.Text(notes, style: const pw.TextStyle(fontSize: 10)),
+                      if (diagnosis.isNotEmpty)
+                        pw.Text('Diagnosis: $diagnosis',
+                            style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                      pw.Text(notes.toString(), style: const pw.TextStyle(fontSize: 10)),
                     ],
                   ),
                 ),
@@ -638,7 +662,7 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                     border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
                     children: [
                       pw.TableRow(
-                        decoration: const pw.BoxDecoration(color: PdfColors.teal50),
+                        decoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
                         children: [
                           pw.Padding(
                               padding: const pw.EdgeInsets.all(6),
@@ -697,23 +721,55 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                   ),
 
                 pw.Spacer(),
-                pw.Divider(thickness: 1, color: PdfColors.grey300),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Consultation Fee: ${CurrencyService.code} ${fee.toStringAsFixed(2)}',
-                        style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-                    pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text('Doctor Signature / Clinical Stamp',
-                            style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
-                        pw.SizedBox(height: 25),
-                        pw.Text(doctorName,
-                            style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                      ],
-                    ),
-                  ],
+                pw.Container(
+                  width: double.infinity,
+                  padding: const pw.EdgeInsets.all(10),
+                  decoration: pw.BoxDecoration(
+                    color: PdfColors.blueGrey50,
+                    borderRadius: pw.BorderRadius.circular(6),
+                    border: pw.Border.all(color: PdfColors.blueGrey200),
+                  ),
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text('TAX / FEE INVOICE & PAYMENT SUMMARY',
+                              style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900)),
+                          pw.SizedBox(height: 4),
+                          pw.Text('Consultation Fee: ${CurrencyService.code} ${fee.toStringAsFixed(2)}',
+                              style: const pw.TextStyle(fontSize: 9.5)),
+                          pw.Text('Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)}" : "Billed at Pharmacy / N/A"}',
+                              style: const pw.TextStyle(fontSize: 9.5)),
+                          pw.Text('Payment Status: $payStatus${payMode.isNotEmpty ? " ($payMode)" : ""}',
+                              style: pw.TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: pw.FontWeight.bold,
+                                color: payStatus == 'PAID' ? PdfColors.green800 : PdfColors.orange800,
+                              )),
+                        ],
+                      ),
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text('Total Bill: ${CurrencyService.code} ${totalBill.toStringAsFixed(2)}',
+                              style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900)),
+                          pw.Text('Amount Paid: ${CurrencyService.code} ${paidConsultation.toStringAsFixed(2)}',
+                              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                          if (balanceDue > 0)
+                            pw.Text('Balance Due: ${CurrencyService.code} ${balanceDue.toStringAsFixed(2)}',
+                                style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.red700)),
+                          pw.SizedBox(height: 18),
+                          pw.Text('Doctor Signature / Clinical Stamp',
+                              style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
+                          pw.Text(doctorName,
+                              style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1484,7 +1540,9 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                     if (status == 'VISITED' || status == 'COMPLETED') statusColor = const Color(0xFF16A34A);
                     if (status == 'CANCELLED') statusColor = Colors.red;
 
-                    final fee = double.tryParse('${a['consultation_fee'] ?? 0}') ?? 0.0;
+                    final rawFee = double.tryParse('${a['consultation_fee'] ?? 0}') ?? 0.0;
+                    final paidAmt = double.tryParse('${a['paid_amount'] ?? 0}') ?? 0.0;
+                    final fee = paidAmt > 0 ? paidAmt : rawFee;
                     final payStatus = a['payment_status'] ?? 'PAY_LATER';
 
                     return Container(

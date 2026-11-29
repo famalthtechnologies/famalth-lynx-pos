@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -39,6 +40,7 @@ class _ModifyReceivingScreenState extends State<ModifyReceivingScreen> {
   final settingsCtrl = SystemSettingsController();
 
   final _searchCtrl = TextEditingController();
+  final _horizontalTableCtrl = ScrollController();
 
   DateTime selectedDate = DateTimeService.instance.nowInTimeZone;
   bool _loading = false;
@@ -1119,9 +1121,22 @@ class _ModifyReceivingScreenState extends State<ModifyReceivingScreen> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                      },
+                    ),
+                    child: Scrollbar(
+                      controller: _horizontalTableCtrl,
+                      thumbVisibility: true,
+                      notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+                      child: SingleChildScrollView(
+                        controller: _horizontalTableCtrl,
+                        scrollDirection: Axis.horizontal,
+                        child: DataTable(
                       headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
                       columnSpacing: 28,
                       horizontalMargin: 14,
@@ -1408,6 +1423,8 @@ class _ModifyReceivingScreenState extends State<ModifyReceivingScreen> {
               ),
             ),
           ),
+        ),
+      ),
           // Summary Bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),

@@ -41,6 +41,8 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
   final TextEditingController _perPersonRateCtrl = TextEditingController(text: '0');
   final TextEditingController _bookingAmtCtrl = TextEditingController(text: '0');
   final TextEditingController _advancePaidCtrl = TextEditingController(text: '0');
+  String _advancePaymentMode = 'CASH';
+  List<Map<String, dynamic>> _masterPaymentMethods = [];
   List<Map<String, dynamic>> _masterMenuItems = [];
   List<Map<String, dynamic>> _customers = [];
   final TextEditingController _customerSearchCtrl = TextEditingController();
@@ -145,6 +147,18 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
         if (res['success'] == true && res['data'] is List && mounted) {
           setState(() {
             _masterMenuItems = List<Map<String, dynamic>>.from(res['data']);
+          });
+        }
+      } catch (_) {}
+      try {
+        final pmRes = await ApiClient.get(ApiEndpoints.paymentMethods, silent: true);
+        if (pmRes != null && pmRes['data'] is List && mounted) {
+          final pList = (pmRes['data'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+          setState(() {
+            _masterPaymentMethods = pList;
+            if (pList.isNotEmpty) {
+              _advancePaymentMode = (pList.first['name'] ?? 'CASH').toString().toUpperCase();
+            }
           });
         }
       } catch (_) {}
@@ -1153,6 +1167,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
       'items_total': combinedItemsTot,
       'booking_amount': totalCost,
       'advance_paid': advPaid,
+      'payment_mode': advPaid > 0 ? _advancePaymentMode : null,
       'total_cost': totalCost,
     };
   }
@@ -1282,6 +1297,38 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                   onChanged: (_) => setState(() {}),
                 ),
               ),
+              if (advPaid > 0)
+                SizedBox(
+                  width: 185,
+                  child: DropdownButtonFormField<String>(
+                    value: _masterPaymentMethods.any((m) => (m['name'] ?? '').toString().toUpperCase() == _advancePaymentMode)
+                        ? _advancePaymentMode
+                        : (_masterPaymentMethods.isNotEmpty
+                            ? (_masterPaymentMethods.first['name'] ?? 'CASH').toString().toUpperCase()
+                            : (['CASH', 'UPI', 'CARD', 'BANK'].contains(_advancePaymentMode) ? _advancePaymentMode : 'CASH')),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Payment Mode *',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _masterPaymentMethods.isNotEmpty
+                        ? _masterPaymentMethods.map((m) {
+                            final code = (m['name'] ?? 'CASH').toString().toUpperCase();
+                            final label = (m['name'] ?? 'Cash').toString();
+                            return DropdownMenuItem(value: code, child: Text(label, overflow: TextOverflow.ellipsis));
+                          }).toList()
+                        : const [
+                            DropdownMenuItem(value: 'CASH', child: Text('Cash')),
+                            DropdownMenuItem(value: 'UPI', child: Text('UPI / QR')),
+                            DropdownMenuItem(value: 'CARD', child: Text('Card')),
+                            DropdownMenuItem(value: 'BANK', child: Text('Bank Transfer')),
+                          ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _advancePaymentMode = v);
+                    },
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 14),

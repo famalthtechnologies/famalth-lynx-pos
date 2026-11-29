@@ -124,6 +124,10 @@ module.exports = (sequelize, DataTypes) => {
         cancellation_reason: {
             type: DataTypes.TEXT,
             allowNull: true
+        },
+        payment_mode: {
+            type: DataTypes.STRING(50),
+            allowNull: true
         }
     }, {
         tableName: 'table_reservations',

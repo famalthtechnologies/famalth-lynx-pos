@@ -39,12 +39,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
   String _selectedOffice = 'All';
   final _searchCtrl = TextEditingController();
   final ScrollController _heatmapHorizontalController = ScrollController();
+  final ScrollController _attendanceHScrollCtrl = ScrollController();
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     _tabController.dispose();
     _heatmapHorizontalController.dispose();
+    _attendanceHScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -663,11 +665,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                 Expanded(
                   child: filteredPunches.isEmpty
                       ? const Center(child: Text('No attendance records found for this selection.', style: TextStyle(color: Colors.grey)))
-                      : SingleChildScrollView(
-                          scrollDirection: Axis.vertical,
+                      : Scrollbar(
+                          controller: _attendanceHScrollCtrl,
+                          thumbVisibility: true,
+                          trackVisibility: true,
                           child: SingleChildScrollView(
+                            controller: _attendanceHScrollCtrl,
                             scrollDirection: Axis.horizontal,
-                            child: Builder(builder: (context) {
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.vertical,
+                              child: Builder(builder: (context) {
                               const tableColumns = [
                                 DataColumn(label: Text('Date', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                                 DataColumn(label: Text('Employee', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
@@ -838,6 +845,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
                             }),
                           ),
                         ),
+                      ),
                 ),
               ],
             ),

@@ -699,8 +699,32 @@ export const createReservation = async (req: Request, res: Response) => {
             items_total: iTotal,
             booking_amount: bAmt,
             advance_paid: aPaid,
+            payment_mode: aPaid > 0 ? (req.body.payment_mode || 'CASH').toString().toUpperCase() : null,
             total_cost: tCost
         }, { transaction: t });
+
+        // Record Advance Paid into Financial Cash Ledger on Booking Confirmation
+        if (aPaid > 0) {
+            try {
+                const { createLedgerEntry } = require('../../services/cashLedger.service');
+                const payMode = (req.body.payment_mode || reservation.payment_mode || 'CASH').toString().toUpperCase();
+                await createLedgerEntry({
+                    db: (req as any).propertyDb,
+                    outlet_id,
+                    txn_date: new Date(),
+                    transaction_type: 'RESERVATION_ADVANCE',
+                    reference_type: 'TABLE_RESERVATION',
+                    reference_id: reservation.id,
+                    reference_no: `RESV-${reservation.id}`,
+                    party_name: customer_name || 'Guest',
+                    payment_method: payMode,
+                    amount_in: aPaid,
+                    notes: `Table/Event Reservation Advance: ${resolvedNames} (${event_type || 'Dining'})`
+                });
+            } catch (ledgerErr) {
+                console.error('[RESERVATION ADVANCE LEDGER ERROR]', ledgerErr);
+            }
+        }
 
         // Mark tables Reserved only if reservation is within the next 90 minutes (so future-day bookings don't block today's tables)
         const resvMs = reservation_time ? new Date(reservation_time).getTime() : NaN;
@@ -777,6 +801,7 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
         });
         if (!reservation) throw new Error('Reservation not found');
 
+        const prevStatus = (reservation.status || '').toString();
         const updateFields: any = { status };
         const reasonStr = (cancellation_reason || remarks || '').toString().trim();
         if (status === 'Cancelled' && reasonStr) {
@@ -786,6 +811,30 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
         }
 
         await reservation.update(updateFields, { transaction: t });
+
+        // On Reservation Cancellation, refund any Advance Paid as DEBIT in Financial Cash Ledger
+        const advPaid = Number(reservation.advance_paid || 0);
+        if (status === 'Cancelled' && prevStatus !== 'Cancelled' && advPaid > 0) {
+            try {
+                const { createLedgerEntry } = require('../../services/cashLedger.service');
+                const payMode = (req.body.payment_mode || reservation.payment_mode || 'CASH').toString().toUpperCase();
+                await createLedgerEntry({
+                    db: (req as any).propertyDb,
+                    outlet_id,
+                    txn_date: new Date(),
+                    transaction_type: 'RESERVATION_ADVANCE_REFUND',
+                    reference_type: 'TABLE_RESERVATION_REFUND',
+                    reference_id: reservation.id,
+                    reference_no: `RESV-REF-${reservation.id}`,
+                    party_name: reservation.customer_name || 'Guest',
+                    payment_method: payMode,
+                    amount_out: advPaid,
+                    notes: `Reservation Advance Refund (Cancelled): ${reservation.table_names || ''} - ${reasonStr || 'Cancelled'}`
+                });
+            } catch (ledgerErr) {
+                console.error('[RESERVATION REFUND LEDGER ERROR]', ledgerErr);
+            }
+        }
 
         const targetIds: number[] = Array.isArray(reservation.table_ids) && reservation.table_ids.length > 0
             ? reservation.table_ids.map((tid: any) => Number(tid)).filter((tid: number) => tid > 0)

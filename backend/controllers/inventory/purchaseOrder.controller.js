@@ -176,13 +176,38 @@ const getPurchaseOrderReport = async (req, res) => {
                     model: req.propertyDb.models.supplier_master,
                     as: 'supplier',
                     attributes: []
+                },
+                {
+                    model: req.propertyDb.models.purchase_order_items,
+                    as: 'items',
+                    attributes: ['qty', 'rate', 'tax', 'amount']
                 }
             ],
             order: [['po_date', 'DESC']]
         });
+        const enriched = data.map((row) => {
+            const plain = row.toJSON ? row.toJSON() : row;
+            const itemsList = Array.isArray(plain.items) ? plain.items : [];
+            let taxable = 0;
+            let gst = 0;
+            for (const it of itemsList) {
+                const q = Number(it.qty || 0);
+                const r = Number(it.rate || 0);
+                const t = Number(it.tax || 0);
+                const lineBase = q * r;
+                taxable += lineBase;
+                gst += (lineBase * t) / 100;
+            }
+            return {
+                ...plain,
+                taxable_amount: Number(taxable.toFixed(2)),
+                gst_amount: Number(gst.toFixed(2)),
+                items: undefined
+            };
+        });
         res.json({
             success: true,
-            data
+            data: enriched
         });
     }
     catch (err) {

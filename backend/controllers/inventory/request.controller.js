@@ -305,17 +305,40 @@ const getRequestsByDate = async (req, res) => {
                 {
                     model: req.propertyDb.models.request_items,
                     as: 'items',
-                    attributes: ['id', 'qty', 'rate']
+                    attributes: ['id', 'qty', 'rate', 'line_status']
                 }
             ],
             order: [['created_at', 'DESC'], ['id', 'DESC']]
         });
+        let issuedIdSet = new Set();
+        let issuedNoSet = new Set();
+        if (req.propertyDb.models.issue_headers) {
+            const issues = await req.propertyDb.models.issue_headers.findAll({
+                where: { outlet_id },
+                attributes: ['open_request_no', 'indent_no']
+            }).catch(() => []);
+            for (const iss of issues) {
+                if (iss.open_request_no)
+                    issuedIdSet.add(String(iss.open_request_no).trim());
+                if (iss.indent_no)
+                    issuedNoSet.add(String(iss.indent_no).trim().toUpperCase());
+            }
+        }
         const formatted = data.map((reqItem) => {
             const json = reqItem.toJSON();
             let total = 0;
-            if (Array.isArray(json.items)) {
+            let allItemsClosed = false;
+            if (Array.isArray(json.items) && json.items.length > 0) {
                 total = json.items.reduce((sum, it) => sum + ((Number(it.qty) || 0) * (Number(it.rate) || 0)), 0);
+                allItemsClosed = json.items.every((it) => String(it.line_status || '').trim().toUpperCase() === 'CLOSED');
             }
+            const reqStatusUpper = String(json.status || '').trim().toUpperCase();
+            const isLinkedIssue = issuedIdSet.has(String(json.id)) || (json.request_no && issuedNoSet.has(String(json.request_no).trim().toUpperCase()));
+            const isIssued = reqStatusUpper === 'ISSUED' || reqStatusUpper === 'CLOSED' || reqStatusUpper === 'PARTIAL' || (reqStatusUpper !== 'CANCELLED' && (isLinkedIssue || allItemsClosed));
+            if (isIssued && reqStatusUpper !== 'PARTIAL' && reqStatusUpper !== 'ISSUED' && reqStatusUpper !== 'CLOSED') {
+                json.status = 'CLOSED';
+            }
+            json.is_issued = isIssued;
             json.total_amount = total;
             return json;
         });

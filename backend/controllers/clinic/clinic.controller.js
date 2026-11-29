@@ -225,7 +225,7 @@ exports.getAppointments = getAppointments;
 const createAppointment = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
-        const { patient_name, patient_phone, patient_email, patient_age, patient_gender, appointment_date, appointment_time, doctor_name, doctor_id, consultation_fee, department, reason_for_visit, payment_status = 'UNPAID', payment_mode, paid_amount, package_name, session_number, total_package_sessions, is_package_session = false, source = 'POS' } = req.body;
+        const { patient_name, patient_phone, patient_email, patient_age, patient_gender, patient_address, address, appointment_date, appointment_time, doctor_name, doctor_id, consultation_fee, department, reason_for_visit, payment_status = 'UNPAID', payment_mode, paid_amount, package_name, session_number, total_package_sessions, is_package_session = false, source = 'POS' } = req.body;
         if (!patient_name || !patient_phone || !appointment_date || !appointment_time) {
             return res.status(400).json({
                 success: false,
@@ -239,13 +239,18 @@ const createAppointment = async (req, res) => {
                 customer_phone: patient_phone.trim()
             }
         });
+        const cleanAddr = (patient_address || address || '').toString().trim();
         if (!customer) {
             customer = await req.propertyDb.models.customers.create({
                 outlet_id,
                 customer_name: patient_name.trim(),
                 customer_phone: patient_phone.trim(),
-                customer_email: patient_email ? patient_email.trim().toLowerCase() : ''
+                customer_email: patient_email ? patient_email.trim().toLowerCase() : '',
+                customer_address: cleanAddr
             });
+        }
+        else if (cleanAddr && customer.customer_address !== cleanAddr) {
+            await customer.update({ customer_address: cleanAddr });
         }
         // Daily sequential token number
         const todayCount = await req.propertyDb.models.clinic_appointments.count({
@@ -1122,6 +1127,9 @@ const acceptAndPayAppointment = async (req, res) => {
             total_package_sessions: totalSess,
             is_package_session: isPack
         };
+        if (!isPack && (consultationFee > 0 || feeToPay > 0)) {
+            updateData.consultation_fee = consultationFee > 0 ? consultationFee : feeToPay;
+        }
         if (req.body.doctor_name && req.body.doctor_name.trim()) {
             updateData.doctor_name = req.body.doctor_name.trim();
             if (req.body.doctor_id)
@@ -1754,77 +1762,8 @@ const getPublicDoctors = async (req, res) => {
                 clinic_doctors: allOutletDocs.map(mapDoctorHelper)
             });
         }
-        // If no doctors in users table yet, provide doctors from active outlets
-        if (results.length === 0) {
-            for (const c of clinics) {
-                const docCity = c.city || 'New Delhi';
-                results.push({
-                    id: 1,
-                    name: 'Dr. Aarav Sharma',
-                    speciality: 'Cardiologist',
-                    qualification: 'MBBS, MD, DM (Cardiology)',
-                    experience_years: 14,
-                    consultation_fee: 800,
-                    is_verified_badge: true,
-                    rating: 0, rating_count: 0,
-                    doctor_bio: 'Senior Cardiologist specializing in preventive heart health and diagnostics.',
-                    clinic_name: c.property_name || 'Apex Health & Heart Clinic',
-                    city: docCity,
-                    address: c.address || 'Medical Enclave, Main Road',
-                    phone: c.mobile || '',
-                    outlet_id: c.outlet_id,
-                    available_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
-                }, {
-                    id: 2,
-                    name: 'Dr. Priya Patel',
-                    speciality: 'Dermatologist',
-                    qualification: 'MBBS, MD (Dermatology)',
-                    experience_years: 10,
-                    consultation_fee: 600,
-                    is_verified_badge: true,
-                    rating: 0, rating_count: 0,
-                    doctor_bio: 'Expert Dermatologist and cosmetologist.',
-                    clinic_name: c.property_name || 'Skin & Wellness Clinic',
-                    city: docCity,
-                    address: c.address || 'Suite 201, Health Hub',
-                    phone: c.mobile || '',
-                    outlet_id: c.outlet_id,
-                    available_days: ['Mon', 'Wed', 'Fri', 'Sat']
-                }, {
-                    id: 3,
-                    name: 'Dr. Rajesh Verma',
-                    speciality: 'General Physician',
-                    qualification: 'MBBS, DNB (Internal Medicine)',
-                    experience_years: 16,
-                    consultation_fee: 500,
-                    is_verified_badge: true,
-                    rating: 0, rating_count: 0,
-                    doctor_bio: 'Comprehensive internal medicine, family wellness, and viral fever care.',
-                    clinic_name: c.property_name || 'City Care Medical Clinic',
-                    city: docCity,
-                    address: c.address || 'Central Market Block B',
-                    phone: c.mobile || '',
-                    outlet_id: c.outlet_id,
-                    available_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-                }, {
-                    id: 4,
-                    name: 'Dr. Ananya Roy',
-                    speciality: 'Pediatrician',
-                    qualification: 'MBBS, MD (Pediatrics)',
-                    experience_years: 9,
-                    consultation_fee: 550,
-                    is_verified_badge: true,
-                    rating: 0, rating_count: 0,
-                    doctor_bio: 'Child healthcare, vaccinations, and pediatric nutrition guidance.',
-                    clinic_name: c.property_name || 'Little Steps Child Clinic',
-                    city: docCity,
-                    address: c.address || 'First Floor, Rainbow Plaza',
-                    phone: c.mobile || '',
-                    outlet_id: c.outlet_id,
-                    available_days: ['Mon', 'Tue', 'Thu', 'Fri', 'Sat']
-                });
-            }
-        }
+        // Do NOT inject hardcoded/dummy doctors when all doctors have been deleted.
+        // Return empty results cleanly so deleted data stays deleted.
         // Apply City Filter
         if (city && city.trim() && city !== 'ALL') {
             const cleanCity = city.trim().toLowerCase();
@@ -1883,7 +1822,7 @@ const bookAppointmentPublic = async (req, res) => {
                 message: `The clinic is closed today. Public appointments are currently not accepted${reason}.`
             });
         }
-        const { patient_name, patient_phone, patient_email, email_otp, patient_age, patient_gender, appointment_date, appointment_time, doctor_name, doctor_id, consultation_fee, department, reason_for_visit, payment_status = 'UNPAID', payment_mode, paid_amount, package_name, session_number, total_package_sessions, is_package_session = false } = req.body;
+        const { patient_name, patient_phone, patient_email, email_otp, patient_age, patient_gender, patient_address, address, appointment_date, appointment_time, doctor_name, doctor_id, consultation_fee, department, reason_for_visit, payment_status = 'UNPAID', payment_mode, paid_amount, package_name, session_number, total_package_sessions, is_package_session = false } = req.body;
         if (!patient_name || !patient_phone || !appointment_date || !appointment_time) {
             return res.status(400).json({
                 success: false,

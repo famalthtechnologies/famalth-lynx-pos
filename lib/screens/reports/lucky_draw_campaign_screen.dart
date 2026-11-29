@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_charts/charts.dart';
@@ -1530,9 +1531,25 @@ class _LuckyDrawCampaignScreenState extends State<LuckyDrawCampaignScreen> with 
               child: Center(child: Text('No customer participants registered.', style: TextStyle(color: Colors.grey))),
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
+            Builder(
+              builder: (ctx) {
+                final hCtrl = ScrollController();
+                return ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(ctx).copyWith(
+                    dragDevices: {
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.mouse,
+                      PointerDeviceKind.trackpad,
+                    },
+                  ),
+                  child: Scrollbar(
+                    controller: hCtrl,
+                    thumbVisibility: true,
+                    notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+                    child: SingleChildScrollView(
+                      controller: hCtrl,
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
                 headingRowColor: WidgetStateProperty.all(Colors.grey.shade50),
                 columns: const [
                   DataColumn(label: Text('Customer Name', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -1603,7 +1620,11 @@ class _LuckyDrawCampaignScreenState extends State<LuckyDrawCampaignScreen> with 
                     ],
                   );
                 }).toList(),
-              ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
         ],
       ),

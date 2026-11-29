@@ -497,7 +497,7 @@ class _OutletDetailModificationScreenState extends State<OutletDetailModificatio
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('✅ Outlet details updated and synced to Google Sheets successfully!'),
+          content: Text('✅ Outlet details updated successfully!'),
           backgroundColor: Colors.green,
           duration: Duration(seconds: 4),
         ),
@@ -943,8 +943,8 @@ class _OutletDetailModificationScreenState extends State<OutletDetailModificatio
                                       : Icon(_isEditEnabled ? Icons.cloud_upload_rounded : Icons.edit_rounded, size: 20),
                                   label: Text(
                                     _isLoading
-                                        ? 'Syncing to Google Sheets...'
-                                        : (_isEditEnabled ? 'Save Modifications & Sync Google Sheets' : 'Enable Editing'),
+                                        ? 'Updating...'
+                                        : (_isEditEnabled ? 'Update' : 'Enable Editing'),
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                   ),
                                 ),

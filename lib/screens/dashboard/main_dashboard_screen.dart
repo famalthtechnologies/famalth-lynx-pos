@@ -1018,7 +1018,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
             bookingsMadeToday++;
           }
           final st = (r['status'] ?? '').toString().toLowerCase();
-          if (st != 'cancelled' && st != 'completed' && st != 'rejected') {
+          if (st != 'cancelled' && st != 'completed' && st != 'rejected' && st != 'seated') {
             final resvDt = DateTime.tryParse((r['reservation_time'] ?? '').toString())?.toLocal();
             if (resvDt != null && resvDt.year == now.year && resvDt.month == now.month && resvDt.day == now.day) {
               eventsTodayCount++;
@@ -1047,7 +1047,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
             if (id.isNotEmpty) _seenReservationIds.add(id);
 
             final st = (r['status'] ?? '').toString().toLowerCase();
-            if (st == 'cancelled' || st == 'completed' || st == 'rejected') continue;
+            if (st == 'cancelled' || st == 'completed' || st == 'rejected' || st == 'seated') continue;
             final dt = DateTime.tryParse((r['reservation_time'] ?? '').toString())?.toLocal();
             if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
               todayEvents.add(r);
@@ -5486,7 +5486,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         ),
       },
       {
-        'category': 'Retail & POS',
+        'category': 'Inventory & Warehouse',
         'icon': Icons.storefront_rounded,
         'label': 'B2B Wholesale Marketplace',
         'permission': 'PURCHASE_ORDER',
@@ -5500,7 +5500,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         ),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.forum_rounded,
         'label': 'Merchant Community & Chat',
         'subLabel': 'Regional merchant channels & 1-on-1 private messaging',
@@ -5629,7 +5629,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SupplierReturnRefundScreen())),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.assignment_return_outlined,
         'label': 'Pending Refunds',
         'permission': 'PENDING_REFUNDS',
@@ -5750,7 +5750,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const UserManagementScreen())),
       },
       {
-        'category': _isHospitalityBusiness ? 'Masters & Departments' : 'Masters',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : (_isHospitalityBusiness ? 'Masters & Departments' : 'Masters'),
         'icon': Icons.stars_outlined,
         'label': 'Loyalty Program',
         'permission': 'LOYALTY_PROGRAM',
@@ -6020,7 +6020,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecurringExpensesScreen())),
       },
       {
-        'category': 'Finance & Expenses',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Finance & Expenses',
         'icon': Icons.local_shipping_outlined,
         'label': 'Delivery Challans',
         'permission': 'DELIVERY_CHALLANS',
@@ -6162,7 +6162,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SchemeAnalysisScreen())),
       },
       {
-        'category': 'Reports',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Reports',
         'icon': Icons.workspace_premium_outlined,
         'label': 'Loyalty Report',
         'permission': 'LOYALTY_REPORT',
@@ -6176,7 +6176,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreAnalysisScreen())),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.confirmation_number_outlined,
         'label': 'Lucky Draw Campaigns',
         'permission': 'LUCKY_DRAW',
@@ -6707,7 +6707,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SaleScreen())),
       },
       {
-        'category': 'Retail & POS',
+        'category': 'Inventory & Warehouse',
         'icon': Icons.storefront_rounded,
         'label': 'B2B Wholesale Marketplace',
         'subLabel': 'Browse verified vendors, order commodities at wholesale rates & auto-generate PO',

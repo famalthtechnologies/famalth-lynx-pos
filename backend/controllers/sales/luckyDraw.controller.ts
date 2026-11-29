@@ -227,8 +227,6 @@ exports.drawWinner = async (req, res) => {
             winner_voucher_id: winner.id
         }, { transaction: t });
 
-        await t.commit();
-
         let address = '';
         if (winner.sale_id) {
             const sale = await req.propertyDb.models.sales_headers.findByPk(winner.sale_id, { transaction: t });
@@ -243,6 +241,8 @@ exports.drawWinner = async (req, res) => {
             if (latestSale) address = latestSale.customer_address || '';
         }
 
+        await t.commit();
+
         res.json({
             success: true,
             data: {
@@ -253,7 +253,7 @@ exports.drawWinner = async (req, res) => {
             }
         });
     } catch (error) {
-        await t.rollback();
+        if (!(t as any).finished) await t.rollback();
         res.status(500).json({ success: false, error: error.message });
     }
 };
@@ -302,7 +302,7 @@ exports.completeCampaign = async (req, res) => {
             }
         });
     } catch (error) {
-        await t.rollback();
+        if (!(t as any).finished) await t.rollback();
         res.status(500).json({ success: false, error: error.message });
     }
 };
@@ -497,7 +497,7 @@ exports.stopCampaign = async (req, res) => {
             }
         });
     } catch (error) {
-        await t.rollback();
+        if (!(t as any).finished) await t.rollback();
         res.status(500).json({ success: false, error: error.message });
     }
 };

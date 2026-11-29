@@ -422,31 +422,45 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                 );
               }).toList(),
               onChanged: (v) async {
-                final request = await requestCtrl.getById(v!);
+                if (v == null) return;
+                final request = await requestCtrl.getById(v);
                 setState(() {
                   _selectedRequestId = v;
 
-                  _selectedDepartment = ctrl.departments.firstWhere(
-                    (d) => d.locationName == request['department'],
-                  );
+                  final reqDept = (request['department'] ?? '').toString().trim().toLowerCase();
+                  if (reqDept.isNotEmpty) {
+                    final matchedDept = ctrl.departments.cast<dynamic>().firstWhere(
+                      (d) => d.locationName.toString().trim().toLowerCase() == reqDept,
+                      orElse: () => null,
+                    );
+                    if (matchedDept != null) {
+                      _selectedDepartment = matchedDept;
+                    }
+                  }
 
                   _items.clear();
 
-                  for (var i in request['items']) {
-                    if ((i['line_status'] ?? 'OPEN').toString() != 'OPEN') {
+                  final reqItems = (request['items'] as List?) ?? [];
+                  for (var i in reqItems) {
+                    final lineStatus = (i['line_status'] ?? 'OPEN').toString().trim().toUpperCase();
+                    if (lineStatus.isNotEmpty && lineStatus != 'OPEN' && lineStatus != 'PENDING') {
                       continue;
                     }
                     final itemTax = (double.tryParse(i['tax']?.toString() ?? '') ?? 0) > 0
                         ? (double.tryParse(i['tax']?.toString() ?? '') ?? 0)
                         : (double.tryParse(i['item_master']?['tax_percent']?.toString() ?? '') ?? 0);
+                    final itemRate = double.tryParse(i['rate']?.toString() ?? '') ??
+                        double.tryParse(i['item_master']?['purchase_price']?.toString() ?? '') ??
+                        0.0;
+                    final itemQty = double.tryParse(i['qty']?.toString() ?? '') ?? 0.0;
                     _items.add(
                       IssueItem(
-                        itemId: i['item_id'],
-                        itemCode: i['item_code'],
-                        itemName: i['item_master']?['item_name'] ?? '',
-                        unit: i['item_master']?['unit'] ?? '',
-                        qty: double.parse(i['qty'].toString()),
-                        rate: double.parse(i['rate'].toString()),
+                        itemId: int.tryParse(i['item_id']?.toString() ?? '') ?? 0,
+                        itemCode: (i['item_code'] ?? i['item_master']?['item_code'] ?? '').toString(),
+                        itemName: (i['item_master']?['item_name'] ?? i['item_name'] ?? '').toString(),
+                        unit: (i['item_master']?['unit'] ?? i['unit'] ?? '').toString(),
+                        qty: itemQty,
+                        rate: itemRate,
                         tax: itemTax,
                         type: _issueType ?? '',
                         lineStatus: 'CLOSED',
@@ -454,9 +468,6 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                     );
                   }
                 });
-                _selectedRequestId == null
-                    ? (dept) => setState(() => _selectedDepartment = dept)
-                    : null;
 
                 _itemCodeFocus.requestFocus(); // Move to Item Code
               },
@@ -762,6 +773,7 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                     DataColumn(label: Text('Unit')),
                     DataColumn(label: Text('Qty')),
                     DataColumn(label: Text('Rate')),
+                    DataColumn(label: Text('Tax %')),
                     DataColumn(label: Text('Amount')),
                     DataColumn(label: Text('Code')),
                     DataColumn(label: Text('Status')),
@@ -784,6 +796,7 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                         DataCell(Text(r.unit)),
                         DataCell(Text(r.qty.toString())),
                         DataCell(Text(CurrencyService.format(r.rate))),
+                        DataCell(Text('${r.tax.toStringAsFixed(2)}%')),
                         DataCell(Text(CurrencyService.format(r.amount))),
                         DataCell(Text(r.itemCode)),
                         DataCell(

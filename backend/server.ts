@@ -738,6 +738,9 @@ if (isCloudMode) {
         const { startMonthlyStockClosingJob } = require('./jobs/monthlyStockClosingJob');
         startMonthlyStockClosingJob(propertyDb);
 
+        const { startPayrollSchedulerJob } = require('./jobs/payrollSchedulerJob');
+        startPayrollSchedulerJob(propertyDb);
+
         // Auto-sync client properties to Master Control Plane
         await syncClientsJsonToMaster(propertyDb);
 

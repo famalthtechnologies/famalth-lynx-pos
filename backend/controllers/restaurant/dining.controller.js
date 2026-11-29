@@ -1402,10 +1402,11 @@ const diningAiAssistant = async (req, res) => {
             });
         }
         // Load active menu items for this outlet
-        const menuRows = await propertyDb.query(`SELECT id, item_name, COALESCE(retail_sale_price, rate, mrp, 0) AS price, category, description
-             FROM item_master
-             WHERE outlet_id = :outlet_id AND COALESCE(is_active, true) = true
-             ORDER BY item_name ASC
+        const menuRows = await propertyDb.query(`SELECT im.id, im.item_name, COALESCE(im.retail_sale_price, im.rate, im.mrp, 0) AS price, g.group_name AS category
+             FROM item_master im
+             LEFT JOIN groups g ON g.id = im.group_id
+             WHERE im.outlet_id = :outlet_id AND COALESCE(im.is_active, true) = true
+             ORDER BY im.item_name ASC
              LIMIT 120`, { replacements: { outlet_id }, type: propertyDb.QueryTypes.SELECT });
         // Load customer's favorite / past ordered dishes if phone or email is available
         let favoriteDishes = [];

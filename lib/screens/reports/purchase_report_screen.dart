@@ -323,6 +323,8 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _chip('Total Orders', ctrl.totalOrders.toDouble(), Colors.blue),
+            if (ctrl.totalGst > 0)
+              _chip('Total GST', ctrl.totalGst, Colors.orange.shade800),
             _chip('Total Round Off', ctrl.totalRoundOff, Colors.purple),
             _chip('Total Amount', ctrl.totalAmount, Colors.green),
           ],
@@ -349,8 +351,9 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                 DataColumn(label: Text('Date')),
                 DataColumn(label: Text('Supplier')),
                 DataColumn(label: Text('Status')),
+                DataColumn(label: Text('GST Amt')),
                 DataColumn(label: Text('Round Off')),
-                DataColumn(label: Text('Total')),
+                DataColumn(label: Text('Total (After GST)')),
                 DataColumn(label: Text('Actions')),
               ],
               rows: ctrl.list.map((po) {
@@ -359,6 +362,7 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                   DataCell(Text(DateFormat('dd-MMM-yyyy').format(po.poDate))),
                   DataCell(Text(po.supplierName)),
                   DataCell(Text(po.status)),
+                  DataCell(Text(CurrencyService.format(po.gstAmount))),
                   DataCell(Text(
                     '${po.roundOffAmount >= 0 ? '+' : ''}${CurrencyService.format(po.roundOffAmount)}',
                     style: TextStyle(
@@ -445,7 +449,8 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                           DataColumn(label: Text('Qty')),
                           DataColumn(label: Text('Rate')),
                           DataColumn(label: Text('Tax %')),
-                          DataColumn(label: Text('Amount')),
+                          DataColumn(label: Text('GST Amt')),
+                          DataColumn(label: Text('After GST')),
                         ],
                         rows: items.map((item) {
                           final name = (item['item_name'] ?? '').toString();
@@ -454,7 +459,10 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                           final qty = double.tryParse(item['qty']?.toString() ?? '') ?? 0;
                           final rate = double.tryParse(item['rate']?.toString() ?? '') ?? 0;
                           final tax = double.tryParse(item['tax']?.toString() ?? '') ?? 0;
-                          final amount = double.tryParse(item['amount']?.toString() ?? '') ?? 0;
+                          final baseAmt = qty * rate;
+                          final gstAmt = (baseAmt * tax) / 100.0;
+                          final parsedAmt = double.tryParse(item['amount']?.toString() ?? '') ?? 0;
+                          final afterGst = parsedAmt > 0 ? parsedAmt : (baseAmt + gstAmt);
 
                           return DataRow(
                             cells: [
@@ -463,8 +471,9 @@ class _PurchaseReportScreenState extends State<PurchaseReportScreen> {
                               DataCell(Text(unit)),
                               DataCell(Text(qty.toString())),
                               DataCell(Text(CurrencyService.format(rate))),
-                              DataCell(Text(CurrencyService.format(tax))),
-                              DataCell(Text(CurrencyService.format(amount))),
+                              DataCell(Text('${tax.toStringAsFixed(2)}%')),
+                              DataCell(Text(CurrencyService.format(gstAmt))),
+                              DataCell(Text(CurrencyService.format(afterGst), style: const TextStyle(fontWeight: FontWeight.bold))),
                             ],
                           );
                         }).toList(),

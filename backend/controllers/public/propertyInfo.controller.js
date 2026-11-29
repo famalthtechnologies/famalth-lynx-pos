@@ -226,26 +226,42 @@ exports.savePropertyInfo = async (req, res) => {
                 if (payload.upi_id !== undefined) {
                     sysUpdates.merchant_upi_id = String(payload.upi_id).trim();
                 }
+                if (req.body.outlet_module !== undefined || req.body.business_type !== undefined) {
+                    const resolvedMod = resolveBusinessModule(req.body.outlet_module || '', req.body.business_type || '');
+                    const hasInv = typeof require('../../utils/moduleHelper').hasInventory === 'function'
+                        ? require('../../utils/moduleHelper').hasInventory(resolvedMod)
+                        : false;
+                    sysUpdates.allow_negative_stock = !hasInv;
+                }
                 await sysSettings.update(sysUpdates, { transaction: t }).catch((e) => {
                     console.warn("Could not sync UPI to system_settings:", e.message);
                 });
             }
         }
-        await upsertClient({
-            outlet_id: req.user.outlet_id,
-            outlet_code: req.user.outlet_code || req.body.outlet_code || "",
-            property_name: req.body.property_name,
-            db_name: loadConfig().db_database,
-            machine_id: require("os").hostname(),
-            created_at: oldData?.created_at || new Date().toISOString(),
-            expiry_date: oldData?.expiry_date || "",
-            status: "ACTIVE",
-            contact_email: req.body.email || "",
-            contact_phone: req.body.mobile || "",
-            tax_id: req.body.gst_no || req.body.pan_no || "",
-            pin: req.body.recovery_pin || ""
-        });
         await t.commit();
+        // Sync to Google Sheets/Drive with a strict 30s timeout; never block or fail DB save
+        try {
+            await Promise.race([
+                upsertClient({
+                    outlet_id: req.user.outlet_id,
+                    outlet_code: req.user.outlet_code || req.body.outlet_code || "",
+                    property_name: req.body.property_name,
+                    db_name: loadConfig().db_database,
+                    machine_id: require("os").hostname(),
+                    created_at: oldData?.created_at || new Date().toISOString(),
+                    expiry_date: oldData?.expiry_date || "",
+                    status: "ACTIVE",
+                    contact_email: req.body.email || "",
+                    contact_phone: req.body.mobile || "",
+                    tax_id: req.body.gst_no || req.body.pan_no || "",
+                    pin: req.body.recovery_pin || ""
+                }),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Google sync 30s timeout')), 30000))
+            ]);
+        }
+        catch (syncErr) {
+            console.warn('[PROPERTY_INFO] External sync skipped/timed out (saved in DB):', syncErr?.message || syncErr);
+        }
         res.json({ success: true, message: 'Property information saved' });
     }
     catch (err) {
