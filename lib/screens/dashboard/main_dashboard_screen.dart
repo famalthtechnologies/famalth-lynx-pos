@@ -282,6 +282,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   static final Set<String> _dismissedTodayEventDates = {};
   bool _hasShownTodayEventAlert = false;
   bool _isReservationAlertOpen = false;
+  int _todayBookingsMadeCount = 0;
+  int _todayEventsAndReservedCount = 0;
   String currentVersion = "";
   final InventoryDashboardController dashboardCtrl =
       InventoryDashboardController();
@@ -1001,6 +1003,30 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
       if (res['success'] == true && res['data'] is List) {
         final List<dynamic> list = res['data'];
         final now = DateTime.now();
+
+        int bookingsMadeToday = 0;
+        int eventsTodayCount = 0;
+        for (final raw in list) {
+          if (raw is! Map) continue;
+          final r = Map<String, dynamic>.from(raw);
+          final createdDt = DateTime.tryParse((r['created_at'] ?? '').toString())?.toLocal();
+          if (createdDt != null && createdDt.year == now.year && createdDt.month == now.month && createdDt.day == now.day) {
+            bookingsMadeToday++;
+          }
+          final st = (r['status'] ?? '').toString().toLowerCase();
+          if (st != 'cancelled' && st != 'completed' && st != 'rejected') {
+            final resvDt = DateTime.tryParse((r['reservation_time'] ?? '').toString())?.toLocal();
+            if (resvDt != null && resvDt.year == now.year && resvDt.month == now.month && resvDt.day == now.day) {
+              eventsTodayCount++;
+            }
+          }
+        }
+        if (mounted && (_todayBookingsMadeCount != bookingsMadeToday || _todayEventsAndReservedCount != eventsTodayCount)) {
+          setState(() {
+            _todayBookingsMadeCount = bookingsMadeToday;
+            _todayEventsAndReservedCount = eventsTodayCount;
+          });
+        }
 
         if (!_hasInitializedReservations) {
           final List<Map<String, dynamic>> todayEvents = [];
@@ -3854,6 +3880,32 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
               Icons.account_balance_outlined,
               const Color(0xFFE11D48),
             ),
+            if (ModuleCapability.hasRestaurant(_businessModule)) ...[
+              _statCard(
+                'Today Bookings Made',
+                '$_todayBookingsMadeCount',
+                Icons.book_online_outlined,
+                const Color(0xFF0284C7),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                  );
+                },
+              ),
+              _statCard(
+                'Today Events / Reserved',
+                '$_todayEventsAndReservedCount',
+                Icons.celebration_outlined,
+                const Color(0xFF7C3AED),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                  );
+                },
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
