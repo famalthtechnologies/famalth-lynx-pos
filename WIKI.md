@@ -156,7 +156,8 @@ sequenceDiagram
 
 ### Core Architecture Reference Documents:
 - 📋 **[Master Feature & Documentation Coverage Matrix](./Docs/Feature-Coverage-Checklist.md)**: Comprehensive 100% audit of all 85+ screens and 38 backend routes.
-- 📜 **[System Architecture Upgrades & Changelog (Sept-Oct 2026)](./Docs/System-Architecture-And-Changelog.md)**: Technical timeline of major refactors, cloud migrations, and optimizations.
+- 📜 **[System Architecture Upgrades & Changelog (Sept-Nov 2026)](./Docs/System-Architecture-And-Changelog.md)**: Technical timeline of major refactors, cloud migrations, and optimizations.
+- 🐛 **[Bug Fixes & Resolutions Changelog (Month-Wise)](./Docs/Bug-Fixes-And-Resolutions-Changelog.md)**: Chronological month-by-month record of resolved bugs, concurrency fixes, and security patches.
 - 📡 **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)**: Complete parameter, header, and response schema definitions for all backend endpoints.
 - ⚡ **[Fast Login & Preloading Architecture Guide](./Docs/Developer-Guide-Fast-Login-And-Preloading.md)**: Parallel cache warming, asynchronous startup, and benchmark optimizations.
 - 👤 **[Staff PIN & Quick Login Architecture Guide](./Docs/Developer-Guide-Staff-PIN-And-Quick-Login.md)**: Multi-user PIN collision handling and outlet-scoped authentication.

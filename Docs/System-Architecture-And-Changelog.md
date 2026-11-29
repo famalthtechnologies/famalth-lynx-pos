@@ -531,6 +531,31 @@ graph TD
   * Salary components configured as `Fixed` now accept and display direct monthly flat currency amounts (`₹<amount> / month`) alongside `Percentage (%)` and `Formula` expressions.
   * Synchronized payroll calculation, office portal attendance checks, and delivery challan refinements across backend and Flutter clients.
 
+---
+
+### 43. ⏰ Automated Payroll Scheduler Engine (`payrollSchedulerJob.ts`) (Nov 2026)
+* **Scheduled Auto-Payroll Execution (`backend/jobs/payrollSchedulerJob.ts`)**:
+  * Runs daily at 09:05 AM server time (plus a 15-second post-startup check) via `node-cron`.
+  * Evaluates each active outlet's `outlet_settings.settings.pay_schedule` (`Last Day` or specific day of month, respecting `first_month`).
+  * Automatically invokes `hrmsCtrl.runPayroll` for the current `YYYY-MM` period when due, preventing duplicate runs via `hr_payroll_runs` checks.
+
+---
+
+### 44. 🍽️ Dining AI Chat / Voice Waiter & Reservation Dashboard Cards (Nov 2026)
+* **Dining AI Chat & Voice Waiter (`table_dining_screen.dart`, `dining.controller.ts`)**:
+  * Integrated conversational AI chat and voice waiter support directly into the contactless QR dining portal, powered by database-synced AI API keys (`propertyInfo.controller.ts`).
+* **Restaurant KPI & Reservation Banners (`main_dashboard_screen.dart`, `table_reservation_screen.dart`)**:
+  * Added restaurant-specific **Today Bookings**, **Today Events**, **Upcoming Bookings** cards, and **Today Reserved Tables** banner, plus improved reservation release workflows and color-coded reservation status reports.
+
+---
+
+### 45. 🏥 Clinic Slots, Prescription PDF & Operations Refinements (Nov 2026)
+* **Clinic OPD & Prescription Upgrades (`clinic_dashboard_screen.dart`, `clinic_prescription_pdf.dart`, `public_appointment_booking_screen.dart`)**:
+  * Enhanced appointment time-slot scheduling, public booking UI, and prescription vector PDF rendering.
+* **Inventory, Reports & Lucky Draw Refinements**:
+  * Synchronized `purchase_report_screen.dart`, `stock_out_report_screen.dart`, `cashier_handover_report_screen.dart`, `night_audit_screen.dart`, `lucky_draw_campaign_screen.dart`, and document modification screens (`receiving_modify.dart`, `request_modify.dart`) with updated backend controllers and `mcpErpTools.service.ts`.
+
+
 
 
 

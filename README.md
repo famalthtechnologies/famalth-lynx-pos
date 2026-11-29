@@ -164,6 +164,7 @@ Deploy the web application and backend seamlessly on [Render.com](https://render
 ### 🛠️ Developer & Technical Architecture Guides
 - 📋 **[Master Feature & Documentation Coverage Matrix](./Docs/Feature-Coverage-Checklist.md)** - 100% verified UI & backend feature audit
 - 📜 **[System Architecture Upgrades & Changelog (Sept-Nov 2026)](./Docs/System-Architecture-And-Changelog.md)** - Architectural evolution timeline & core invariants
+- 🐛 **[Bug Fixes & Resolutions Changelog (Month-Wise)](./Docs/Bug-Fixes-And-Resolutions-Changelog.md)** - Chronological month-by-month record of resolved bugs, concurrency fixes & security patches
 - 📡 **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)** - Comprehensive specification of all 51 backend route modules
 - 🌐 **[Model Context Protocol (MCP) & AI Gateway Architecture](./Docs/Developer-Guide-Model-Context-Protocol-And-AI-Gateway.md)** - SSE/JSON-RPC transports, dynamic ChatGPT Action OpenAPI 3.0 spec, Gemini function calling & OAuth 2.0 PKCE
 - 🧾 **[Tax Compliance, Employee Portal & Driver Fleet Architecture](./Docs/Developer-Guide-Tax-Compliance-And-Office-Portal.md)** - GSTR-1/3B engine, ITR statement mapping, Haversine GPS geofencing & driver OTP
