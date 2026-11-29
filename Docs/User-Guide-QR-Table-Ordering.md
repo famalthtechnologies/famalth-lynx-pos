@@ -179,6 +179,8 @@ Floor staff manage QR orders smoothly through the updated **Captain Dashboard** 
 1. **Visual Notification**: When a QR order arrives, the table tile turns yellow and shows an **"Online / QR"** badge with the seat number.
 2. **Acceptance & Editing**: Waiters can open the table, add additional items, or modify preparation notes before printing the KOT.
 3. **Merged Billing**: When finalizing the bill in POS (`salescreen.dart`), the cashier can choose to bill by individual sub-table (`Bill 1`) or merge all seats into a single master invoice.
+4. **Dining AI Chat & Voice Waiter**: Guests can tap the AI Waiter button on `table_dining_screen.dart` to ask natural-language or voice questions about dishes, spice levels, allergens, or pairings (powered by the outlet's database-synced AI key).
+5. **Today Bookings, Upcoming Bookings & Reserved Tables**: Online guest reservations (`book-table`) appear directly on the Restaurant Dashboard's **Today Bookings**, **Today Events**, **Upcoming Bookings** cards, and **Today Reserved Tables** banner.
 
 ---
 
