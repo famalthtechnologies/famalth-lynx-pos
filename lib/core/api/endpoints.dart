@@ -288,6 +288,8 @@ class ApiEndpoints {
   static const String publicDiningCallWaiter = '/api/public/dining/call-waiter';
   static const String publicDiningPayBill = '/api/public/dining/pay-bill';
   static const String publicDiningBillDetails = '/api/public/dining/bill-details';
+  static const String publicDiningAiAssistant = '/api/public/dining/ai-assistant';
+  static const String lynxAssistSettings = '/api/v1/ai/settings';
   static const String diningWaiterCalls = '/api/restaurant/dining/waiter-calls';
   static const String resolveWaiterCall = '/api/restaurant/dining/resolve-waiter-call';
 

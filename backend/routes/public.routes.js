@@ -88,6 +88,7 @@ router.post('/dining/place-order', diningCtrl.placeCustomerDiningOrder);
 router.post('/dining/pay-bill', diningCtrl.payCustomerDiningBill);
 router.post('/dining/call-waiter', diningCtrl.callTableWaiter);
 router.post('/dining/book-table', diningCtrl.bookTablePublic);
+router.post('/dining/ai-assistant', diningCtrl.diningAiAssistant);
 // Public Doctor Portal & Clinic Appointment System
 const clinicCtrl = require('../controllers/clinic/clinic.controller');
 router.get('/clinic/cities', clinicCtrl.getPublicDoctorCities);

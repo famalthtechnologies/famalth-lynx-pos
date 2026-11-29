@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/api/api_client.dart';
 import '../core/settings/local_preferences.dart';
 
 /// A theme-adaptive dialog prompting the user to enter their Gemini API Key.
@@ -127,6 +128,9 @@ class _GeminiApiKeyDialogState extends State<GeminiApiKeyDialog> {
 
     try {
       await LocalPreferences.setLynxAiApiKey(key);
+      try {
+        await ApiClient.post('/api/v1/ai/settings', {'ai_api_key': key}, silent: true);
+      } catch (_) {}
       widget.onKeySaved?.call(key);
 
       if (mounted) {

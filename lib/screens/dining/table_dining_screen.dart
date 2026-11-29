@@ -9,6 +9,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../core/config/app_config.dart';
 import '../../core/currency/currency_service.dart';
+import '../../utils/web_voice_helper.dart';
 import '../../widgets/app_setup_qr_dialog.dart';
 import '../dashboard/server_config_screen.dart';
 import 'dining_splash_screen.dart';
@@ -1686,6 +1687,19 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
+      floatingActionButton: (_restaurantData?['has_ai_assistant'] == true)
+          ? Padding(
+              padding: EdgeInsets.only(bottom: (_cart.isNotEmpty && _currentMainTab == 0) ? 72 : 0),
+              child: FloatingActionButton.extended(
+                heroTag: 'dining_ai_fab',
+                backgroundColor: const Color(0xFF4F46E5),
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.auto_awesome),
+                label: const Text('Ask AI', style: TextStyle(fontWeight: FontWeight.bold)),
+                onPressed: _openAiDiningAssistantModal,
+              ),
+            )
+          : null,
       body: SafeArea(
         child: Stack(
           children: [
@@ -1730,6 +1744,290 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _openAiDiningAssistantModal() {
+    final msgCtrl = TextEditingController();
+    final List<Map<String, dynamic>> messages = [
+      {
+        'role': 'assistant',
+        'text': 'Hi! Ask me about today\'s menu, get recommendations based on your favorites, or say/type items to add to your order.',
+        'items': <Map<String, dynamic>>[],
+      }
+    ];
+    bool isSending = false;
+    bool isListening = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          Future<void> sendMessage(String text) async {
+            final q = text.trim();
+            if (q.isEmpty || isSending) return;
+            msgCtrl.clear();
+            setSheetState(() {
+              messages.add({'role': 'user', 'text': q, 'items': <Map<String, dynamic>>[]});
+              isSending = true;
+            });
+
+            try {
+              final serverBase = AppConfig.baseUrl.isNotEmpty
+                  ? AppConfig.baseUrl
+                  : (ApiClient.baseUrl.isNotEmpty ? ApiClient.baseUrl : 'http://localhost:5000');
+              final res = await http.post(
+                Uri.parse('$serverBase${ApiEndpoints.publicDiningAiAssistant}'),
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'table_id': _selectedTableId,
+                  'message': q,
+                  'customer_name': _customerProfile?['customer_name'] ?? _customerProfile?['name'] ?? _customerProfile?['full_name'],
+                  'customer_phone': _customerProfile?['customer_phone'] ?? _customerProfile?['phone'] ?? _customerProfile?['mobile'],
+                  'customer_email': _customerProfile?['customer_email'] ?? _customerProfile?['email'],
+                  'history': messages.map((m) => {'role': m['role'], 'text': m['text']}).toList(),
+                }),
+              );
+              final decoded = jsonDecode(res.body);
+              if (decoded['success'] == true && decoded['data'] != null) {
+                final data = decoded['data'];
+                final reply = (data['reply'] ?? 'Here you go!').toString();
+                final List<Map<String, dynamic>> suggested = (data['suggested_items'] is List)
+                    ? (data['suggested_items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+                    : [];
+                final bool autoAdd = data['auto_add_to_cart'] == true;
+                final bool placeNow = data['place_order_now'] == true;
+
+                if (autoAdd && suggested.isNotEmpty) {
+                  for (final s in suggested) {
+                    final sid = int.tryParse('${s['item_id']}');
+                    final qty = int.tryParse('${s['qty'] ?? 1}') ?? 1;
+                    final match = _allItems.firstWhere((it) => int.tryParse('${it['id']}') == sid, orElse: () => null);
+                    if (match != null) {
+                      for (int i = 0; i < qty; i++) {
+                        _addItemToCart(match);
+                      }
+                    }
+                  }
+                }
+
+                setSheetState(() {
+                  messages.add({'role': 'assistant', 'text': reply, 'items': suggested});
+                  isSending = false;
+                });
+
+                if (placeNow && _cart.isNotEmpty && mounted) {
+                  Navigator.pop(sheetCtx);
+                  _processOrderPlacement();
+                }
+              } else {
+                setSheetState(() {
+                  messages.add({
+                    'role': 'assistant',
+                    'text': decoded['message']?.toString() ?? 'Could not reach AI Waiter right now.',
+                    'items': <Map<String, dynamic>>[],
+                  });
+                  isSending = false;
+                });
+              }
+            } catch (e) {
+              setSheetState(() {
+                messages.add({'role': 'assistant', 'text': 'Error: $e', 'items': <Map<String, dynamic>>[]});
+                isSending = false;
+              });
+            }
+          }
+
+          void toggleVoice() {
+            if (isListening) {
+              WebVoiceHelper.stopListening();
+              setSheetState(() => isListening = false);
+              return;
+            }
+            if (!WebVoiceHelper.isSupported) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Voice ordering works in supported Web browsers (Chrome / Edge / Safari).')),
+              );
+              return;
+            }
+            setSheetState(() => isListening = true);
+            WebVoiceHelper.startListening(
+              onResult: (transcript) {
+                setSheetState(() => isListening = false);
+                sendMessage(transcript);
+              },
+              onError: (err) {
+                setSheetState(() => isListening = false);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $err')));
+              },
+              onDone: () {
+                if (sheetCtx.mounted) setSheetState(() => isListening = false);
+              },
+            );
+          }
+
+          final quickPrompts = [
+            "What's on the menu?",
+            'Suggest based on my favorites',
+            'Popular dishes',
+          ];
+
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.78,
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF4F46E5),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, color: Colors.white, size: 22),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('AI Dining Waiter', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                            Text('Chat or speak to browse menu & order', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white),
+                        onPressed: () {
+                          WebVoiceHelper.stopListening();
+                          Navigator.pop(sheetCtx);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: quickPrompts.map((p) => Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          label: Text(p, style: const TextStyle(fontSize: 11.5)),
+                          onPressed: () => sendMessage(p),
+                        ),
+                      )).toList(),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: messages.length,
+                    itemBuilder: (_, idx) {
+                      final m = messages[idx];
+                      final isUser = m['role'] == 'user';
+                      final items = (m['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+                      return Align(
+                        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                          decoration: BoxDecoration(
+                            color: isUser ? const Color(0xFF4F46E5) : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (m['text'] ?? '').toString(),
+                                style: TextStyle(color: isUser ? Colors.white : const Color(0xFF0F172A), fontSize: 13),
+                              ),
+                              if (items.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: items.map((it) {
+                                    return ActionChip(
+                                      avatar: const Icon(Icons.add_shopping_cart, size: 14, color: Color(0xFF4F46E5)),
+                                      label: Text(
+                                        '+ ${it['qty']}x ${it['item_name']} (${_getEffectiveCurrency()}${(double.tryParse('${it['rate'] ?? 0}') ?? 0).toStringAsFixed(0)})',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                      onPressed: () {
+                                        final sid = int.tryParse('${it['item_id']}');
+                                        final qty = int.tryParse('${it['qty'] ?? 1}') ?? 1;
+                                        final match = _allItems.firstWhere((x) => int.tryParse('${x['id']}') == sid, orElse: () => null);
+                                        if (match != null) {
+                                          for (int i = 0; i < qty; i++) {
+                                            _addItemToCart(match);
+                                          }
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Added ${qty}x ${it['item_name']} to cart')),
+                                          );
+                                        }
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (isSending) const LinearProgressIndicator(minHeight: 2),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, MediaQuery.of(sheetCtx).viewInsets.bottom + 12),
+                  child: Row(
+                    children: [
+                      IconButton.filledTonal(
+                        onPressed: toggleVoice,
+                        style: IconButton.styleFrom(
+                          backgroundColor: isListening ? Colors.red.shade100 : const Color(0xFFEEF2FF),
+                          foregroundColor: isListening ? Colors.red : const Color(0xFF4F46E5),
+                        ),
+                        icon: Icon(isListening ? Icons.mic : Icons.mic_none_rounded),
+                        tooltip: isListening ? 'Listening... tap to stop' : 'Speak your order',
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: msgCtrl,
+                          decoration: InputDecoration(
+                            hintText: isListening ? 'Listening...' : 'Ask menu or say "Order 2 Butter Naan"...',
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          ),
+                          onSubmitted: sendMessage,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        onPressed: isSending ? null : () => sendMessage(msgCtrl.text),
+                        style: IconButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

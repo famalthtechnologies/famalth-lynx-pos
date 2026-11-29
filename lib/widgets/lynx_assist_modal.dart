@@ -420,6 +420,14 @@ class _LynxAssistModalState extends State<LynxAssistModal> {
                 await LocalPreferences.setLynxAiModelName(modelCtrl.text.trim());
                 await LocalPreferences.setLynxAiBaseUrl(urlCtrl.text.trim());
                 await LocalPreferences.setLynxMaxRows(parsedMax);
+                try {
+                  await ApiClient.post('/api/v1/ai/settings', {
+                    'ai_provider': selectedProvider,
+                    'ai_api_key': apiKeyCtrl.text.trim(),
+                    'ai_model_name': modelCtrl.text.trim(),
+                    'ai_base_url': urlCtrl.text.trim(),
+                  }, silent: true);
+                } catch (_) {}
 
                 setState(() {
                   _aiProvider = selectedProvider;
