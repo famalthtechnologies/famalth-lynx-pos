@@ -275,7 +275,10 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
     final requireDept = await LocalPreferences.getRequireDepartmentForNonStockable();
     final machineId = await LocalPreferences.getMachineId();
     final userMap = await TokenStorage.getUser();
-    final rawMod = (userMap?['business_module'] ?? userMap?['outlet_module'] ?? '').toString().trim().toUpperCase();
+    final storedMod = await TokenStorage.getBusinessModule();
+    final rawMod = storedMod.isNotEmpty
+        ? storedMod
+        : (userMap?['business_module'] ?? userMap?['outlet_module'] ?? '').toString().trim().toUpperCase();
     final oType = (userMap?['outlet_type'] ?? '').toString().trim().toUpperCase();
     String mod = rawMod;
     if (mod.isEmpty) {

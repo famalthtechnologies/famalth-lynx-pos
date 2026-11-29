@@ -399,7 +399,7 @@ exports.getEmployees = async (req, res) => {
             : {};
         const where = { ...outletFilter };
         if (status)
-            where.status = status;
+            where.status = { [Op.iLike]: String(status).trim() };
         if (designation_id)
             where.designation_id = designation_id;
         if (department_id)
@@ -467,23 +467,20 @@ exports.getNextEmployeeCode = async (req, res) => {
     try {
         const { hr_employees } = req.propertyDb.models;
         const allEmps = await hr_employees.findAll({
-            where: {
-                outlet_id: req.user.outlet_id,
-                employee_code: { [Op.like]: 'EMP-%' }
-            },
+            where: { outlet_id: req.user.outlet_id },
             attributes: ['employee_code']
         });
         let maxNum = 0;
         for (const e of allEmps) {
-            const match = e.employee_code.match(/EMP-(\d+)/i);
+            const match = (e.employee_code || '').toString().match(/EMP-?(\d+)/i);
             if (match) {
-                const num = parseInt(match[1]);
+                const num = parseInt(match[1], 10);
                 if (num > maxNum) {
                     maxNum = num;
                 }
             }
         }
-        const nextCode = `EMP-${String(maxNum + 1).padStart(4, '0')}`;
+        const nextCode = `EMP${String(maxNum + 1).padStart(3, '0')}`;
         return res.json({ success: true, code: nextCode });
     }
     catch (err) {
@@ -505,23 +502,20 @@ exports.createEmployee = async (req, res) => {
         let empCode = employeeData.employee_code;
         if (!empCode || empCode.trim() === '') {
             const allEmps = await hr_employees.findAll({
-                where: {
-                    outlet_id: req.user.outlet_id,
-                    employee_code: { [Op.like]: 'EMP-%' }
-                },
+                where: { outlet_id: req.user.outlet_id },
                 attributes: ['employee_code']
             });
             let maxNum = 0;
             for (const e of allEmps) {
-                const match = e.employee_code.match(/EMP-(\d+)/i);
+                const match = (e.employee_code || '').toString().match(/EMP-?(\d+)/i);
                 if (match) {
-                    const num = parseInt(match[1]);
+                    const num = parseInt(match[1], 10);
                     if (num > maxNum) {
                         maxNum = num;
                     }
                 }
             }
-            empCode = `EMP-${String(maxNum + 1).padStart(4, '0')}`;
+            empCode = `EMP${String(maxNum + 1).padStart(3, '0')}`;
         }
         else {
             empCode = empCode.trim();
@@ -1215,16 +1209,23 @@ exports.applyLeave = async (req, res) => {
         });
         const alloc = parseFloat(balance?.allocated_quota ?? balance?.total_quota ?? 0);
         const used = parseFloat(balance?.used_quota ?? 0);
-        if (!balance || (alloc - used) < total_days) {
-            return res.status(400).json({ success: false, message: `Insufficient leave balance. Available: ${Math.max(0, alloc - used)} day(s), Requested: ${total_days} day(s)` });
+        const available = Math.max(0, alloc - used);
+        const paidDays = Math.min(total_days, available);
+        const unpaidDays = Math.max(0, total_days - paidDays);
+        let finalReason = (reason || '').toString().trim();
+        if (unpaidDays > 0 && !finalReason.includes('[Split:')) {
+            finalReason = `${finalReason} [Split: ${paidDays} Paid + ${unpaidDays} Unpaid/LOP]`.trim();
         }
         const application = await hr_leave_applications.create({
-            employee_id, leave_type_id, start_date, end_date, total_days, reason,
+            employee_id, leave_type_id, start_date, end_date, total_days, reason: finalReason,
             status: 'Pending',
             outlet_id: outlet_id,
             created_by: req.user?.id || employee_id
         });
-        return res.json({ success: true, data: application, message: 'Leave application submitted successfully for approval' });
+        const msg = unpaidDays > 0
+            ? `Leave request submitted (${paidDays} Paid + ${unpaidDays} Unpaid LOP)`
+            : 'Leave application submitted successfully for approval';
+        return res.json({ success: true, data: application, message: msg });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -1261,9 +1262,14 @@ exports.approveLeave = async (req, res) => {
         });
         // Balance handled accurately by recalculateLeaveBalances below
         const isPaid = app.leaveType ? app.leaveType.is_paid : true;
-        const leaveStatus = isPaid ? 'Leave' : 'Unpaid Leave';
+        const alloc = parseFloat(balance?.allocated_quota ?? balance?.total_quota ?? 0);
+        const used = parseFloat(balance?.used_quota ?? 0);
+        const availablePaid = isPaid ? Math.max(0, alloc - used) : 0;
         const end = moment(app.end_date);
+        let dayIndex = 0;
         for (let m = start.clone(); m.isSameOrBefore(end); m.add(1, 'days')) {
+            const leaveStatus = (isPaid && dayIndex < availablePaid) ? 'Leave' : 'Unpaid Leave';
+            dayIndex++;
             const dateStr = m.format('YYYY-MM-DD');
             let punch = await hr_attendance_punches.findOne({
                 where: {
@@ -1574,7 +1580,13 @@ exports.previewPayroll = async (req, res) => {
             for (let d = moment(calcStart); d.isSameOrBefore(calcEnd); d.add(1, 'days')) {
                 const dateStr = d.format('YYYY-MM-DD');
                 const punch = punches.find(p => p.punch_date === dateStr);
-                const isHoliday = holidays.some((h) => h.holiday_date === dateStr && (h.office_id == null || h.office_id === emp.office_id));
+                const punchStatusLower = (punch?.status || '').toString().trim().toLowerCase();
+                const isHolidayFromMaster = holidays.some((h) => {
+                    const hDate = String(h.holiday_date || '').slice(0, 10);
+                    const offMatch = h.office_id == null || Number(h.office_id) === 0 || Number(h.office_id) === Number(emp.office_id);
+                    return hDate === dateStr && offMatch;
+                });
+                const isHoliday = isHolidayFromMaster || punchStatusLower === 'holiday' || punchStatusLower === 'public holiday';
                 let isWeeklyOff = false;
                 const shift = emp.shift || {};
                 const weeklyOffs = shift.weekly_offs || ['Sunday'];
@@ -1666,7 +1678,10 @@ exports.previewPayroll = async (req, res) => {
             else if (calculationMethod === 'Working Days') {
                 divisor = Math.max(1, totalDaysInMonth - weekly_offs_count - holidays_count);
             }
-            const salary_days = present + (0.5 * half_day) + on_leave;
+            const hasVerifiedActivity = (present + (0.5 * half_day) + on_leave) > 0;
+            const salary_days = calculationMethod === 'Working Days'
+                ? (present + (0.5 * half_day) + on_leave)
+                : (hasVerifiedActivity ? (present + (0.5 * half_day) + on_leave + weekly_offs_count + holidays_count) : 0);
             const prorated_salary_days = Math.min(divisor, salary_days);
             const base = parseFloat(emp.base_salary) || 0;
             // Per-day salary rate based on full month divisor
@@ -1831,9 +1846,9 @@ exports.previewPayroll = async (req, res) => {
                     continue;
                 }
                 if (comp.type === 'Fixed') {
-                    const fixedAmt = parseFloat(comp.formula) || 0.0;
+                    const fixedAmt = parseFloat(String(comp.formula || '').replace(/[^0-9.]/g, '')) || 0.0;
                     if (fixedAmt > 0) {
-                        const val = salaryOverrideZero ? 0 : parseFloat(((fixedAmt / divisor) * prorated_salary_days).toFixed(2));
+                        const val = salaryOverrideZero ? 0 : parseFloat(fixedAmt.toFixed(2));
                         breakdown[comp.name] = val;
                         if (comp.nature === 'Earning')
                             extraEarnings += val;
@@ -2330,6 +2345,24 @@ exports.createHandover = async (req, res) => {
         const targetOutletId = req.outlet?.id || req.user?.outlet_id || req.body?.outlet_id || req.headers['x-outlet-id'];
         const targetCashierId = cashier_id ? parseInt(cashier_id, 10) : req.user.id;
         const dateStr = handover_date || new Date().toISOString().split('T')[0];
+        // Enforce: one user can close shift only once in 12 hours
+        if (hr_cashier_handovers && targetCashierId) {
+            const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
+            const recentHandover = await hr_cashier_handovers.findOne({
+                where: {
+                    cashier_id: targetCashierId,
+                    ...(targetOutletId ? { outlet_id: targetOutletId } : {}),
+                    created_at: { [Op.gte]: twelveHoursAgo },
+                },
+                order: [['created_at', 'DESC']],
+            });
+            if (recentHandover) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'You have already closed a shift within the last 12 hours. Only one shift close is allowed per user every 12 hours.',
+                });
+            }
+        }
         const startDate = new Date(`${dateStr}T00:00:00`);
         const endDate = new Date(`${dateStr}T23:59:59.999`);
         let expected_cash = 0;

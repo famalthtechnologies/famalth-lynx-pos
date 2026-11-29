@@ -5787,6 +5787,16 @@ COMMIT;
         ALTER TABLE table_reservations ADD COLUMN IF NOT EXISTS cancellation_reason TEXT;
       `);
     }
+  },
+  {
+    version: 141,
+    description: 'Add payment_mode to table_reservations and patient_address to clinic_appointments',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE table_reservations ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
+        ALTER TABLE clinic_appointments ADD COLUMN IF NOT EXISTS patient_address TEXT;
+      `);
+    }
   }
 ];
 

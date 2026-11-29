@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../../core/currency/currency_service.dart';
 import '../../core/printing/pos_invoice_printer.dart';
 import '../../models/common/property_info_model.dart';
 
@@ -76,6 +77,26 @@ class ClinicPrescriptionPdf {
     final List<Map<String, dynamic>> medicines = rawMeds is List
         ? rawMeds.map((m) => Map<String, dynamic>.from(m)).toList()
         : [];
+
+    final double rawFee = double.tryParse('${appointment['consultation_fee'] ?? 0}') ?? 0.0;
+    final double rawPaid = double.tryParse('${appointment['paid_amount'] ?? 0}') ?? 0.0;
+    final String payStatus = (appointment['payment_status'] ?? 'UNPAID').toString().toUpperCase();
+    final String payMode = (appointment['payment_mode'] ?? '').toString().trim();
+    final double consultationFee = rawFee > 0 ? rawFee : rawPaid;
+    final double paidConsultation = payStatus == 'PAID' ? (rawPaid > 0 ? rawPaid : consultationFee) : rawPaid;
+
+    double medicineBill = 0.0;
+    for (final m in medicines) {
+      final qty = double.tryParse('${m['qty'] ?? 1}') ?? 1.0;
+      final rate = double.tryParse('${m['unit_price'] ?? m['retail_sale_price'] ?? m['rate'] ?? m['price'] ?? 0}') ?? 0.0;
+      final lineTot = double.tryParse('${m['total'] ?? m['amount'] ?? 0}') ?? 0.0;
+      medicineBill += lineTot > 0 ? lineTot : (qty * rate);
+    }
+    if (medicineBill <= 0) {
+      medicineBill = double.tryParse('${appointment['medicine_bill'] ?? appointment['pharmacy_total'] ?? 0}') ?? 0.0;
+    }
+    final double totalBill = consultationFee + medicineBill;
+    final double totalPaid = paidConsultation + (appointment['pharmacy_paid'] == true ? medicineBill : 0.0);
 
     doc.addPage(
       pw.Page(
@@ -391,8 +412,8 @@ class ClinicPrescriptionPdf {
                 pw.SizedBox(height: 4),
                 pw.TableHelper.fromTextArray(
                   border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-                  headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
-                  headerDecoration: const pw.BoxDecoration(color: PdfColors.blue700),
+                  headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                  headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
                   headerHeight: 18,
                   cellHeight: 18,
                   cellStyle: const pw.TextStyle(fontSize: 8),
@@ -450,8 +471,8 @@ class ClinicPrescriptionPdf {
               else
                 pw.TableHelper.fromTextArray(
                   border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-                  headerStyle: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
-                  headerDecoration: const pw.BoxDecoration(color: PdfColors.blue800),
+                  headerStyle: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                  headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
                   headerHeight: 22,
                   cellHeight: 22,
                   cellStyle: const pw.TextStyle(fontSize: 9),
@@ -528,6 +549,58 @@ class ClinicPrescriptionPdf {
                 ),
 
               pw.Spacer(),
+
+              // 5.5 CONSULTATION FEE & PAYMENT / MEDICINE BILL SUMMARY
+              pw.Container(
+                width: double.infinity,
+                margin: const pw.EdgeInsets.only(bottom: 10),
+                padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.blueGrey50,
+                  borderRadius: pw.BorderRadius.circular(4),
+                  border: pw.Border.all(color: PdfColors.blueGrey200),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          'BILLING & PAYMENT SUMMARY',
+                          style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey800),
+                        ),
+                        pw.SizedBox(height: 3),
+                        pw.Text(
+                          'Consultation Fee: ${CurrencyService.code} ${consultationFee.toStringAsFixed(2)}  •  Status: $payStatus${payMode.isNotEmpty ? " ($payMode)" : ""}',
+                          style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
+                        ),
+                        pw.Text(
+                          'Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)}" : "Billed separately at Pharmacy"}',
+                          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+                        ),
+                      ],
+                    ),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      children: [
+                        pw.Text(
+                          'Fee Paid: ${CurrencyService.code} ${paidConsultation.toStringAsFixed(2)}',
+                          style: pw.TextStyle(
+                            fontSize: 9,
+                            fontWeight: pw.FontWeight.bold,
+                            color: paidConsultation > 0 ? PdfColors.green800 : PdfColors.orange800,
+                          ),
+                        ),
+                        pw.Text(
+                          'Total Bill: ${CurrencyService.code} ${totalBill.toStringAsFixed(2)}  |  Total Paid: ${CurrencyService.code} ${totalPaid.toStringAsFixed(2)}',
+                          style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
 
               // 6. DOCTOR SIGNATURE & FOOTER
               pw.Row(

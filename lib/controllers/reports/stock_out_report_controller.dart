@@ -12,6 +12,8 @@ class StockOutReportController extends ChangeNotifier {
   List<dynamic> data = []; // Filtered data
 
   double totalNet = 0;
+  double totalTax = 0;
+  double totalAfterTax = 0;
 
   DateTime fromDate = DateTimeService.instance.nowInTimeZone;
   DateTime toDate = DateTimeService.instance.nowInTimeZone;
@@ -57,16 +59,20 @@ class StockOutReportController extends ChangeNotifier {
   }
 
   void _calculateTotal(reportType) {
-    totalNet = data.fold(0.0, (sum, e) {
-      double amount = 0.0;
-      if (reportType == "summary") {
-        amount = double.tryParse(e['total_amount']?.toString() ?? "") ?? 0.0;
-      } else {
-        amount = double.tryParse(e['amount']?.toString() ?? "") ?? 0.0;
-      }
-
-      return sum + amount;
-    });
+    totalNet = 0.0;
+    totalTax = 0.0;
+    totalAfterTax = 0.0;
+    for (final e in data) {
+      final amount = reportType == "summary"
+          ? (double.tryParse(e['total_amount']?.toString() ?? "") ?? 0.0)
+          : (double.tryParse(e['amount']?.toString() ?? "") ?? 0.0);
+      final taxPct = double.tryParse(e['tax']?.toString() ?? "") ?? 0.0;
+      final taxAmt = double.tryParse(e['tax_amount']?.toString() ?? "") ?? (amount * taxPct / 100.0);
+      final afterTax = double.tryParse(e['total_after_tax']?.toString() ?? "") ?? (amount + taxAmt);
+      totalNet += amount;
+      totalTax += taxAmt;
+      totalAfterTax += afterTax;
+    }
   }
 
   List<String> get departments => originalData

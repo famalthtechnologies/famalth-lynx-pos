@@ -282,14 +282,16 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
           children: [
             _summaryChip(
                 'Total Records', ctrl.data.length.toDouble(), Colors.blue),
-            const SizedBox(width: 16),
-            _summaryChip('Total Net', ctrl.totalNet, Colors.green),
+            _summaryChip('Total Net', ctrl.totalNet, Colors.indigo),
+            _summaryChip('Total GST', ctrl.totalTax, Colors.orange.shade800),
+            _summaryChip('Total After GST', ctrl.totalAfterTax, Colors.green),
           ],
         ),
       ),
@@ -321,7 +323,10 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
         DataColumn(label: Text('Unit')),
         DataColumn(label: Text('Total Qty')),
         DataColumn(label: Text('Avg Rate')),
+        DataColumn(label: Text('GST %')),
+        DataColumn(label: Text('GST Amt')),
         DataColumn(label: Text('Net')),
+        DataColumn(label: Text('After GST')),
       ];
     }
 
@@ -331,7 +336,10 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
       DataColumn(label: Text('Unit')),
       DataColumn(label: Text('Qty')),
       DataColumn(label: Text('Rate')),
+      DataColumn(label: Text('GST %')),
+      DataColumn(label: Text('GST Amt')),
       DataColumn(label: Text('Net')),
+      DataColumn(label: Text('After GST')),
       DataColumn(label: Text('Department')),
     ];
   }
@@ -340,6 +348,9 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
     final qty = e['total_qty'] ?? e['qty'] ?? 0;
     final rate = double.tryParse((e['avg_rate'] ?? e['rate'] ?? 0).toString()) ?? 0.0;
     final amt = double.tryParse((e['total_amount'] ?? e['amount'] ?? e['net_amount'] ?? 0).toString()) ?? 0.0;
+    final taxPct = double.tryParse((e['tax'] ?? 0).toString()) ?? 0.0;
+    final taxAmt = double.tryParse((e['tax_amount'] ?? 0).toString()) ?? (amt * taxPct / 100.0);
+    final afterTax = double.tryParse((e['total_after_tax'] ?? 0).toString()) ?? (amt + taxAmt);
 
     return DataRow(
       color: WidgetStateProperty.all(
@@ -351,8 +362,11 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
               DataCell(Text(e['unit'] ?? '')),
               DataCell(Text(qty.toString())),
               DataCell(Text(rate.toStringAsFixed(2))),
+              DataCell(Text('${taxPct.toStringAsFixed(2)}%')),
+              DataCell(Text(taxAmt.toStringAsFixed(2))),
+              DataCell(Text(amt.toStringAsFixed(2))),
               DataCell(Text(
-                amt.toStringAsFixed(2),
+                afterTax.toStringAsFixed(2),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               )),
             ]
@@ -362,8 +376,11 @@ class _StockOutReportScreenState extends State<StockOutReportScreen> {
               DataCell(Text(e['unit'] ?? '')),
               DataCell(Text(qty.toString())),
               DataCell(Text(rate.toStringAsFixed(2))),
+              DataCell(Text('${taxPct.toStringAsFixed(2)}%')),
+              DataCell(Text(taxAmt.toStringAsFixed(2))),
+              DataCell(Text(amt.toStringAsFixed(2))),
               DataCell(Text(
-                amt.toStringAsFixed(2),
+                afterTax.toStringAsFixed(2),
                 style: const TextStyle(fontWeight: FontWeight.w600),
               )),
               DataCell(Text(e['department'] ?? '')),

@@ -600,13 +600,40 @@ export const mergeTables = async (req: Request, res: Response) => {
 export const listReservations = async (req: Request, res: Response) => {
     try {
         const outlet_id = (req as any).user?.outlet_id;
-        const reservations = await (req as any).propertyDb.models.table_reservations.findAll({
+        const models = (req as any).propertyDb.models;
+        const reservations = await models.table_reservations.findAll({
             where: { outlet_id },
             include: [
-                { model: (req as any).propertyDb.models.restaurant_tables, as: 'table', attributes: ['table_name'] }
+                { model: models.restaurant_tables, as: 'table', attributes: ['table_name'] }
             ],
             order: [['reservation_time', 'ASC']]
         });
+
+        // Auto-complete Pending/Confirmed reservations whose booked time slot(s) have ended
+        const nowMs = Date.now();
+        for (const r of reservations) {
+            const st = String(r.status || '').toLowerCase();
+            if (st === 'pending' || st === 'confirmed') {
+                const startDt = r.reservation_time ? new Date(r.reservation_time) : null;
+                if (startDt && !isNaN(startDt.getTime())) {
+                    const hrs = Math.max(1, Number(r.duration_hours || (Array.isArray(r.selected_slots) && r.selected_slots.length > 0 ? r.selected_slots.length : 1)));
+                    const endMs = startDt.getTime() + hrs * 60 * 60 * 1000;
+                    if (endMs < nowMs) {
+                        await r.update({ status: 'Completed' });
+                        const tIds: number[] = Array.isArray(r.table_ids) && r.table_ids.length > 0
+                            ? r.table_ids.map((tid: any) => Number(tid)).filter((tid: number) => tid > 0)
+                            : (r.table_id ? [Number(r.table_id)] : []);
+                        if (tIds.length > 0) {
+                            await models.restaurant_tables.update(
+                                { status: 'Available' },
+                                { where: { id: tIds, outlet_id, status: 'Reserved' } }
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         res.json({ success: true, data: reservations });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -672,12 +699,42 @@ export const createReservation = async (req: Request, res: Response) => {
             items_total: iTotal,
             booking_amount: bAmt,
             advance_paid: aPaid,
+            payment_mode: aPaid > 0 ? (req.body.payment_mode || 'CASH').toString().toUpperCase() : null,
             total_cost: tCost
         }, { transaction: t });
 
-        // Update all selected tables' status to Reserved
-        for (const tb of tables) {
-            await tb.update({ status: 'Reserved' }, { transaction: t });
+        // Record Advance Paid into Financial Cash Ledger on Booking Confirmation
+        if (aPaid > 0) {
+            try {
+                const { createLedgerEntry } = require('../../services/cashLedger.service');
+                const payMode = (req.body.payment_mode || reservation.payment_mode || 'CASH').toString().toUpperCase();
+                await createLedgerEntry({
+                    db: (req as any).propertyDb,
+                    outlet_id,
+                    txn_date: new Date(),
+                    transaction_type: 'RESERVATION_ADVANCE',
+                    reference_type: 'TABLE_RESERVATION',
+                    reference_id: reservation.id,
+                    reference_no: `RESV-${reservation.id}`,
+                    party_name: customer_name || 'Guest',
+                    payment_method: payMode,
+                    amount_in: aPaid,
+                    notes: `Table/Event Reservation Advance: ${resolvedNames} (${event_type || 'Dining'})`
+                });
+            } catch (ledgerErr) {
+                console.error('[RESERVATION ADVANCE LEDGER ERROR]', ledgerErr);
+            }
+        }
+
+        // Mark tables Reserved only if reservation is within the next 90 minutes (so future-day bookings don't block today's tables)
+        const resvMs = reservation_time ? new Date(reservation_time).getTime() : NaN;
+        const isImmediateSlot = !isNaN(resvMs) && Math.abs(resvMs - Date.now()) <= 90 * 60 * 1000;
+        if (isImmediateSlot) {
+            for (const tb of tables) {
+                if (tb.status === 'Available') {
+                    await tb.update({ status: 'Reserved' }, { transaction: t });
+                }
+            }
         }
 
         // Auto-add or update reservation customer details in customer database
@@ -744,6 +801,7 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
         });
         if (!reservation) throw new Error('Reservation not found');
 
+        const prevStatus = (reservation.status || '').toString();
         const updateFields: any = { status };
         const reasonStr = (cancellation_reason || remarks || '').toString().trim();
         if (status === 'Cancelled' && reasonStr) {
@@ -754,6 +812,30 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
 
         await reservation.update(updateFields, { transaction: t });
 
+        // On Reservation Cancellation, refund any Advance Paid as DEBIT in Financial Cash Ledger
+        const advPaid = Number(reservation.advance_paid || 0);
+        if (status === 'Cancelled' && prevStatus !== 'Cancelled' && advPaid > 0) {
+            try {
+                const { createLedgerEntry } = require('../../services/cashLedger.service');
+                const payMode = (req.body.payment_mode || reservation.payment_mode || 'CASH').toString().toUpperCase();
+                await createLedgerEntry({
+                    db: (req as any).propertyDb,
+                    outlet_id,
+                    txn_date: new Date(),
+                    transaction_type: 'RESERVATION_ADVANCE_REFUND',
+                    reference_type: 'TABLE_RESERVATION_REFUND',
+                    reference_id: reservation.id,
+                    reference_no: `RESV-REF-${reservation.id}`,
+                    party_name: reservation.customer_name || 'Guest',
+                    payment_method: payMode,
+                    amount_out: advPaid,
+                    notes: `Reservation Advance Refund (Cancelled): ${reservation.table_names || ''} - ${reasonStr || 'Cancelled'}`
+                });
+            } catch (ledgerErr) {
+                console.error('[RESERVATION REFUND LEDGER ERROR]', ledgerErr);
+            }
+        }
+
         const targetIds: number[] = Array.isArray(reservation.table_ids) && reservation.table_ids.length > 0
             ? reservation.table_ids.map((tid: any) => Number(tid)).filter((tid: number) => tid > 0)
             : [Number(reservation.table_id)];
@@ -763,13 +845,11 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
             transaction: t
         });
 
-        if (status === 'Seated') {
+        if (status === 'Seated' || status === 'Cancelled' || status === 'Completed') {
             for (const tb of tables) {
-                await tb.update({ status: 'Occupied', current_guest_count: reservation.guest_count }, { transaction: t });
-            }
-        } else if (status === 'Cancelled') {
-            for (const tb of tables) {
-                await tb.update({ status: 'Available' }, { transaction: t });
+                if (tb.status === 'Reserved' || status === 'Cancelled' || status === 'Completed') {
+                    await tb.update({ status: 'Available' }, { transaction: t });
+                }
             }
         }
 

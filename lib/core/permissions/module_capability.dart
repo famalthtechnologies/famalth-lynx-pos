@@ -486,6 +486,10 @@ class ModuleCapability {
       return hasBilling(module) || hasRestaurant(module) || hasClinic(module);
     }
 
+    if (key == 'CLOSING_REPORT') {
+      return hasBilling(module) || hasInventory(module);
+    }
+
     // Retail specific permissions
     const retailPermissions = {
       'RETAIL_SALES',
@@ -519,7 +523,6 @@ class ModuleCapability {
       'LOYALTY_PROGRAM',
       'LOYALTY_REPORT',
       'COMMISSION_REPORT',
-      'CLOSING_REPORT',
       'NIGHT_AUDIT',
       'SUBSCRIPTION',
       'SUBSCRIPTION_REPORT',

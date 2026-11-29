@@ -164,7 +164,8 @@ Deploy the web application and backend seamlessly on [Render.com](https://render
 ### 🛠️ Developer & Technical Architecture Guides
 - 📋 **[Master Feature & Documentation Coverage Matrix](./Docs/Feature-Coverage-Checklist.md)** - 100% verified UI & backend feature audit
 - 📜 **[System Architecture Upgrades & Changelog (Sept-Nov 2026)](./Docs/System-Architecture-And-Changelog.md)** - Architectural evolution timeline & core invariants
-- 📡 **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)** - Comprehensive specification of all 51 backend route modules
+- 🐛 **[Bug Fixes & Resolutions Changelog (Month-Wise)](./Docs/Bug-Fixes-And-Resolutions-Changelog.md)** - Chronological month-by-month record of resolved bugs, concurrency fixes & security patches
+- 📡 **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)** - Comprehensive specification of all 41 Express route modules (53 API sections)
 - 🌐 **[Model Context Protocol (MCP) & AI Gateway Architecture](./Docs/Developer-Guide-Model-Context-Protocol-And-AI-Gateway.md)** - SSE/JSON-RPC transports, dynamic ChatGPT Action OpenAPI 3.0 spec, Gemini function calling & OAuth 2.0 PKCE
 - 🧾 **[Tax Compliance, Employee Portal & Driver Fleet Architecture](./Docs/Developer-Guide-Tax-Compliance-And-Office-Portal.md)** - GSTR-1/3B engine, ITR statement mapping, Haversine GPS geofencing & driver OTP
 - 🏢 **[Enterprise SaaS Control Plane & Data Doctor](./Docs/Developer-Guide-Enterprise-Control-Plane-And-Data-Doctor.md)** - Master IAM, multi-tenant fleet governance, 30-day quota guard, sandboxed Data Doctor SQL runner, vector PDF invoicing & Inno Setup packaging
@@ -230,11 +231,18 @@ http://127.0.0.1:3000
 
 ## 📁 Project Layout
 
-- `lib/` - Flutter application (POS, Restaurant, Accounts, HRMS, Recovery)
+- `lib/` - Flutter cross-platform suite (11 standalone entrypoints)
   - `main.dart` - Main POS Admin application
+  - `main_billing.dart` - Handheld Mobile Billing POS app
+  - `main_waiter.dart` - Restaurant Waiter Floor app
+  - `main_dining.dart` - Contactless QR Table Dining portal
+  - `main_clinic.dart` - Clinic OPD & Public Patient Appointment portal
+  - `main_employee.dart` - Employee Self-Service Mobile HRMS app
+  - `main_driver.dart` - Commercial Logistics Fleet Driver app
   - `main_rider.dart` - Delivery Rider mobile application
   - `main_customer.dart` - Customer Self-Ordering portal
   - `main_supplier.dart` - Supplier & Vendor portal
+  - `main_control_plane.dart` - Master Enterprise SaaS Control Plane
 - `backend/` - Node.js Express API server & PostgreSQL database modules
   - `routes/` - Module endpoints (restaurant, sales, inventory, accounting, hrms, etc.)
   - `controllers/` - Business logic controllers

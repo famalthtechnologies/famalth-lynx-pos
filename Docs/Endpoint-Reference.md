@@ -1,6 +1,6 @@
 # 📡 Master REST API Endpoint Reference
 
-This document is the **complete, exhaustive HTTP REST API reference** for all 51 route modules and developer integration subsystems in the backend server.
+This document is the **complete, exhaustive HTTP REST API reference** for all 41 Express route modules (53 documented API subsystem sections) in the backend server.
 
 ---
 
@@ -21,26 +21,26 @@ This document is the **complete, exhaustive HTTP REST API reference** for all 51
 14. [Lucky Draw & Raffle Campaigns (`/api/lucky-draw`)](#14-lucky-draw--raffle-campaigns-apilucky-draw)
 15. [Night Audit & EOD Reconciliation (`/api/night-audit`)](#15-night-audit--eod-reconciliation-apinight-audit)
 16. [B2B Marketplace & Trade Chat (`/api/community`)](#16-b2b-marketplace--trade-chat-apicommunity)
-17. [Famalth Lynx AI Assistant (`/api/ai-assist`)](#17-famalth-lynx-ai-assistant-apiai-assist)
+17. [Famalth Lynx AI Assistant (`/api/v1/ai`)](#17-famalth-lynx-ai-assistant-apiv1ai)
 18. [Autonomous Background Agents (`/api/v1/agent`)](#18-autonomous-background-agents-apiv1agent)
 19. [AI Cart Intelligence & Recommendations (`/api/v1/intelligence`)](#19-ai-cart-intelligence--recommendations-apiv1intelligence)
 20. [Plugin Marketplace & Sandbox (`/api/v1/plugins`)](#20-plugin-marketplace--sandbox-apiv1plugins)
 21. [Workflow Automation Engine (`/api/v1/workflows`)](#21-workflow-automation-engine-apiv1workflows)
 22. [Developer API Keys & Webhooks (`/api/v1/developer`)](#22-developer-api-keys--webhooks-apiv1developer)
 23. [WhatsApp Cloud API & Queue (`/api/whatsapp`)](#23-whatsapp-cloud-api--queue-apiwhatsapp)
-24. [WhatsApp Webhooks (`/api/whatsapp-webhook`)](#24-whatsapp-webhooks-apiwhatsapp-webhook)
-25. [Sticky Notes System (`/api/user-notes`)](#25-sticky-notes-system-apiuser-notes)
-26. [Multi-Tax Groups (`/api/tax-groups`)](#26-multi-tax-groups-apitax-groups)
+24. [WhatsApp Webhooks (`/webhooks/whatsapp`)](#24-whatsapp-webhooks-webhookswhatsapp)
+25. [Sticky Notes System (`/api/notes`)](#25-sticky-notes-system-apinotes)
+26. [Multi-Tax Groups (`/api/settings/tax-groups`, `/api/inventory/tax-groups`)](#26-multi-tax-groups-apisettingstax-groups-apiinventorytax-groups)
 27. [User & Role Management (`/api/users`)](#27-user--role-management-apiusers)
 28. [Reports & Analytics (`/api/reports`, `/api/analytics`)](#28-reports--analytics-apireports-apianalytics)
-29. [Operations & Audit Trail (`/api/operations`, `/api/audit`)](#29-operations--audit-trail-apioperations-apiaudit)
+29. [Operations & Audit Trail (`/api/v1/operations`, `/api/audit`)](#29-operations--audit-trail-apiv1operations-apiaudit)
 30. [Notifications (`/api/notifications`)](#30-notifications-apinotifications)
 31. [System Server Time (`/api/system`)](#31-system-server-time-apisystem)
 32. [1-Click Cloud Migration Gateway (`/api/public/migration`)](#32-1-click-cloud-migration-gateway-apipublicmigration)
 33. [Quick Users & PIN Authentication (`/api/auth`)](#33-quick-users--pin-authentication-apiauth)
 34. [Multi-Country Tax Seeding & Integrity (`/api/settings/tax-groups`)](#34-multi-country-tax-seeding--integrity-apisettingstax-groups)
-35. [Contactless QR Table Dining & Multi-Seat Portal (`/api/restaurant/dining`)](#35-contactless-qr-table-dining--multi-seat-portal-apirestaurantdining)
-36. [M-Pesa & Mobile Money Gateway (`/api/mpesa`)](#36-m-pesa--mobile-money-gateway-apimpesa)
+35. [Contactless QR Table Dining & Multi-Seat Portal (`/api/public/dining`)](#35-contactless-qr-table-dining--multi-seat-portal-apipublicdining)
+36. [M-Pesa & Mobile Money Gateway (`/api/payments/mpesa`)](#36-m-pesa--mobile-money-gateway-apipaymentsmpesa)
 37. [Multi-Gateway Payment Configuration (`/api/payments/gateways`)](#37-multi-gateway-payment-configuration-apipaymentsgateways)
 38. [Plugin Developer Studio & Sandbox Engine (`/api/v1/plugins`)](#38-plugin-developer-studio--sandbox-engine-apiv1plugins)
 39. [Public Outlet Onboarding & OTP Verification (`/api/public/outlet`)](#39-public-outlet-onboarding--otp-verification-apipublicoutlet)
@@ -56,6 +56,8 @@ This document is the **complete, exhaustive HTTP REST API reference** for all 51
 49. [Model Context Protocol (MCP) & AI Gateway (`/api/v1/developer/mcp`)](#49-model-context-protocol-mcp--ai-gateway-apiv1developermcp)
 50. [Statutory Tax Compliance (GST & ITR) (`/api/accounting/tax`)](#50-statutory-tax-compliance-gst--itr-apiaccountingtax)
 51. [Employee Mobile Self-Service & Office HRMS (`/api/hrms/employee`, `/api/hrms/employee-auth`)](#51-employee-mobile-self-service--office-hrms-apihrmsemployee-apihrmsemployee-auth)
+52. [Open REST API Gateway (`/api/v1/open`)](#52-open-rest-api-gateway-apiv1open)
+53. [B2B Marketplace Vendors (`/api/marketplace`)](#53-b2b-marketplace-vendors-apimarketplace)
 
 ---
 
@@ -266,10 +268,10 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 
 ---
 
-## 17. Famalth Lynx AI Assistant (`/api/ai-assist`)
+## 17. Famalth Lynx AI Assistant (`/api/v1/ai`)
 
-- `POST /api/ai-assist/chat` - Conversational natural language query and actions.
-- `POST /api/ai-assist/voice-command` - Handle transcribed voice shortcuts.
+- `POST /api/v1/ai/chat` - Conversational natural language query and actions.
+- `POST /api/v1/ai/voice-command` - Handle transcribed voice shortcuts.
 
 ---
 
@@ -326,30 +328,30 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 
 ---
 
-## 24. WhatsApp Webhooks (`/api/whatsapp-webhook`)
+## 24. WhatsApp Webhooks (`/webhooks/whatsapp`)
 
-- `GET /api/whatsapp-webhook` - Meta webhook verification challenge.
-- `POST /api/whatsapp-webhook` - Ingest inbound customer message events.
-
----
-
-## 25. Sticky Notes System (`/api/user-notes`)
-
-- `GET /api/user-notes` - List user notes & pinned memos.
-- `POST /api/user-notes` - Create new sticky note.
-- `PUT /api/user-notes/:id` - Update note content, color, or pin status.
-- `PUT /api/user-notes/:id/trash` - Move note to trash.
-- `PUT /api/user-notes/:id/restore` - Restore note from trash.
-- `DELETE /api/user-notes/:id/permanent` - Permanently delete note.
+- `GET /webhooks/whatsapp` - Meta webhook verification challenge.
+- `POST /webhooks/whatsapp` - Ingest inbound customer message events.
 
 ---
 
-## 26. Multi-Tax Groups (`/api/tax-groups`)
+## 25. Sticky Notes System (`/api/notes`)
 
-- `GET /api/tax-groups` - List tax groups (GST, VAT, Sales Tax, CESS).
-- `POST /api/tax-groups` - Create new flat or compound tax group.
-- `PUT /api/tax-groups/:id` - Update tax group components.
-- `DELETE /api/tax-groups/:id` - Deactivate tax group.
+- `GET /api/notes` - List user notes & pinned memos.
+- `POST /api/notes` - Create new sticky note.
+- `PUT /api/notes/:id` - Update note content, color, or pin status.
+- `PUT /api/notes/:id/trash` - Move note to trash.
+- `PUT /api/notes/:id/restore` - Restore note from trash.
+- `DELETE /api/notes/:id/permanent` - Permanently delete note.
+
+---
+
+## 26. Multi-Tax Groups (`/api/settings/tax-groups`, `/api/inventory/tax-groups`)
+
+- `GET /api/settings/tax-groups` - List tax groups (GST, VAT, Sales Tax, CESS).
+- `POST /api/settings/tax-groups` - Create new flat or compound tax group.
+- `PUT /api/settings/tax-groups/:id` - Update tax group components.
+- `DELETE /api/settings/tax-groups/:id` - Deactivate tax group.
 
 ---
 
@@ -377,10 +379,10 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 
 ---
 
-## 29. Operations & Audit Trail (`/api/operations`, `/api/audit`)
+## 29. Operations & Audit Trail (`/api/v1/operations`, `/api/audit`)
 
 - `GET /api/audit/logs` - Immutable audit trail of all system mutations.
-- `GET /api/operations/summary` - Operations intelligence overview.
+- `GET /api/v1/operations/summary` - Operations intelligence overview.
 
 ---
 
@@ -423,22 +425,25 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 ---
 
 
-## 35. Contactless QR Table Dining & Multi-Seat Portal (`/api/restaurant/dining`)
+## 35. Contactless QR Table Dining & Multi-Seat Portal (`/api/public/dining`)
 
-- `GET /api/v1/restaurant/dining/table-info?outlet_id=...&table_id=...&seat=...&client_tag=...` - Retrieve public menu, categories, per-seat bills, and combined table bills.
-- `POST /api/v1/restaurant/dining/place-order` - Place dining order with `seat`, `client_tag`, `sub_table`, and `payment_method`. Generates kitchen KOT tickets, records revision snapshots, and notifies floor captain.
-- `POST /api/v1/restaurant/dining/pay-bill` - Settle per-seat or combined table bills with transaction ID and payment mode (UPI, Cash, Online Gateway).
-- `GET /api/v1/restaurant/dining/public-tables?outlet_id=...` - List active dining tables and floor areas for digital self-service.
+- `GET /api/public/dining/table-info?outlet_id=...&table_id=...&seat=...&client_tag=...` - Retrieve public menu, categories, per-seat bills, and combined table bills.
+- `POST /api/public/dining/place-order` - Place dining order with `seat`, `client_tag`, `sub_table`, and `payment_method`. Generates kitchen KOT tickets, records revision snapshots, and notifies floor captain.
+- `POST /api/public/dining/pay-bill` - Settle per-seat or combined table bills with transaction ID and payment mode (UPI, Cash, Online Gateway).
+- `GET /api/public/dining/tables?outlet_id=...` - List active dining tables and floor areas for digital self-service.
+- `POST /api/public/dining/book-table` - Online guest table booking for restaurant reservations.
+- `POST /api/public/dining/ai-assistant` - Conversational Dining AI Chat & Voice Waiter endpoint.
+- `POST /api/public/dining/call-waiter` - Guest table assistance call button.
 
 ---
 
-## 36. M-Pesa & Mobile Money Gateway (`/api/mpesa`)
+## 36. M-Pesa & Mobile Money Gateway (`/api/payments/mpesa`)
 
-- `POST /api/mpesa/callback` - Public asynchronous webhook callback for Safaricom Daraja STK push results.
-- `GET /api/mpesa/config` - Retrieve outlet M-Pesa Till / Paybill credentials.
-- `POST /api/mpesa/config` - Save encrypted M-Pesa shortcode, passkey, and Daraja API keys (Admin only).
-- `POST /api/mpesa/stk-push` - Trigger instant M-Pesa STK push prompt on customer mobile device.
-- `POST /api/mpesa/stk-query` - Poll real-time status of initiated STK push transaction.
+- `POST /api/payments/mpesa/callback` - Public asynchronous webhook callback for Safaricom Daraja STK push results.
+- `GET /api/payments/mpesa/config` - Retrieve outlet M-Pesa Till / Paybill credentials.
+- `POST /api/payments/mpesa/config` - Save encrypted M-Pesa shortcode, passkey, and Daraja API keys (Admin only).
+- `POST /api/payments/mpesa/stk-push` - Trigger instant M-Pesa STK push prompt on customer mobile device.
+- `POST /api/payments/mpesa/stk-query` - Poll real-time status of initiated STK push transaction.
 
 ---
 
@@ -686,4 +691,25 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 
 ---
 
-*Last Updated: November 2026 | Covers 100% of all 51 Express Route Modules & Developer Subsystems*
+## 52. Open REST API Gateway (`/api/v1/open`)
+
+*Authentication: Supports both `X-API-Key` header/query parameter and OAuth 2.0 `Authorization: Bearer <token>` with granular scope enforcement.*
+
+- `GET /api/v1/open/orders` (`orders:read`) - Paginated order list scoped to authorized outlet.
+- `GET /api/v1/open/orders/:id` (`orders:read`) - Retrieve itemized order details by ID.
+- `POST /api/v1/open/orders` (`orders:write`) - Inject external e-commerce or delivery order directly into POS.
+- `GET /api/v1/open/billing/invoices` (`billing:read`) - Retrieve invoice summaries, taxes, and payment records.
+- `GET /api/v1/open/reports/sales-summary` (`reports:read`) - Fetch period sales analytics and revenue totals.
+- `GET /api/v1/open/inventory/items` (`inventory:read`) - Retrieve catalog items, SKU codes, pricing, and stock levels.
+
+---
+
+## 53. B2B Marketplace Vendors (`/api/marketplace`)
+
+- `GET /api/marketplace/vendors` - Discover verified wholesale distributors and suppliers on the B2B network.
+- `POST /api/marketplace/distributor-status` - Toggle or update current outlet's B2B wholesale distributor visibility status.
+- `GET /api/marketplace/vendors/:id/catalog` - Browse a wholesale vendor's published product catalog and bulk pricing tiers.
+
+---
+
+*Last Updated: November 2026 | Covers 100% of all 41 Express Route Modules across 53 Documented API Subsystem Sections*

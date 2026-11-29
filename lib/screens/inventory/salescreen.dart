@@ -718,11 +718,21 @@ class _SaleScreenState extends State<SaleScreen> {
 
   Future<void> _fetchSalespersons() async {
     try {
-      final res = await ApiClient.get('/api/hrms/employees?status=Active');
-      if (res['success'] == true && res['data'] != null) {
-        setState(() {
-          _salespersons = List<Map<String, dynamic>>.from(res['data']);
-        });
+      final res = await ApiClient.get('/api/hrms/employees');
+      if (res['success'] == true && res['data'] is List) {
+        final active = (res['data'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) {
+              final st = (e['status'] ?? 'Active').toString().trim().toLowerCase();
+              return st == 'active' || st.isEmpty;
+            })
+            .toList();
+        if (mounted) {
+          setState(() {
+            _salespersons = active;
+          });
+        }
       }
     } catch (_) {}
   }
@@ -5429,7 +5439,7 @@ class _SaleScreenState extends State<SaleScreen> {
   Future<void> _showTaxModeDialog() async {
     final String tmUpper = _taxMode.trim().toUpperCase();
     final bool isCurrentlyIgst = tmUpper == 'IGST' || tmUpper.startsWith('IGST') || tmUpper.contains('INTERSTATE') || tmUpper.contains('INTER_STATE');
-    String selectedMode = isCurrentlyIgst ? 'IGST' : (_taxMode == 'NONE' ? 'NONE' : 'CGST_SGST');
+    String selectedMode = isCurrentlyIgst ? 'IGST' : 'CGST_SGST';
     String? tempIgstState = _selectedIgstState;
 
     final knownModes = <String>{};
@@ -5447,7 +5457,6 @@ class _SaleScreenState extends State<SaleScreen> {
 
     addOption('CGST_SGST', 'Intra-State GST (CGST + SGST)');
     addOption('IGST', 'Interstate GST (IGST)');
-    addOption('NONE', 'No Tax / Zero Rated');
 
     await showDialog<void>(
       context: context,
@@ -8494,9 +8503,16 @@ class _SaleScreenState extends State<SaleScreen> {
                         Navigator.pop(dialogCtx);
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('✅ Shift Handover submitted successfully!'),
+                            content: Text('✅ Shift Handover submitted! Logging out...'),
                             backgroundColor: Colors.green,
                           ),
+                        );
+                        await TokenStorage.clear();
+                        if (!mounted) return;
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(builder: (_) => const LoginScreen()),
+                          (route) => false,
                         );
                       }
                     } catch (e) {

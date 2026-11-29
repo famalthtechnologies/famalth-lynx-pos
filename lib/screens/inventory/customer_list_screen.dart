@@ -34,15 +34,31 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   bool _loading = true;
   List<SaleCustomer> _customers = const [];
   final Map<String, bool> _hasSubscriptionByCustomer = {};
+  int _displayLimit = 10;
 
   @override
   void initState() {
     super.initState();
+    _verticalTableScroll.addListener(_onVerticalScroll);
     _bootstrap();
+  }
+
+  void _onVerticalScroll() {
+    if (!_verticalTableScroll.hasClients) return;
+    if (_verticalTableScroll.position.pixels >=
+            _verticalTableScroll.position.maxScrollExtent - 120 &&
+        _displayLimit < _customers.length) {
+      final prevLimit = _displayLimit;
+      setState(() {
+        _displayLimit = (_displayLimit + 10).clamp(0, _customers.length);
+      });
+      _refreshSubscriptionFlags(_customers.skip(prevLimit).take(10).toList(), clear: false);
+    }
   }
 
   @override
   void dispose() {
+    _verticalTableScroll.removeListener(_onVerticalScroll);
     _searchCtrl.dispose();
     _horizontalTableScroll.dispose();
     _verticalTableScroll.dispose();
@@ -53,30 +69,32 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     setState(() => _loading = true);
     await ctrl.loadInitialData();
     await ctrl.refreshCustomers(search: _searchCtrl.text.trim());
-    await _refreshSubscriptionFlags(ctrl.customers);
     if (!mounted) return;
     setState(() {
       _customers = List<SaleCustomer>.from(ctrl.customers);
+      _displayLimit = 10.clamp(0, _customers.length);
       _loading = false;
     });
+    _refreshSubscriptionFlags(_customers.take(_displayLimit).toList());
   }
 
   Future<void> _loadCustomers([String search = '']) async {
     setState(() => _loading = true);
     await ctrl.refreshCustomers(search: search);
-    await _refreshSubscriptionFlags(ctrl.customers);
     if (!mounted) return;
     setState(() {
       _customers = List<SaleCustomer>.from(ctrl.customers);
+      _displayLimit = 10.clamp(0, _customers.length);
       _loading = false;
     });
+    _refreshSubscriptionFlags(_customers.take(_displayLimit).toList());
   }
 
-  Future<void> _refreshSubscriptionFlags(List<SaleCustomer> customers) async {
-    _hasSubscriptionByCustomer.clear();
+  Future<void> _refreshSubscriptionFlags(List<SaleCustomer> customers, {bool clear = true}) async {
+    if (clear) _hasSubscriptionByCustomer.clear();
     for (final customer in customers) {
       final key = _customerKey(customer);
-      if (key.isEmpty) continue;
+      if (key.isEmpty || _hasSubscriptionByCustomer.containsKey(key)) continue;
       try {
         final rows = await ctrl.listCustomerSubscriptions(
           customerName: customer.customerName,
@@ -1174,8 +1192,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                                           const DataColumn(label: Text('Outlet')),
                                         const DataColumn(label: Text('Action')),
                                       ],
-                                      rows:
-                                          List.generate(_customers.length, (index) {
+                                      rows: List.generate(
+                                          _customers.take(_displayLimit).length,
+                                          (index) {
                                         final customer = _customers[index];
                                         final hasSubscription =
                                             _hasSubscriptionByCustomer[

@@ -26,12 +26,12 @@ sequenceDiagram
     participant Floor as Captain Console (captain_dashboard_screen.dart)
     participant KDS as Kitchen Printer & KDS
 
-    Guest->>API: GET /api/v1/restaurant/dining/table-info?table_id=4&seat=1
+    Guest->>API: GET /api/public/dining/table-info?table_id=4&seat=1
     API->>DB: Fetch active menu items, active KOTs, seat bills
     DB-->>API: Return catalog & filtered seat KOTs
     API-->>Guest: Return table_dining_data (catalog, table_bills, active_orders)
 
-    Guest->>API: POST /api/v1/restaurant/dining/place-order (items, seat: "1", client_tag: "Bill 1")
+    Guest->>API: POST /api/public/dining/place-order (items, seat: "1", client_tag: "Bill 1")
     API->>DB: Transaction: Create kot_headers & kot_items with seat tag
     API->>DB: Record kot_revisions snapshot
     API-->>KDS: Trigger thermal printer KOT print
@@ -78,11 +78,11 @@ Whenever a customer or waiter submits an order round, a snapshot is recorded in 
 
 ## 3. Dining REST API Reference
 
-Implemented in `backend/controllers/restaurant/dining.controller.ts` and mounted on `/api/v1/restaurant/dining/*`.
+Implemented in `backend/controllers/restaurant/dining.controller.ts` and mounted on `/api/public/dining/*`.
 
 ### 1. Fetch Table Dining Catalog & Active Orders
 ```http
-GET /api/v1/restaurant/dining/table-info?outlet_id=1&table_id=4&seat=1&client_tag=Bill%201
+GET /api/public/dining/table-info?outlet_id=1&table_id=4&seat=1&client_tag=Bill%201
 ```
 
 #### Response Structure:
@@ -140,7 +140,7 @@ GET /api/v1/restaurant/dining/table-info?outlet_id=1&table_id=4&seat=1&client_ta
 
 ### 2. Place Customer Dining Order
 ```http
-POST /api/v1/restaurant/dining/place-order
+POST /api/public/dining/place-order
 Content-Type: application/json
 
 {
@@ -170,7 +170,7 @@ Content-Type: application/json
 
 ### 3. Settle / Pay Customer Dining Bill
 ```http
-POST /api/v1/restaurant/dining/pay-bill
+POST /api/public/dining/pay-bill
 Content-Type: application/json
 
 {
@@ -182,6 +182,26 @@ Content-Type: application/json
   "transaction_id": "UPI-TXN-998822"
 }
 ```
+
+### 4. Public Table Booking & Upcoming Reservations
+```http
+POST /api/public/dining/book-table
+Content-Type: application/json
+```
+Allows guests to book a dining table slot online; feeds the **Today Bookings**, **Upcoming Bookings**, and **Today Reserved Tables** banner on the Restaurant Dashboard.
+
+### 5. Dining AI Chat & Voice Waiter Assistant
+```http
+POST /api/public/dining/ai-assistant
+Content-Type: application/json
+
+{
+  "outlet_id": "1",
+  "table_id": 4,
+  "message": "Recommend two spicy vegetarian starters"
+}
+```
+Uses the outlet's database-synced AI API key (`propertyInfo.controller.ts`) to answer menu questions, suggest pairings, and assist guests via chat or voice.
 
 ---
 
@@ -299,7 +319,7 @@ When an order is created or status changes:
 
 ### Test Placing a Multi-Seat Order via cURL:
 ```bash
-curl -X POST http://localhost:5000/api/v1/restaurant/dining/place-order \
+curl -X POST http://localhost:5000/api/public/dining/place-order \
   -H "Content-Type: application/json" \
   -d '{
     "outlet_id": "1",
@@ -316,6 +336,6 @@ curl -X POST http://localhost:5000/api/v1/restaurant/dining/place-order \
 
 ### Test Fetching Table Bill Breakdown:
 ```bash
-curl -X GET "http://localhost:5000/api/v1/restaurant/dining/table-info?outlet_id=1&table_id=4"
+curl -X GET "http://localhost:5000/api/public/dining/table-info?outlet_id=1&table_id=4"
 ```
 Verify that `table_bills` contains separated entries for `Seat 1` and `Seat 2`, while `table_bill.grand_total` reflects the aggregate total.

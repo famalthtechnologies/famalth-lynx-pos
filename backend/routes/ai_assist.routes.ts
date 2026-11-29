@@ -6,6 +6,8 @@ const aiAssistCtrl = require('../controllers/ai_assist.controller');
 router.use(auth);
 
 // LYNX ASSIST AI Chat & Voice Assistant Endpoints
+router.get('/settings', aiAssistCtrl.getAiSettings);
+router.post('/settings', aiAssistCtrl.saveAiSettings);
 router.post('/chat', aiAssistCtrl.chatWithLynxAssist);
 router.post('/voice-command', aiAssistCtrl.handleVoiceCommand);
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:dropdown_search/dropdown_search.dart';
 import 'package:syncfusion_flutter_charts/charts.dart';
 import '../../controllers/settings/property_info_controller.dart';
 import '../../core/api/api_client.dart';
@@ -1528,10 +1529,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
         _fetchAppointments();
       };
     } else if (tab == ClinicTab.analytics) {
-      label = 'Sync';
-      icon = Icons.sync_rounded;
-      color = const Color(0xFF0F172A);
-      action = _fetchAnalytics;
+      return const SizedBox.shrink();
     }
 
     return ElevatedButton.icon(
@@ -2855,31 +2853,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                   ),
                 ],
 
-                // Doctor Consultation / View Rx
-                Builder(
-                  builder: (context) {
-                    final isPrescribingDoctor = _canDoctorEditAppointment(a);
-
-                    return ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0284C7),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: Icon(isPrescribingDoctor ? Icons.edit_note_rounded : Icons.visibility_rounded, size: 18),
-                      label: Text(
-                        isVisited
-                            ? (isPrescribingDoctor ? 'View / Edit Prescription' : 'View Prescription')
-                            : (isPrescribingDoctor ? 'Doctor Consultation' : 'View Prescription'),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                      onPressed: () => _openConsultationDialog(a),
-                    );
-                  },
-                ),
-
-                // If already bill made then show reprint bill on press get selected bill which made in reprint section
+                // Reprint Bill (if already billed)
                 if (isBilled) ...[
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -2895,22 +2869,6 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                     onPressed: () => _openReprintScreen(a),
-                  ),
-                ] else ...[
-                  // Send to Billing Draft
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isDraftSent ? const Color(0xFF059669) : const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: Icon(isDraftSent ? Icons.check_circle_rounded : Icons.point_of_sale_rounded, size: 16),
-                    label: Text(
-                      isDraftSent ? 'Open in POS Cart ✓' : 'Add to POS Cart',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                    onPressed: () => _sendToBilling(a),
                   ),
                 ],
               ],
@@ -3780,13 +3738,13 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                     ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
+                        backgroundColor: const Color(0xFF0284C7),
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      icon: const Icon(Icons.account_balance_wallet_rounded, size: 14, color: Color(0xFF38BDF8)),
-                      label: const Text('Ledger', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                      icon: const Icon(Icons.account_balance_wallet_rounded, size: 15, color: Colors.white),
+                      label: const Text('Ledger', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                       onPressed: () {
                         Navigator.push(
                           context,
@@ -5278,33 +5236,69 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
 
   void _repeatPreviousRx(dynamic pastAppt) {
     final rawMeds = pastAppt['prescribed_medicines'];
-    if (rawMeds is List && rawMeds.isNotEmpty) {
-      setState(() {
-        _prescribedMedicines = rawMeds.map((m) => Map<String, dynamic>.from(m)).toList();
-        if (_notesCtrl.text.isEmpty && pastAppt['prescription_notes'] != null) {
-          _notesCtrl.text = pastAppt['prescription_notes'].toString();
-        }
-        final pastVitals = pastAppt['vital_signs'];
-        if (pastVitals is Map) {
-          if (_dietAdviceCtrl.text.isEmpty && pastVitals['diet_advice'] != null) {
-            _dietAdviceCtrl.text = pastVitals['diet_advice'].toString();
-          }
-          if (_patientAllergies.isEmpty && pastVitals['allergies'] is List) {
-            _patientAllergies = (pastVitals['allergies'] as List).map((e) => e.toString()).toList();
-          }
-        }
-      });
+    final pastVitals = pastAppt['vital_signs'];
+    final pastDiagnosis = (pastAppt['diagnosis'] ?? pastAppt['reason_for_visit'] ?? '').toString().trim();
+    final hasMeds = rawMeds is List && rawMeds.isNotEmpty;
+    final hasVitals = pastVitals is Map && pastVitals.isNotEmpty;
+
+    if (!hasMeds && !hasVitals && pastDiagnosis.isEmpty && pastAppt['prescription_notes'] == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Copied ${rawMeds.length} medications and advice from visit on ${pastAppt['appointment_date']}!'),
-          backgroundColor: const Color(0xFF059669),
-        ),
+        const SnackBar(content: Text('No clinical data or medicines found in this previous record.'), backgroundColor: Colors.orange),
       );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No prescribed medicines found in this previous record.'), backgroundColor: Colors.orange),
-      );
+      return;
     }
+
+    setState(() {
+      if (hasMeds) {
+        _prescribedMedicines = rawMeds.map((m) => Map<String, dynamic>.from(m)).toList();
+      }
+      if (pastDiagnosis.isNotEmpty) {
+        _diagnosisCtrl.text = pastDiagnosis;
+      }
+      if (pastAppt['prescription_notes'] != null && pastAppt['prescription_notes'].toString().trim().isNotEmpty) {
+        _notesCtrl.text = pastAppt['prescription_notes'].toString();
+      }
+      if (pastVitals is Map) {
+        final bp = (pastVitals['blood_pressure'] ?? pastVitals['bp'] ?? '').toString().trim();
+        final pulse = (pastVitals['pulse'] ?? pastVitals['pulse_rate'] ?? '').toString().trim();
+        final temp = (pastVitals['temperature'] ?? pastVitals['temp'] ?? '').toString().trim();
+        final sugar = (pastVitals['sugar_level'] ?? pastVitals['sugar'] ?? '').toString().trim();
+        final spo2 = (pastVitals['spo2'] ?? '').toString().trim();
+        final weight = (pastVitals['weight'] ?? '').toString().trim();
+        if (bp.isNotEmpty) _bpCtrl.text = bp;
+        if (pulse.isNotEmpty) _pulseCtrl.text = pulse;
+        if (temp.isNotEmpty) _tempCtrl.text = temp;
+        if (sugar.isNotEmpty) _sugarCtrl.text = sugar;
+        if (spo2.isNotEmpty) _spo2Ctrl.text = spo2;
+        if (weight.isNotEmpty) _weightCtrl.text = weight;
+
+        if (pastVitals['diet_advice'] != null && pastVitals['diet_advice'].toString().trim().isNotEmpty) {
+          _dietAdviceCtrl.text = pastVitals['diet_advice'].toString();
+        }
+        if (pastVitals['allergies'] is List) {
+          for (final al in (pastVitals['allergies'] as List)) {
+            final s = al.toString().trim();
+            if (s.isNotEmpty && !_patientAllergies.contains(s)) {
+              _patientAllergies.add(s);
+            }
+          }
+        } else if (pastVitals['allergies'] != null && pastVitals['allergies'].toString().trim().isNotEmpty) {
+          final s = pastVitals['allergies'].toString().trim();
+          if (!_patientAllergies.contains(s)) {
+            _patientAllergies.add(s);
+          }
+        }
+      }
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Auto-filled diagnosis, vitals, allergies & ${hasMeds ? "${rawMeds.length} medicines" : "clinical notes"} from ${pastAppt['appointment_date']}!',
+        ),
+        backgroundColor: const Color(0xFF059669),
+      ),
+    );
   }
 
   Future<void> _pickPrescriptionFile() async {
@@ -5899,7 +5893,28 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text('Diagnosis: $diag', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                          Text('Diagnosis / Problem: $diag', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                          Builder(
+                            builder: (_) {
+                              final rawAl = vitals['allergies'];
+                              final List<String> alList = rawAl is List
+                                  ? rawAl.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+                                  : (rawAl != null && rawAl.toString().trim().isNotEmpty ? [rawAl.toString().trim()] : []);
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  alList.isNotEmpty
+                                      ? 'Allergies: ${alList.join(', ')}'
+                                      : 'Allergies: No known allergies',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: alList.isNotEmpty ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                           if (vitals.isNotEmpty) ...[
                             const SizedBox(height: 4),
                             Text(
@@ -6134,6 +6149,7 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    const SizedBox(height: 6),
                     // ROW 1: DOCTOR & DIAGNOSIS
                     Row(
                       children: [
@@ -6144,7 +6160,10 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                             readOnly: !_canEdit,
                             decoration: InputDecoration(
                               labelText: 'Attending Doctor Name',
-                              isDense: true,
+                              floatingLabelBehavior: FloatingLabelBehavior.always,
+                              filled: true,
+                              fillColor: Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                             ),
                           ),
@@ -6158,7 +6177,10 @@ class _DoctorPrescriptionDialogState extends State<_DoctorPrescriptionDialog> {
                             decoration: InputDecoration(
                               labelText: 'Clinical Diagnosis & Symptoms',
                               hintText: 'e.g. Acute Pharyngitis, Viral Fever, Gastritis...',
-                              isDense: true,
+                              floatingLabelBehavior: FloatingLabelBehavior.always,
+                              filled: true,
+                              fillColor: Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                             ),
                           ),
@@ -7104,8 +7126,11 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _ageCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
   final _reasonCtrl = TextEditingController();
   final _feeCtrl = TextEditingController(text: '0.00');
+  List<Map<String, dynamic>> _savedCustomers = [];
+  bool _autoFillingCustomer = false;
 
   // Therapy Package state
   final _packageNameCtrl = TextEditingController(text: 'Therapy Care Plan');
@@ -7199,18 +7224,128 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
       _feeCtrl.text = (((doc['consultation_fee'] ?? 0.0) as num).toDouble()).toStringAsFixed(2);
       _date = _findNextAvailableDate(DateTime.now(), doc);
     } else {
-      _doctorName = 'Consultant Physician';
+      _doctorName = '';
     }
     _phoneCtrl.addListener(_onPatientInfoChanged);
     _nameCtrl.addListener(_onPatientInfoChanged);
     _loadMasterPaymentMethods();
+    _loadSavedCustomers();
+  }
+
+  Future<void> _loadSavedCustomers() async {
+    try {
+      final res = await ApiClient.get(ApiEndpoints.salesCustomers);
+      if (res != null && res['success'] == true && res['data'] is List && mounted) {
+        setState(() {
+          _savedCustomers = List<Map<String, dynamic>>.from(res['data']);
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _applyCustomerMatch(Map<String, dynamic> c) {
+    _autoFillingCustomer = true;
+    try {
+      final cName = (c['customer_name'] ?? '').toString().trim();
+      final cPhone = (c['customer_phone'] ?? '').toString().trim();
+      final cAddr = (c['customer_address'] ?? '').toString().trim();
+      if (cName.isNotEmpty) _nameCtrl.text = cName;
+      if (cPhone.isNotEmpty) _phoneCtrl.text = cPhone;
+      if (cAddr.isNotEmpty) _addressCtrl.text = cAddr;
+    } finally {
+      _autoFillingCustomer = false;
+    }
+  }
+
+  Future<void> _openSavedCustomerSearch() async {
+    if (_savedCustomers.isEmpty) {
+      await _loadSavedCustomers();
+    }
+    if (!mounted) return;
+    String q = '';
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (sCtx) => StatefulBuilder(
+        builder: (sCtx, setS) {
+          final filtered = _savedCustomers.where((c) {
+            if (q.trim().isEmpty) return true;
+            final s = q.trim().toLowerCase();
+            return (c['customer_name'] ?? '').toString().toLowerCase().contains(s) ||
+                (c['customer_phone'] ?? '').toString().toLowerCase().contains(s);
+          }).take(30).toList();
+          return AlertDialog(
+            title: const Text('Select Saved Patient / Customer', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            content: SizedBox(
+              width: 380,
+              height: 320,
+              child: Column(
+                children: [
+                  TextField(
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      hintText: 'Search by name or mobile number...',
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setS(() => q = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(child: Text('No saved customer/patient found', style: TextStyle(color: Colors.grey)))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (_, idx) {
+                              final c = filtered[idx];
+                              final addr = (c['customer_address'] ?? '').toString().trim();
+                              return ListTile(
+                                dense: true,
+                                title: Text((c['customer_name'] ?? 'Guest').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                                subtitle: Text('${c['customer_phone'] ?? ''}${addr.isNotEmpty ? ' • $addr' : ''}'),
+                                onTap: () => Navigator.pop(sCtx, c),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _applyCustomerMatch(picked));
+      _fetchPatientPackages();
+    }
   }
 
   Timer? _lookupDebounce;
 
   void _onPatientInfoChanged() {
+    if (_autoFillingCustomer) return;
     _lookupDebounce?.cancel();
     _lookupDebounce = Timer(const Duration(milliseconds: 350), () {
+      final phone = _phoneCtrl.text.trim();
+      if (phone.length >= 6 && _savedCustomers.isNotEmpty) {
+        final match = _savedCustomers.cast<Map<String, dynamic>?>().firstWhere(
+          (c) => (c?['customer_phone'] ?? '').toString().trim() == phone,
+          orElse: () => null,
+        );
+        if (match != null && mounted) {
+          setState(() {
+            if (_nameCtrl.text.trim().isEmpty) {
+              _autoFillingCustomer = true;
+              _nameCtrl.text = (match['customer_name'] ?? '').toString().trim();
+              _autoFillingCustomer = false;
+            }
+            if (_addressCtrl.text.trim().isEmpty) {
+              _addressCtrl.text = (match['customer_address'] ?? '').toString().trim();
+            }
+          });
+        }
+      }
       _fetchPatientPackages();
     });
   }
@@ -7425,6 +7560,7 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
           'patient_phone': _phoneCtrl.text.trim(),
           'patient_age': int.tryParse(_ageCtrl.text.trim()),
           'patient_gender': _gender,
+          'patient_address': _addressCtrl.text.trim(),
           'appointment_date': DateFormat('yyyy-MM-dd').format(_date),
           'appointment_time': timeStr,
           'doctor_name': _doctorName,
@@ -7526,6 +7662,14 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
               ],
 
               // Patient Info
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.person_search_outlined, size: 16),
+                  label: const Text('Search Saved Patient by Name / Phone', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  onPressed: _openSavedCustomerSearch,
+                ),
+              ),
               TextField(
                 controller: _nameCtrl,
                 decoration: InputDecoration(
@@ -7589,6 +7733,19 @@ class _NewAppointmentDialogState extends State<_NewAppointmentDialog> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _addressCtrl,
+                maxLines: 2,
+                minLines: 1,
+                decoration: InputDecoration(
+                  labelText: 'Patient Address',
+                  hintText: 'House / Street / Locality / City...',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.location_on_outlined, size: 18),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
               ),
               const SizedBox(height: 10),
 
@@ -8700,24 +8857,40 @@ class _CreateSubscriptionDialogState extends State<_CreateSubscriptionDialog> {
               // Service Item Selection from Item Master
               _isLoadingItems
                   ? const Center(child: Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator(color: Color(0xFF7C3AED))))
-                  : DropdownButtonFormField<dynamic>(
-                      value: _selectedItem,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Select Service / Therapy from Item Master *',
-                        prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
-                        isDense: true,
-                        border: OutlineInputBorder(),
+                  : DropdownSearch<Map<String, dynamic>>(
+                      items: (filter, _) {
+                        final list = _availableItems.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                        if (filter.trim().isEmpty) return list;
+                        final q = filter.trim().toLowerCase();
+                        return list.where((item) {
+                          final name = (item['item_name'] ?? '').toString().toLowerCase();
+                          final code = (item['item_code'] ?? '').toString().toLowerCase();
+                          return name.contains(q) || code.contains(q);
+                        }).toList();
+                      },
+                      selectedItem: _selectedItem is Map ? Map<String, dynamic>.from(_selectedItem as Map) : null,
+                      compareFn: (a, b) => a['id'] == b['id'],
+                      itemAsString: (item) =>
+                          '${item['item_name']} (Stock: ${item['current_stock'] ?? 0}) - Rate: ₹${item['retail_sale_price'] ?? item['rate'] ?? 0}',
+                      decoratorProps: const DropDownDecoratorProps(
+                        decoration: InputDecoration(
+                          labelText: 'Select Service / Therapy from Item Master *',
+                          prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
                       ),
-                      items: _availableItems.map((item) {
-                        return DropdownMenuItem(
-                          value: item,
-                          child: Text(
-                            '${item['item_name']} (Stock: ${item['current_stock'] ?? 0}) - Rate: ₹${item['retail_sale_price'] ?? item['rate'] ?? 0}',
-                            overflow: TextOverflow.ellipsis,
+                      popupProps: const PopupProps.menu(
+                        showSearchBox: true,
+                        searchFieldProps: TextFieldProps(
+                          decoration: InputDecoration(
+                            hintText: 'Search service or therapy item...',
+                            prefixIcon: Icon(Icons.search, size: 18),
+                            isDense: true,
+                            border: OutlineInputBorder(),
                           ),
-                        );
-                      }).toList(),
+                        ),
+                      ),
                       onChanged: (val) {
                         setState(() {
                           _selectedItem = val;

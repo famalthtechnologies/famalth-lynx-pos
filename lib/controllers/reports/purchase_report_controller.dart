@@ -20,6 +20,7 @@ class PurchaseReportController extends ChangeNotifier {
   List<PurchaseOrderReport> list = [];
 
   double totalAmount = 0;
+  double totalGst = 0;
   double totalRoundOff = 0;
   int totalOrders = 0;
 
@@ -72,6 +73,7 @@ class PurchaseReportController extends ChangeNotifier {
 
     totalOrders = list.length;
 
+    totalGst = list.fold(0, (sum, e) => sum + e.gstAmount);
     totalRoundOff = list.fold(0, (sum, e) => sum + e.roundOffAmount);
     totalAmount = list.fold(
       0,

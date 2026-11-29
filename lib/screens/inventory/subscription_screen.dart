@@ -2883,6 +2883,36 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                       ),
                                       SizedBox(
                                         width: compactFieldWidth,
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [10, 15, 30].map((days) {
+                                            final targetEnd = _dateOnly(_startDate.add(Duration(days: days - 1)));
+                                            final isSelected = _dateOnly(_endDate) == targetEnd;
+                                            return ChoiceChip(
+                                              label: Text(
+                                                '$days Days',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isSelected ? Colors.white : const Color(0xFF1E293B),
+                                                ),
+                                              ),
+                                              selected: isSelected,
+                                              selectedColor: const Color(0xFF0B5CAD),
+                                              backgroundColor: const Color(0xFFF1F5F9),
+                                              visualDensity: VisualDensity.compact,
+                                              onSelected: (_) {
+                                                setState(() => _endDate = targetEnd);
+                                                _syncSuggestedPaymentAmount(force: true);
+                                              },
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ),
+                                      SizedBox(
+                                        width: compactFieldWidth,
                                         child: DropdownButtonFormField<String>(
                                           value: _deliveryType,
                                           decoration: const InputDecoration(

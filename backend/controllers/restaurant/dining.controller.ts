@@ -599,6 +599,15 @@ export const getTableDiningInfo = async (req: Request, res: Response) => {
             payment_status: allSettled ? 'PAID' : 'UNPAID'
         } : null;
 
+        let hasAiAssistant = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+        try {
+            if (!hasAiAssistant && (req as any).propertyDb?.models?.outlet_settings) {
+                const oSet = await (req as any).propertyDb.models.outlet_settings.findOne({ where: { outlet_id } });
+                const k = (oSet?.settings?.ai_api_key || '').toString().trim();
+                if (k.length > 0) hasAiAssistant = true;
+            }
+        } catch (_) {}
+
         return res.json({
             success: true,
             data: {
@@ -619,7 +628,8 @@ export const getTableDiningInfo = async (req: Request, res: Response) => {
                     enable_payment_gateway: enablePaymentGateway,
                     payment_gateway_provider: paymentGatewayProvider,
                     merchant_upi_id: merchantUpiId,
-                    allow_negative_stock: allowNegativeStock
+                    allow_negative_stock: allowNegativeStock,
+                    has_ai_assistant: hasAiAssistant
                 },
                 allow_negative_stock: allowNegativeStock,
                 table: {
@@ -1470,5 +1480,173 @@ export const bookTablePublic = async (req: Request, res: Response) => {
     } catch (err: any) {
         console.error('[BOOK TABLE PUBLIC ERR]', err);
         return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+/**
+ * POST /api/public/dining/ai-assistant
+ * Public AI Waiter for Dining App/Web (Chat & Voice ordering using outlet's saved Gemini key)
+ */
+export const diningAiAssistant = async (req: Request, res: Response) => {
+    try {
+        const { table_id, message, customer_phone, customer_email, customer_name, history } = req.body || {};
+        if (!message || String(message).trim().length === 0) {
+            return res.status(400).json({ success: false, message: 'Message is required' });
+        }
+
+        const propertyDb = (req as any).propertyDb;
+        let outlet_id = await resolveOutletId(req);
+        if (table_id && propertyDb?.models?.restaurant_tables) {
+            const tb = await propertyDb.models.restaurant_tables.findByPk(Number(table_id));
+            if (tb?.outlet_id) outlet_id = Number(tb.outlet_id);
+        }
+
+        // Load outlet AI config from outlet_settings (fallback to env GEMINI_API_KEY)
+        let apiKey = (process.env.GEMINI_API_KEY || '').trim();
+        let modelName = 'gemini-2.5-flash';
+        let baseUrl = 'https://generativelanguage.googleapis.com';
+        if (propertyDb?.models?.outlet_settings) {
+            const oSet = await propertyDb.models.outlet_settings.findOne({ where: { outlet_id } });
+            const s = oSet?.settings || {};
+            if (s.ai_api_key && String(s.ai_api_key).trim()) apiKey = String(s.ai_api_key).trim();
+            if (s.ai_model_name && String(s.ai_model_name).trim()) modelName = String(s.ai_model_name).trim();
+            if (s.ai_base_url && String(s.ai_base_url).trim()) baseUrl = String(s.ai_base_url).trim();
+        }
+
+        if (!apiKey) {
+            return res.status(400).json({
+                success: false,
+                message: 'AI Waiter is not enabled yet. Please configure a Gemini API key in AI Settings.'
+            });
+        }
+
+        // Load active menu items for this outlet
+        const menuRows: any[] = await propertyDb.query(
+            `SELECT im.id, im.item_name, COALESCE(im.retail_sale_price, im.rate, im.mrp, 0) AS price, g.group_name AS category
+             FROM item_master im
+             LEFT JOIN groups g ON g.id = im.group_id
+             WHERE im.outlet_id = :outlet_id AND COALESCE(im.is_active, true) = true
+             ORDER BY im.item_name ASC
+             LIMIT 120`,
+            { replacements: { outlet_id }, type: propertyDb.QueryTypes.SELECT }
+        );
+
+        // Load customer's favorite / past ordered dishes if phone or email is available
+        let favoriteDishes: any[] = [];
+        const cleanPhone = (customer_phone || '').toString().trim();
+        if (cleanPhone) {
+            try {
+                favoriteDishes = await propertyDb.query(
+                    `SELECT si.item_id, si.item_name, SUM(COALESCE(si.qty, 1)) AS order_count
+                     FROM sales_items si
+                     INNER JOIN sales_headers sh ON sh.id = si.sale_id
+                     WHERE sh.outlet_id = :outlet_id AND sh.customer_phone = :cleanPhone AND COALESCE(sh.is_deleted, false) = false
+                     GROUP BY si.item_id, si.item_name
+                     ORDER BY order_count DESC
+                     LIMIT 6`,
+                    { replacements: { outlet_id, cleanPhone }, type: propertyDb.QueryTypes.SELECT }
+                );
+            } catch (_) {}
+        }
+
+        const menuContext = menuRows
+            .map((m) => `ID:${m.id} | ${m.item_name} | ₹${Number(m.price || 0).toFixed(2)}${m.category ? ` | ${m.category}` : ''}`)
+            .join('\n');
+
+        const favContext = favoriteDishes.length > 0
+            ? favoriteDishes.map((f) => `${f.item_name} (ordered ${f.order_count}x)`).join(', ')
+            : 'No prior order history for this guest.';
+
+        const convHistory = Array.isArray(history)
+            ? history.slice(-6).map((h: any) => `${h.role === 'user' ? 'Guest' : 'Waiter'}: ${h.text || ''}`).join('\n')
+            : '';
+
+        const systemPrompt = `You are a friendly, helpful AI Restaurant Waiter for this dining table.
+Customer Name: ${customer_name || 'Guest'}
+Customer Favorite / Past Dishes: ${favContext}
+
+MENU ITEMS (ONLY recommend or order items from this list, using exact IDs):
+${menuContext}
+
+INSTRUCTIONS:
+1. Answer questions about menu items, prices, and categories concisely.
+2. If the customer asks for suggestions or what to eat, prioritize their Favorite / Past Dishes if available, otherwise recommend popular menu items.
+3. If the customer asks to add or order items (via chat or voice), match the requested items to exact IDs from MENU ITEMS, set "auto_add_to_cart": true, and list them in "suggested_items".
+4. Set "place_order_now": true ONLY if the customer explicitly says to confirm/submit/place the order now (e.g., "place my order", "confirm order", "send to kitchen").
+5. Return ONLY raw JSON (no markdown fences):
+{"reply":"friendly short response","suggested_items":[{"item_id":123,"item_name":"Exact Name","qty":1}],"auto_add_to_cart":false,"place_order_now":false}`;
+
+        const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
+        const apiUrl = `${cleanBaseUrl}/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+        const https = require('https');
+        const payload = JSON.stringify({
+            contents: [{
+                role: 'user',
+                parts: [{ text: `${systemPrompt}\n\nRecent Chat:\n${convHistory}\n\nGuest Message: ${String(message).trim()}` }]
+            }],
+            generationConfig: { temperature: 0.4 }
+        });
+
+        const rawText: string = await new Promise((resolve, reject) => {
+            const parsedUrl = new URL(apiUrl);
+            const reqHttps = https.request({
+                hostname: parsedUrl.hostname,
+                path: `${parsedUrl.pathname}${parsedUrl.search}`,
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+            }, (resp: any) => {
+                let data = '';
+                resp.on('data', (chunk: any) => { data += chunk; });
+                resp.on('end', () => {
+                    try {
+                        const json = JSON.parse(data);
+                        const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                        if (!txt && json?.error?.message) {
+                            return reject(new Error(json.error.message));
+                        }
+                        resolve(txt);
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+            });
+            reqHttps.on('error', reject);
+            reqHttps.write(payload);
+            reqHttps.end();
+        });
+
+        let parsed: any = { reply: rawText, suggested_items: [], auto_add_to_cart: false, place_order_now: false };
+        try {
+            const cleaned = rawText.replace(/```json|```/gi, '').trim();
+            parsed = JSON.parse(cleaned);
+        } catch (_) {}
+
+        const menuById = new Map<number, any>(menuRows.map((m) => [Number(m.id), m]));
+        const validatedItems = (Array.isArray(parsed.suggested_items) ? parsed.suggested_items : [])
+            .map((s: any) => {
+                const m = menuById.get(Number(s.item_id));
+                if (!m) return null;
+                return {
+                    item_id: Number(m.id),
+                    item_name: m.item_name,
+                    qty: Math.max(1, Number(s.qty || 1)),
+                    rate: Number(m.price || 0)
+                };
+            })
+            .filter(Boolean);
+
+        return res.json({
+            success: true,
+            data: {
+                reply: parsed.reply || 'Here are some options from our menu.',
+                suggested_items: validatedItems,
+                auto_add_to_cart: Boolean(parsed.auto_add_to_cart) && validatedItems.length > 0,
+                place_order_now: Boolean(parsed.place_order_now) && validatedItems.length > 0,
+                favorite_dishes: favoriteDishes
+            }
+        });
+    } catch (err: any) {
+        console.error('[DINING AI ASSISTANT ERR]', err);
+        return res.status(500).json({ success: false, message: err.message || 'AI Assistant failed' });
     }
 };

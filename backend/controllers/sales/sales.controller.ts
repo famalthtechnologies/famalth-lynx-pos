@@ -3081,6 +3081,15 @@ async function createSaleVersion({
             const dbItem = itemMasterMap.get(Number(row.item_id));
             const isRecipeBased = dbItem?.is_recipe_based ?? false;
             const isStockable = dbItem?.stockable ?? true;
+            let runningAssembly: any = null;
+            if (req.propertyDb.models.assembly_headers && row.item_id) {
+                runningAssembly = await req.propertyDb.models.assembly_headers.findOne({
+                    where: { outlet_id, parent_item_id: row.item_id, status: 'RUNNING' },
+                    order: [['id', 'DESC']],
+                    transaction
+                }).catch(() => null);
+            }
+            const shouldDeductComponents = Boolean(isRecipeBased || runningAssembly);
 
             // Calculate delta stock adjustment if converted from Delivery Challan
             const challanKey = String(row.item_id);
@@ -3092,7 +3101,7 @@ async function createSaleVersion({
                 originalChallanQtyMap.delete(challanKey); // Mark as processed
             }
 
-            if (!isRecipeBased && isStockable && effectiveQtyForStock !== 0) {
+            if (!shouldDeductComponents && isStockable && effectiveQtyForStock !== 0) {
                 if (effectiveQtyForStock > 0) {
                     stockLedgerLines.push({
                         item_code: row.item_code,
@@ -3115,24 +3124,51 @@ async function createSaleVersion({
                     });
                 }
             }
-            if (isRecipeBased && effectiveQtyForStock > 0) {
+            if (shouldDeductComponents && effectiveQtyForStock > 0) {
                 const bomComponents = await req.propertyDb.models.item_boms.findAll({
                     where: { outlet_id, parent_item_id: row.item_id },
                     include: [{ model: req.propertyDb.models.item_master, as: 'component_item', where: { is_active: true } }],
                     transaction
                 });
-                for (const bomComp of bomComponents) {
-                    if (bomComp.component_item) {
-                        stockLedgerLines.push({
-                            item_code: bomComp.component_item.item_code,
-                            item_name: bomComp.component_item.item_name,
-                            brand: bomComp.component_item.brand,
-                            qty_out: Number(bomComp.quantity) * effectiveQtyForStock,
-                            is_bom_component: true,
-                            parent_item_code: row.item_code,
-                            parent_item_name: row.item_name,
-                            parent_brand: row.brand || dbItem?.brand
-                        });
+                if (bomComponents.length > 0) {
+                    for (const bomComp of bomComponents) {
+                        if (bomComp.component_item) {
+                            stockLedgerLines.push({
+                                item_code: bomComp.component_item.item_code,
+                                item_name: bomComp.component_item.item_name,
+                                brand: bomComp.component_item.brand,
+                                qty_out: Number(bomComp.quantity) * effectiveQtyForStock,
+                                is_bom_component: true,
+                                parent_item_code: row.item_code,
+                                parent_item_name: row.item_name,
+                                parent_brand: row.brand || dbItem?.brand
+                            });
+                        }
+                    }
+                } else if (runningAssembly && req.propertyDb.models.assembly_items) {
+                    const asmItems = await req.propertyDb.models.assembly_items.findAll({
+                        where: { assembly_id: runningAssembly.id, outlet_id },
+                        include: [{ model: req.propertyDb.models.item_master, as: 'component_item', required: false }],
+                        transaction
+                    }).catch(() => []);
+                    const producedQty = Number(runningAssembly.qty || 1) > 0 ? Number(runningAssembly.qty || 1) : 1;
+                    for (const ai of asmItems) {
+                        const comp = ai.component_item || (ai.component_item_id ? itemMasterMap.get(Number(ai.component_item_id)) : null);
+                        if (comp) {
+                            const perUnitQty = Number(ai.qty_used || ai.qty_required || 0) / producedQty;
+                            if (perUnitQty > 0) {
+                                stockLedgerLines.push({
+                                    item_code: comp.item_code,
+                                    item_name: comp.item_name,
+                                    brand: comp.brand,
+                                    qty_out: perUnitQty * effectiveQtyForStock,
+                                    is_bom_component: true,
+                                    parent_item_code: row.item_code,
+                                    parent_item_name: row.item_name,
+                                    parent_brand: row.brand || dbItem?.brand
+                                });
+                            }
+                        }
                     }
                 }
             }

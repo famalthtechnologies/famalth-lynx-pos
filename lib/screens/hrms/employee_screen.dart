@@ -5443,13 +5443,17 @@ Map<String, dynamic> _calculateSalaryBreakdown(double baseSalary, Map<String, dy
     }
   }
 
+  double parseFixedAmount(Map<String, dynamic> comp) {
+    final raw = (comp['formula'] ?? comp['amount'] ?? comp['fixed_amount'] ?? '').toString();
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9.]'), '').trim();
+    return double.tryParse(cleaned) ?? 0.0;
+  }
+
   for (final comp in fixedDeductions) {
     final name = comp['name']?.toString() ?? '';
-    double val = 0.0;
-    if (name.toLowerCase().contains('tax') || name.toLowerCase().contains('pt')) {
+    double val = parseFixedAmount(comp);
+    if (val <= 0 && (name.toLowerCase().contains('tax') || name.toLowerCase().contains('pt'))) {
       val = 200.0;
-    } else {
-      val = 0.0; 
     }
     deductions.add({
       'name': name,
@@ -5460,19 +5464,19 @@ Map<String, dynamic> _calculateSalaryBreakdown(double baseSalary, Map<String, dy
     totalDeductions += val;
   }
 
-  if (fixedEarnings.isNotEmpty) {
-    final remainder = baseSalary - totalEarnings;
-    final valPerComp = remainder > 0 ? remainder / fixedEarnings.length : 0.0;
-    for (final comp in fixedEarnings) {
-      final name = comp['name']?.toString() ?? '';
-      earnings.add({
-        'name': name,
-        'value': valPerComp,
-        'nature': 'Earning',
-        'type': 'Fixed',
-      });
-      totalEarnings += valPerComp;
+  for (final comp in fixedEarnings) {
+    final name = comp['name']?.toString() ?? '';
+    double val = parseFixedAmount(comp);
+    if (val <= 0 && (name.toLowerCase().contains('basic') || name.toLowerCase().contains('base'))) {
+      val = baseSalary;
     }
+    earnings.add({
+      'name': name,
+      'value': val,
+      'nature': 'Earning',
+      'type': 'Fixed',
+    });
+    totalEarnings += val;
   }
 
   // Safety check: If no explicit Basic or Base salary component was added in the earnings list,

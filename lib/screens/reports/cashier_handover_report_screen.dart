@@ -630,10 +630,43 @@ class _CashierHandoverReportScreenState extends State<CashierHandoverReportScree
             onPressed: () => _selectDateRange(context),
             icon: const Icon(Icons.date_range, color: posOrange, size: 18),
             label: Text(
-              '${_df.format(_fromDate)} ➜ ${_df.format(_toDate)}',
+              'Date Range: ${_df.format(_fromDate)} ➜ ${_df.format(_toDate)}',
               style: const TextStyle(color: posTextDark, fontWeight: FontWeight.bold, fontSize: 13),
             ),
           ),
+          ...[
+            {'label': 'Day', 'days': 0},
+            {'label': 'Week', 'days': 6},
+            {'label': 'Month', 'days': -1},
+          ].map((preset) {
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final targetFrom = preset['days'] == -1
+                ? DateTime(now.year, now.month, 1)
+                : today.subtract(Duration(days: preset['days'] as int));
+            final isSel = _df.format(_fromDate) == _df.format(targetFrom) &&
+                _df.format(_toDate) == _df.format(today);
+            return ChoiceChip(
+              label: Text(
+                preset['label'] as String,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isSel ? Colors.white : posTextDark,
+                ),
+              ),
+              selected: isSel,
+              selectedColor: posOrange,
+              backgroundColor: const Color(0xFFF8FAFC),
+              onSelected: (_) {
+                setState(() {
+                  _fromDate = targetFrom;
+                  _toDate = today;
+                });
+                _loadReport();
+              },
+            );
+          }),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

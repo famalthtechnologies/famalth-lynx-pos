@@ -279,8 +279,13 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   bool _hasInitializedDiningCalls = false;
   final Set<String> _seenReservationIds = {};
   bool _hasInitializedReservations = false;
+  static final Set<String> _dismissedTodayEventDates = {};
   bool _hasShownTodayEventAlert = false;
   bool _isReservationAlertOpen = false;
+  int _todayBookingsMadeCount = 0;
+  int _todayEventsAndReservedCount = 0;
+  int _upcomingBookingsCount = 0;
+  List<Map<String, dynamic>> _todayReservedBanners = [];
   String currentVersion = "";
   final InventoryDashboardController dashboardCtrl =
       InventoryDashboardController();
@@ -1001,6 +1006,38 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         final List<dynamic> list = res['data'];
         final now = DateTime.now();
 
+        int bookingsMadeToday = 0;
+        int eventsTodayCount = 0;
+        int upcomingCount = 0;
+        final List<Map<String, dynamic>> todayBanners = [];
+        for (final raw in list) {
+          if (raw is! Map) continue;
+          final r = Map<String, dynamic>.from(raw);
+          final createdDt = DateTime.tryParse((r['created_at'] ?? '').toString())?.toLocal();
+          if (createdDt != null && createdDt.year == now.year && createdDt.month == now.month && createdDt.day == now.day) {
+            bookingsMadeToday++;
+          }
+          final st = (r['status'] ?? '').toString().toLowerCase();
+          if (st != 'cancelled' && st != 'completed' && st != 'rejected' && st != 'seated') {
+            final resvDt = DateTime.tryParse((r['reservation_time'] ?? '').toString())?.toLocal();
+            if (resvDt != null && resvDt.year == now.year && resvDt.month == now.month && resvDt.day == now.day) {
+              eventsTodayCount++;
+              todayBanners.add(r);
+            }
+            if (resvDt != null && resvDt.isAfter(now)) {
+              upcomingCount++;
+            }
+          }
+        }
+        if (mounted) {
+          setState(() {
+            _todayBookingsMadeCount = bookingsMadeToday;
+            _todayEventsAndReservedCount = eventsTodayCount;
+            _upcomingBookingsCount = upcomingCount;
+            _todayReservedBanners = todayBanners;
+          });
+        }
+
         if (!_hasInitializedReservations) {
           final List<Map<String, dynamic>> todayEvents = [];
           for (final raw in list) {
@@ -1010,7 +1047,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
             if (id.isNotEmpty) _seenReservationIds.add(id);
 
             final st = (r['status'] ?? '').toString().toLowerCase();
-            if (st == 'cancelled' || st == 'completed' || st == 'rejected') continue;
+            if (st == 'cancelled' || st == 'completed' || st == 'rejected' || st == 'seated') continue;
             final dt = DateTime.tryParse((r['reservation_time'] ?? '').toString())?.toLocal();
             if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
               todayEvents.add(r);
@@ -1018,8 +1055,23 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
           }
           _hasInitializedReservations = true;
 
-          if (todayEvents.isNotEmpty && !_hasShownTodayEventAlert && !_isReservationAlertOpen && !_isDiningAlertOpen && !_isCustomerOrderAlertOpen && mounted) {
+          final todayKey = DateFormat('yyyy-MM-dd').format(now);
+          bool alreadyDismissed = _dismissedTodayEventDates.contains(todayKey);
+          if (!alreadyDismissed) {
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              alreadyDismissed = prefs.getBool('today_event_alert_dismissed_$todayKey') ?? false;
+              if (alreadyDismissed) _dismissedTodayEventDates.add(todayKey);
+            } catch (_) {}
+          }
+
+          if (todayEvents.isNotEmpty && !alreadyDismissed && !_hasShownTodayEventAlert && !_isReservationAlertOpen && !_isDiningAlertOpen && !_isCustomerOrderAlertOpen && mounted) {
             _hasShownTodayEventAlert = true;
+            _dismissedTodayEventDates.add(todayKey);
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('today_event_alert_dismissed_$todayKey', true);
+            } catch (_) {}
             _showReservationAlertDialog(
               todayEvents.first,
               isTodayEventReminder: true,
@@ -3737,6 +3789,86 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
 
     return Column(
       children: [
+        if (ModuleCapability.hasRestaurant(_businessModule) && _todayReservedBanners.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFFEEF2FF), Color(0xFFF5F3FF)],
+              ),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFC7D2FE)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4F46E5).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.celebration_rounded, color: Color(0xFF4F46E5), size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Today's Reserved Tables & Events (${_todayReservedBanners.length})",
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E1B4B)),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: _todayReservedBanners.map((b) {
+                          final tables = (b['table_names'] ?? (b['table_id'] != null ? 'T${b['table_id']}' : 'Table')).toString();
+                          final ev = (b['event_type'] ?? 'Dining').toString();
+                          final customEv = (b['custom_event_name'] ?? '').toString().trim();
+                          final evLabel = (ev == 'Custom' && customEv.isNotEmpty) ? customEv : ev;
+                          final dt = DateTime.tryParse((b['reservation_time'] ?? '').toString())?.toLocal();
+                          final tStr = dt != null ? DateFormat('hh:mm a').format(dt) : '';
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFC7D2FE)),
+                            ),
+                            child: Text(
+                              '$tables • $evLabel (${b['customer_name'] ?? 'Guest'}${tStr.isNotEmpty ? ' • $tStr' : ''})',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF312E81)),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF4F46E5),
+                    side: const BorderSide(color: Color(0xFFA5B4FC)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.assessment_outlined, size: 15),
+                  label: const Text('View Report', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
         GridView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -3838,6 +3970,44 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
               Icons.account_balance_outlined,
               const Color(0xFFE11D48),
             ),
+            if (ModuleCapability.hasRestaurant(_businessModule)) ...[
+              _statCard(
+                'Today Bookings Made',
+                '$_todayBookingsMadeCount',
+                Icons.book_online_outlined,
+                const Color(0xFF0284C7),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                  );
+                },
+              ),
+              _statCard(
+                'Today Events / Reserved',
+                '$_todayEventsAndReservedCount',
+                Icons.celebration_outlined,
+                const Color(0xFF7C3AED),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                  );
+                },
+              ),
+              _statCard(
+                'Upcoming Bookings',
+                '$_upcomingBookingsCount',
+                Icons.event_available_outlined,
+                const Color(0xFF059669),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ReservationReportScreen()),
+                  );
+                },
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
@@ -5316,7 +5486,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         ),
       },
       {
-        'category': 'Retail & POS',
+        'category': 'Inventory & Warehouse',
         'icon': Icons.storefront_rounded,
         'label': 'B2B Wholesale Marketplace',
         'permission': 'PURCHASE_ORDER',
@@ -5330,7 +5500,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         ),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.forum_rounded,
         'label': 'Merchant Community & Chat',
         'subLabel': 'Regional merchant channels & 1-on-1 private messaging',
@@ -5459,7 +5629,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SupplierReturnRefundScreen())),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.assignment_return_outlined,
         'label': 'Pending Refunds',
         'permission': 'PENDING_REFUNDS',
@@ -5580,7 +5750,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const UserManagementScreen())),
       },
       {
-        'category': _isHospitalityBusiness ? 'Masters & Departments' : 'Masters',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : (_isHospitalityBusiness ? 'Masters & Departments' : 'Masters'),
         'icon': Icons.stars_outlined,
         'label': 'Loyalty Program',
         'permission': 'LOYALTY_PROGRAM',
@@ -5850,7 +6020,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecurringExpensesScreen())),
       },
       {
-        'category': 'Finance & Expenses',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Finance & Expenses',
         'icon': Icons.local_shipping_outlined,
         'label': 'Delivery Challans',
         'permission': 'DELIVERY_CHALLANS',
@@ -5992,7 +6162,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SchemeAnalysisScreen())),
       },
       {
-        'category': 'Reports',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Reports',
         'icon': Icons.workspace_premium_outlined,
         'label': 'Loyalty Report',
         'permission': 'LOYALTY_REPORT',
@@ -6006,7 +6176,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreAnalysisScreen())),
       },
       {
-        'category': 'Operations',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Operations',
         'icon': Icons.confirmation_number_outlined,
         'label': 'Lucky Draw Campaigns',
         'permission': 'LUCKY_DRAW',
@@ -6537,7 +6707,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SaleScreen())),
       },
       {
-        'category': 'Retail & POS',
+        'category': 'Inventory & Warehouse',
         'icon': Icons.storefront_rounded,
         'label': 'B2B Wholesale Marketplace',
         'subLabel': 'Browse verified vendors, order commodities at wholesale rates & auto-generate PO',

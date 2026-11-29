@@ -1300,8 +1300,8 @@ exports.getHrmsDashboardOverview = async (req, res) => {
 
     // 2. Build employee and punch where clauses
     const empWhere: any = {
-      outlet_id,
-      status: { [Op.or]: ['Active', 'active', null] }
+      outlet_id: { [Op.or]: [outlet_id, null, 0] },
+      status: { [Op.or]: [{ [Op.iLike]: 'active' }, { [Op.is]: null }] }
     };
     const punchWhere: any = { outlet_id, punch_date: today };
 
@@ -1317,7 +1317,15 @@ exports.getHrmsDashboardOverview = async (req, res) => {
     }
 
     // 3. Aggregate metrics
-    const totalEmployees = await hr_employees.count({ where: empWhere });
+    let totalEmployees = await hr_employees.count({ where: empWhere });
+    if (totalEmployees === 0 && empWhere.office_id !== undefined) {
+      totalEmployees = await hr_employees.count({
+        where: {
+          outlet_id: { [Op.or]: [outlet_id, null, 0] },
+          status: { [Op.or]: [{ [Op.iLike]: 'active' }, { [Op.is]: null }] }
+        }
+      });
+    }
 
     const todayPunches = await hr_attendance_punches.findAll({
       where: punchWhere,
