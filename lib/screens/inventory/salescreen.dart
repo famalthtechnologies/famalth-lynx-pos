@@ -7,8 +7,10 @@ import 'dart:io';
 
 import 'package:dropdown_search/dropdown_search.dart';
 import 'package:excel/excel.dart' as exc;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:retailpos/core/api/endpoints.dart';
 import 'package:retailpos/screens/inventory/goods_receiving_screen.dart';
@@ -106,6 +108,7 @@ class _SaleScreenState extends State<SaleScreen> {
   Timer? _restaurantPollingTimer;
   bool _isRestaurantModule = false;
   bool get _isRestaurantActive => _isRestaurantModule || _isKotOrderLocked;
+  bool _oldStyleBilling = false;
 
   List<Map<String, dynamic>> _salespersons = [];
   Map<String, dynamic>? _selectedSalesperson;
@@ -257,6 +260,7 @@ class _SaleScreenState extends State<SaleScreen> {
     if (widget.businessModule != null && widget.businessModule!.isNotEmpty) {
       _cachedBusinessModule = widget.businessModule!;
     }
+    _loadOldStyleBillingPref();
     _barcodeFocusNode = KeyboardControlFocusNode(
       shouldPreventKeyboard: () {
         if (!mounted) return false;
@@ -3417,6 +3421,16 @@ class _SaleScreenState extends State<SaleScreen> {
     _amountPaid.text = total.toStringAsFixed(2);
   }
 
+  Future<void> _loadOldStyleBillingPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool('pos_old_style_billing') ?? false;
+      if (mounted && enabled != _oldStyleBilling) {
+        setState(() => _oldStyleBilling = enabled);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _editQtyDialog(int index) async {
     final totalQtyForItem = _items
         .where((row) => row.itemId == _items[index].itemId)
@@ -3425,34 +3439,46 @@ class _SaleScreenState extends State<SaleScreen> {
       text:
           totalQtyForItem.toStringAsFixed(totalQtyForItem % 1 == 0 ? 0 : 2),
     );
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: controller.text.length,
+    );
     final qty = await showDialog<double>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         title: const Text('Edit Quantity'),
         content: TextField(
           controller: controller,
-          autofocus: !context.watch<UiPreferencesController>().touchMode,
+          autofocus: _oldStyleBilling || !context.watch<UiPreferencesController>().touchMode,
+          textInputAction: TextInputAction.done,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
             labelText: 'Quantity',
             helperText: 'Example: 1, 5, 12.5 or 100',
           ),
+          onSubmitted: (_) =>
+              Navigator.pop(dialogCtx, double.tryParse(controller.text.trim())),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogCtx),
             child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () =>
-                Navigator.pop(context, double.tryParse(controller.text.trim())),
+                Navigator.pop(dialogCtx, double.tryParse(controller.text.trim())),
             child: const Text('Update'),
           ),
         ],
       ),
     );
-    controller.dispose();
+    Future.delayed(const Duration(milliseconds: 350), controller.dispose);
     if (qty != null) _updateLineQty(index, qty, isTotalQty: true);
+    if (_oldStyleBilling && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _barcodeFocusNode.requestFocus();
+      });
+    }
   }
 
   Future<void> _editTaxDialog(int index) async {
@@ -11866,6 +11892,9 @@ class _SaleScreenState extends State<SaleScreen> {
             ],
           ),
           const SizedBox(height: 18),
+          if (_oldStyleBilling)
+            Expanded(child: _buildOldStyleBillingRows())
+          else ...[
           SizedBox(
             height: 48,
             child: Row(
@@ -12236,9 +12265,168 @@ class _SaleScreenState extends State<SaleScreen> {
             },
           ),
         ),
+          ],
           const SizedBox(height: 14),
           _buildSchemeSelectionBar(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildOldStyleBillingRows() {
+    final computedItems = _invoice.items;
+    if (computedItems.isEmpty) {
+      return Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.qr_code_scanner_rounded, size: 42, color: Color(0xFF94A3B8)),
+              SizedBox(height: 10),
+              Text(
+                'Scan barcode or search item above to add rows',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Click any row to quickly change quantity',
+                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final hCtrl = ScrollController();
+    final vCtrl = ScrollController();
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            dragDevices: {
+              PointerDeviceKind.touch,
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.trackpad,
+            },
+          ),
+          child: Scrollbar(
+            controller: vCtrl,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: vCtrl,
+              scrollDirection: Axis.vertical,
+              child: Scrollbar(
+                controller: hCtrl,
+                thumbVisibility: true,
+                notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+                child: SingleChildScrollView(
+                  controller: hCtrl,
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 760),
+                    child: DataTable(
+                      showCheckboxColumn: false,
+                      headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
+                      columnSpacing: 22,
+                      dataRowMinHeight: 50,
+                      dataRowMaxHeight: 60,
+                      columns: const [
+                        DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Item Name / Code', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Unit', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Rate', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Qty (Tap Row)', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Disc', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Tax %', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Total', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Action', style: TextStyle(fontWeight: FontWeight.bold))),
+                      ],
+                      rows: List.generate(computedItems.length, (index) {
+                        final line = computedItems[index];
+                        final isFree = line.isSchemeFree || line.isAdvanceFree;
+                        final nameDisplay = line.brand != null && line.brand!.trim().isNotEmpty
+                            ? '${line.brand!.trim()} - ${line.itemName}'
+                            : line.itemName;
+                        return DataRow(
+                          color: WidgetStateProperty.all(index.isEven ? Colors.white : const Color(0xFFF8FAFC)),
+                          onSelectChanged: isFree ? null : (_) => _editQtyDialog(index),
+                          cells: [
+                            DataCell(Text('${index + 1}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                            DataCell(
+                              SizedBox(
+                                width: 230,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(nameDisplay, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                    if (line.itemCode.trim().isNotEmpty)
+                                      Text(line.itemCode, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            DataCell(Text(line.unit)),
+                            DataCell(Text(CurrencyService.format(line.rate))),
+                            DataCell(
+                              isFree
+                                  ? Text('${line.qty} (Free)', style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold))
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          onTap: () => _editQtyDialog(index),
+                                          borderRadius: BorderRadius.circular(6),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEFF6FF),
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                                            ),
+                                            child: Text(
+                                              line.qty % 1 == 0 ? line.qty.toInt().toString() : line.qty.toStringAsFixed(2),
+                                              style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                            DataCell(Text(CurrencyService.format(line.lineDiscount))),
+                            DataCell(Text('${line.taxPercent.toStringAsFixed(line.taxPercent % 1 == 0 ? 0 : 2)}%')),
+                            DataCell(Text(CurrencyService.format(_displayLineTotal(line)), style: const TextStyle(fontWeight: FontWeight.bold))),
+                            DataCell(
+                              isFree
+                                  ? const SizedBox.shrink()
+                                  : IconButton(
+                                      tooltip: 'Remove Item',
+                                      icon: const Icon(Icons.delete_outline, color: Colors.red, size: 19),
+                                      onPressed: () => _updateLineQty(index, 0),
+                                    ),
+                            ),
+                          ],
+                        );
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -12367,6 +12555,9 @@ class _SaleScreenState extends State<SaleScreen> {
             ],
           ),
           const SizedBox(height: 14),
+          if (_oldStyleBilling)
+            const Spacer()
+          else
           Expanded(
             child: computedItems.isEmpty
                 ? const Center(
@@ -12532,6 +12723,9 @@ class _SaleScreenState extends State<SaleScreen> {
               ),
             ),
           ],
+          if (_oldStyleBilling)
+            const Spacer()
+          else
           Expanded(
             child: computedItems.isEmpty
                 ? const Center(

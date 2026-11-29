@@ -102,6 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
   }
 
   String _currentMachineId = LocalPreferences.getSystemHardwareId();
+  bool _oldStyleBilling = false;
   static const List<CountryPreset> _countryPresets = [
     CountryPreset(
       name: 'India',
@@ -305,6 +306,13 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
       _selectedCustomModules = ModuleCapability.parseModules(mod).where((m) => m != 'ALL').toSet();
       _currentMachineId = machineId;
     });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final oldStyle = prefs.getBool('pos_old_style_billing') ?? false;
+      if (mounted) {
+        setState(() => _oldStyleBilling = oldStyle);
+      }
+    } catch (_) {}
   }
 
   String getMachineBillPrinter(SystemSettings s, String machineId) {
@@ -1658,10 +1666,22 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                           _settingRow(
                             title: 'Enable Salesperson Tagging',
                             description: 'Show salesperson selector and calculate commission on sale',
-                            isLast: true,
                             control: Switch.adaptive(
                               value: s.enableSalespersonTagging,
                               onChanged: (v) => setState(() => s.enableSalespersonTagging = v),
+                            ),
+                          ),
+                          _settingRow(
+                            title: 'Enable Old-Style Billing (Scan & Row Mode)',
+                            description: 'Hide product grid & cart list; scan items directly into full-width Windows-style rows',
+                            isLast: true,
+                            control: Switch.adaptive(
+                              value: _oldStyleBilling,
+                              onChanged: (v) async {
+                                setState(() => _oldStyleBilling = v);
+                                final prefs = await SharedPreferences.getInstance();
+                                await prefs.setBool('pos_old_style_billing', v);
+                              },
                             ),
                           ),
                         ],
