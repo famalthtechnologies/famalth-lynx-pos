@@ -845,48 +845,182 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
   };
 
   const hasCustom = Boolean((customBody || emp.offer_letter_content || '').toString().trim());
-  const pagesHtml = hasCustom
-    ? `<div style="color: #1E293B; font-size: 14px; line-height: 1.7;">${replaceVars((customBody || emp.offer_letter_content).toString()).replace(/\n/g, '<br/>')}</div>`
-    : [1, 2, 3, 4].map((n) => {
-        const title = tpl?.[`page${n}_title`] || `Section ${n}`;
-        const body = replaceVars(tpl?.[`page${n}_body`] || '');
-        if (!body.trim()) return '';
-        return `
-          <div style="margin-bottom: 22px; padding: 16px; background: #F8FAFC; border-left: 4px solid #0F172A; border-radius: 6px;">
-            <h3 style="margin: 0 0 8px 0; color: #0F172A; font-size: 15px;">Page ${n}: ${title}</h3>
-            <div style="color: #334155; font-size: 13.5px; line-height: 1.65;">${body.replace(/\n/g, '<br/>')}</div>
-          </div>`;
-      }).join('');
+  const fullLetterSections = hasCustom
+    ? [{ title: 'Offer of Employment', body: replaceVars((customBody || emp.offer_letter_content).toString()) }]
+    : [1, 2, 3, 4]
+        .map((n) => ({
+          title: String(tpl?.[`page${n}_title`] || `Section ${n}`).trim(),
+          body: replaceVars(tpl?.[`page${n}_body`] || '').trim()
+        }))
+        .filter((s) => s.body.length > 0);
 
-  const hrSigHtml = tpl?.hr_signature_base64
-    ? `<img src="data:image/png;base64,${tpl.hr_signature_base64}" style="max-height: 55px; display: block; margin-bottom: 4px;" />`
-    : `<div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>`;
-  const stampHtml = tpl?.show_verified_stamp !== false
-    ? `<div style="display:inline-block; border: 2px solid #059669; color: #059669; padding: 6px 12px; border-radius: 999px; font-weight: bold; font-size: 11px; letter-spacing: 1px;">VERIFIED &bull; ${companyName.toUpperCase()}</div>`
-    : '';
+  const desigTitle = desig?.name || 'Staff';
+  const deptTitle = emp.department || 'General';
+  const officeTitle = office?.office_name || 'Head Office';
+  const monthlySal = Number(emp.base_salary || 0);
+  const annualCtc = Math.round(monthlySal * 12);
+  const compSigTitle = replaceVars(tpl?.company_signatory_title || companyName);
 
+  // Build Offer Letter PDF attachment using PDFKit
+  const pdfBuffer: Buffer = await new Promise((resolve, reject) => {
+    try {
+      const PDFDocument = require('pdfkit');
+      const doc = new PDFDocument({ size: 'A4', margin: 45, bufferPages: true });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      const cleanPdf = (s: string) =>
+        String(s || '')
+          .replace(/—|–|•/g, '-')
+          .replace(/[’‘]/g, "'")
+          .replace(/[“”]/g, '"')
+          .replace(/₹/g, 'INR ');
+
+      // Classic Letterhead
+      doc.font('Helvetica-Bold').fontSize(18).fillColor('#111827').text(cleanPdf(companyName.toUpperCase()));
+      if (companyAddress) {
+        doc.font('Helvetica').fontSize(9.5).fillColor('#6B7280').text(cleanPdf(companyAddress));
+      }
+      doc.moveDown(0.3);
+      const yLine = doc.y;
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#1F2937')
+        .text(`Date: ${emp.hire_date || ''}   |   Ref: ${emp.employee_code || ''}`, { align: 'right' });
+      doc.moveTo(45, doc.y + 4).lineTo(550, doc.y + 4).lineWidth(1).strokeColor('#111827').stroke();
+      doc.moveDown(1);
+
+      // To block
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#111827').text('To');
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#1F2937').text(cleanPdf(emp.full_name || ''));
+      doc.font('Helvetica').fontSize(10).fillColor('#1F2937').text(cleanPdf(`${desigTitle} / ${deptTitle}`));
+      doc.text(cleanPdf(`Employee ID: ${emp.employee_code || ''}`));
+      doc.moveDown(0.8);
+
+      // Subject
+      doc.font('Helvetica-Bold').fontSize(11).fillColor('#111827')
+        .text(cleanPdf(`Subject: Offer of Employment for the Position of ${desigTitle} (${deptTitle})`));
+      doc.moveDown(0.8);
+
+      // Letter Paragraphs
+      for (const sec of fullLetterSections) {
+        const lines = cleanPdf(sec.body).split('\n');
+        for (const rawLine of lines) {
+          const ln = rawLine.trim().replace(/^[-*]\s+/, '');
+          if (!ln) {
+            doc.moveDown(0.35);
+            continue;
+          }
+          const isSec = /^\d+\.\s+[A-Za-z]/.test(ln) && ln.length < 80;
+          if (isSec) {
+            doc.moveDown(0.5);
+            doc.font('Helvetica-Bold').fontSize(11).fillColor('#111827').text(ln);
+            doc.moveTo(45, doc.y + 2).lineTo(550, doc.y + 2).lineWidth(0.5).strokeColor('#D1D5DB').stroke();
+            doc.moveDown(0.35);
+          } else {
+            doc.font('Helvetica').fontSize(10.2).fillColor('#1F2937').text(ln, { lineGap: 2.5 });
+          }
+        }
+        doc.moveDown(0.4);
+      }
+
+      // Annexure A: Compensation Summary
+      if (doc.y > 540) doc.addPage();
+      doc.moveDown(0.5);
+      doc.font('Helvetica-Bold').fontSize(11.5).fillColor('#111827').text('Annexure A: Compensation Structure');
+      doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563')
+        .text(cleanPdf(`Candidate: ${emp.full_name}  |  Designation: ${desigTitle}  |  Pay Group: ${payStruct?.name || 'Standard'}`));
+      doc.moveDown(0.5);
+
+      const rows = [
+        ['Basic Salary (50%)', Math.round(monthlySal * 0.5), Math.round(annualCtc * 0.5)],
+        ['House Rent Allowance (HRA - 20%)', Math.round(monthlySal * 0.2), Math.round(annualCtc * 0.2)],
+        ['Conveyance Allowance (10%)', Math.round(monthlySal * 0.1), Math.round(annualCtc * 0.1)],
+        ['Special Allowance (20%)', Math.round(monthlySal * 0.2), Math.round(annualCtc * 0.2)],
+        ['Total Cost to Company (CTC)', Math.round(monthlySal), annualCtc],
+      ];
+      let ty = doc.y;
+      doc.rect(45, ty, 505, 20).fill('#F3F4F6');
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827')
+        .text('Salary Component', 52, ty + 6)
+        .text('Monthly', 350, ty + 6, { width: 80, align: 'right' })
+        .text('Annual', 450, ty + 6, { width: 90, align: 'right' });
+      ty += 20;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const isLast = i === rows.length - 1;
+        if (isLast) doc.rect(45, ty, 505, 19).fill('#F9FAFB');
+        doc.rect(45, ty, 505, 19).lineWidth(0.4).strokeColor('#D1D5DB').stroke();
+        doc.font(isLast ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).fillColor('#1F2937')
+          .text(String(r[0]), 52, ty + 5)
+          .text(String(r[1]), 350, ty + 5, { width: 80, align: 'right' })
+          .text(String(r[2]), 450, ty + 5, { width: 90, align: 'right' });
+        ty += 19;
+      }
+      doc.y = ty + 14;
+
+      // Signatories (no green verified badge)
+      if (doc.y > 670) doc.addPage();
+      const sigY = doc.y + 18;
+      if (tpl?.hr_signature_base64) {
+        try {
+          const sigBuf = Buffer.from(tpl.hr_signature_base64, 'base64');
+          doc.image(sigBuf, 45, sigY - 28, { height: 28 });
+        } catch (_) {}
+      }
+      doc.moveTo(45, sigY + 6).lineTo(205, sigY + 6).lineWidth(0.7).strokeColor('#111827').stroke();
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827').text(cleanPdf(tpl?.hr_signatory_name || 'HR Manager'), 45, sigY + 10);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280').text(cleanPdf(tpl?.hr_signatory_title || 'Human Resources'), 45, sigY + 22);
+
+      doc.moveTo(390, sigY + 6).lineTo(550, sigY + 6).lineWidth(0.7).strokeColor('#111827').stroke();
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827')
+        .text(cleanPdf(tpl?.company_signatory_name || 'Authorized Signatory'), 390, sigY + 10, { width: 160, align: 'right' });
+      doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280')
+        .text(cleanPdf(compSigTitle), 390, sigY + 22, { width: 160, align: 'right' });
+
+      // Footer (no email or phone)
+      const range = doc.bufferedPageRange();
+      for (let p = 0; p < range.count; p++) {
+        doc.switchToPage(p);
+        doc.font('Helvetica').fontSize(8).fillColor('#6B7280')
+          .text(`${cleanPdf(companyName)} - Offer of Employment (Confidential)`, 45, 795, { lineBreak: false })
+          .text(`Page ${p + 1} of ${range.count}`, 45, 795, { width: 505, align: 'right', lineBreak: false });
+      }
+      doc.end();
+    } catch (pdfErr) {
+      reject(pdfErr);
+    }
+  });
+
+  // Concise Bank-Statement-Style Email Summary (full Offer Letter is attached as PDF)
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 720px; margin: 0 auto; padding: 28px; border: 1px solid #CBD5E1; border-radius: 12px; background: #ffffff;">
-      <div style="border-bottom: 2px solid #0F172A; padding-bottom: 14px; margin-bottom: 20px; display: flex; justify-content: space-between;">
-        <div>
-          <h2 style="margin: 0; color: #0F172A;">OFFER OF APPOINTMENT</h2>
-          <p style="margin: 4px 0 0 0; color: #475569; font-size: 13px;">${companyName}${companyAddress ? ` &bull; ${companyAddress}` : ''}</p>
-          <p style="margin: 2px 0 0 0; color: #64748B; font-size: 12px;">Ref: ${emp.employee_code} &bull; Candidate: ${emp.full_name}</p>
-        </div>
+    <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 26px; border: 1px solid #E5E7EB; border-radius: 10px; background: #ffffff;">
+      <div style="border-bottom: 1.5px solid #111827; padding-bottom: 12px; margin-bottom: 18px;">
+        <h2 style="margin: 0; color: #111827; font-size: 18px;">OFFER OF EMPLOYMENT</h2>
+        <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px;">${companyName}${companyAddress ? ` - ${companyAddress}` : ''}</p>
       </div>
-      ${pagesHtml}
-      <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: flex-end;">
-        <div>
-          ${hrSigHtml}
-          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.hr_signatory_name || 'HR Manager'}</div>
-          <div style="font-size: 11.5px; color: #64748B;">${tpl?.hr_signatory_title || 'Human Resources'}</div>
-        </div>
-        <div style="text-align: center;">${stampHtml}</div>
-        <div style="text-align: right;">
-          <div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>
-          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.company_signatory_name || 'Authorized Signatory'}</div>
-          <div style="font-size: 11.5px; color: #64748B;">${tpl?.company_signatory_title || companyName}</div>
-        </div>
+      <p style="color: #1F2937; font-size: 14px; line-height: 1.6;">
+        Dear <strong>${emp.full_name}</strong>,
+      </p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">
+        Congratulations! We are pleased to extend an offer of employment for the position of
+        <strong>${desigTitle}</strong> in the <strong>${deptTitle}</strong> department at <strong>${companyName}</strong>.
+      </p>
+      <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 14px 16px; margin: 16px 0;">
+        <div style="font-size: 12px; font-weight: bold; color: #111827; text-transform: uppercase; margin-bottom: 8px;">Offer Summary</div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; color: #1F2937;">
+          <tr><td style="padding: 4px 0; color: #6B7280;">Employee Code:</td><td style="padding: 4px 0; font-weight: bold;">${emp.employee_code}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Designation & Dept:</td><td style="padding: 4px 0; font-weight: bold;">${desigTitle} (${deptTitle})</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Assigned Office:</td><td style="padding: 4px 0; font-weight: bold;">${officeTitle}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Joining Date:</td><td style="padding: 4px 0; font-weight: bold;">${emp.hire_date || ''}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Monthly Base / Annual CTC:</td><td style="padding: 4px 0; font-weight: bold;">INR ${monthlySal} / INR ${annualCtc}</td></tr>
+        </table>
+      </div>
+      <p style="color: #1F2937; font-size: 14px; line-height: 1.6; font-weight: 600;">
+        Your official Offer Letter is attached below as a PDF document. Please review all terms, Annexure A, and company policies carefully.
+      </p>
+      <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #E5E7EB; color: #4B5563; font-size: 12.5px;">
+        <strong>HR Department - ${companyName}</strong>
       </div>
     </div>
   `;
@@ -896,7 +1030,14 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     to: emp.contact_email,
     fromName: companyName,
     subject: `Offer Letter - ${emp.full_name} (${emp.employee_code}) | ${companyName}`,
-    html
+    html,
+    attachments: [
+      {
+        filename: `Offer_Letter_${emp.employee_code || 'Candidate'}.pdf`,
+        content: pdfBuffer,
+        contentType: 'application/pdf'
+      }
+    ]
   });
 }
 
@@ -1154,8 +1295,7 @@ exports.terminateEmployee = async (req, res) => {
               Your full and final settlement (if applicable) will be processed as per company policy.
             </p>
             <div style="margin-top: 22px; padding-top: 14px; border-top: 1px solid #E2E8F0; color: #475569; font-size: 12.5px;">
-              <strong>HR Department — ${companyName}</strong><br/>
-              ${companyEmail ? `Email: ${companyEmail} ` : ''}${companyPhone ? `| Phone: ${companyPhone}` : ''}
+              <strong>HR Department - ${companyName}</strong>
             </div>
           </div>
         `;

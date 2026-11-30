@@ -10,6 +10,7 @@ export interface GmailOAuthOptions {
   to: string;
   subject: string;
   htmlContent: string;
+  attachments?: any[];
 }
 
 export interface SendMailOptions {
@@ -87,23 +88,63 @@ export async function sendViaGmailOAuthApi({
   fromName,
   to,
   subject,
-  htmlContent
+  htmlContent,
+  attachments = []
 }: GmailOAuthOptions): Promise<boolean> {
   console.log(`[EMAIL SERVICE] Fetching OAuth2 access token for ${user} (Gmail REST API)...`);
   const accessToken = await getGmailAccessToken(clientId, clientSecret, refreshToken);
 
   const senderHeader = fromName ? `"${fromName}" <${user}>` : user;
   const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
-  const messageParts = [
-    `From: ${senderHeader}`,
-    `To: ${to}`,
-    `Subject: ${utf8Subject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=utf-8',
-    '',
-    htmlContent
-  ];
-  const message = messageParts.join('\r\n');
+  const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+  let message = '';
+
+  if (!hasAttachments) {
+    const messageParts = [
+      `From: ${senderHeader}`,
+      `To: ${to}`,
+      `Subject: ${utf8Subject}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      htmlContent
+    ];
+    message = messageParts.join('\r\n');
+  } else {
+    const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const parts: string[] = [
+      `From: ${senderHeader}`,
+      `To: ${to}`,
+      `Subject: ${utf8Subject}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset=utf-8',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      htmlContent,
+      ''
+    ];
+    for (const att of attachments) {
+      if (!att || !att.content) continue;
+      const fname = att.filename || 'attachment.pdf';
+      const ctype = att.contentType || 'application/pdf';
+      const buf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content);
+      const b64 = buf.toString('base64').replace(/(.{76})/g, '$1\r\n');
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${ctype}; name="${fname}"`,
+        `Content-Disposition: attachment; filename="${fname}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        b64,
+        ''
+      );
+    }
+    parts.push(`--${boundary}--`);
+    message = parts.join('\r\n');
+  }
 
   const encodedMessage = Buffer.from(message)
     .toString('base64')
@@ -206,7 +247,8 @@ export async function sendMail({
         fromName: fromName,
         to: to,
         subject: subject,
-        htmlContent: htmlContent
+        htmlContent: htmlContent,
+        attachments: attachments
       });
     }
 
