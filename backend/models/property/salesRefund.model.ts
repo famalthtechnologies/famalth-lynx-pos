@@ -6,7 +6,15 @@ module.exports = (sequelize, DataTypes) => {
         },
         sale_id: {
             type: DataTypes.INTEGER,
-            allowNull: false
+            allowNull: true
+        },
+        reservation_id: {
+            type: DataTypes.INTEGER,
+            allowNull: true
+        },
+        party_name: {
+            type: DataTypes.STRING(255),
+            allowNull: true
         },
         refund_no: {
             type: DataTypes.STRING(50),

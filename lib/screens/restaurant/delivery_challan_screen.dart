@@ -2157,6 +2157,16 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   ) {
     String searchQuery = '';
     final Map<int, double> selectedQtys = {};
+    final Map<int, TextEditingController> qtyControllers = {};
+
+    TextEditingController getQtyCtrl(int itemId, double initialQty) {
+      return qtyControllers.putIfAbsent(itemId, () {
+        final txt = initialQty == initialQty.roundToDouble()
+            ? initialQty.toInt().toString()
+            : initialQty.toString();
+        return TextEditingController(text: txt);
+      });
+    }
 
     showDialog(
       context: context,
@@ -2239,34 +2249,61 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                   ),
                                   trailing: isSelected
                                       ? SizedBox(
-                                          width: 140,
+                                          width: 195,
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               IconButton(
+                                                padding: EdgeInsets.zero,
+                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                                 icon: const Icon(Icons.remove_circle_outline, size: 20, color: Colors.red),
                                                 onPressed: () {
                                                   setPickerState(() {
                                                     if (qty > 1) {
-                                                      selectedQtys[item.id] = qty - 1;
+                                                      final next = qty - 1;
+                                                      selectedQtys[item.id] = next;
+                                                      getQtyCtrl(item.id, next).text = next == next.roundToDouble() ? next.toInt().toString() : next.toString();
                                                     } else {
                                                       selectedQtys.remove(item.id);
+                                                      qtyControllers.remove(item.id);
                                                     }
                                                   });
                                                 },
                                               ),
-                                              Expanded(
-                                                child: Text(
-                                                  '$qty ${item.unit}',
+                                              SizedBox(
+                                                width: 78,
+                                                height: 32,
+                                                child: TextField(
+                                                  controller: getQtyCtrl(item.id, qty),
+                                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                                   textAlign: TextAlign.center,
                                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                                  decoration: InputDecoration(
+                                                    isDense: true,
+                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                                                  ),
+                                                  onChanged: (val) {
+                                                    final parsed = double.tryParse(val.trim());
+                                                    if (parsed != null && parsed > 0) {
+                                                      selectedQtys[item.id] = parsed;
+                                                    }
+                                                  },
                                                 ),
                                               ),
+                                              Padding(
+                                                padding: const EdgeInsets.only(left: 4),
+                                                child: Text(item.unit, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.grey)),
+                                              ),
                                               IconButton(
+                                                padding: EdgeInsets.zero,
+                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                                 icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF008060)),
                                                 onPressed: () {
                                                   setPickerState(() {
-                                                    selectedQtys[item.id] = qty + 1;
+                                                    final next = qty + 1;
+                                                    selectedQtys[item.id] = next;
+                                                    getQtyCtrl(item.id, next).text = next == next.roundToDouble() ? next.toInt().toString() : next.toString();
                                                   });
                                                 },
                                               ),
@@ -3023,41 +3060,48 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
               // Header
               pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        'DELIVERY CHALLAN & DISPATCH NOTE',
-                        style: pw.TextStyle(
-                          fontSize: 20,
-                          fontWeight: pw.FontWeight.bold,
-                          color: PdfColors.blue900,
-                        ),
-                      ),
-                      pw.SizedBox(height: 2),
-                      pw.Text(
-                        'FACTORY & DISTRIBUTOR SUPPLY LOGISTICS',
-                        style: pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
-                      ),
-                    ],
-                  ),
-                  pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: pw.BoxDecoration(
-                      border: pw.Border.all(color: PdfColors.blueGrey800, width: 1),
-                      borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
-                    ),
+                  pw.Expanded(
                     child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text(
-                          'Challan No: $challanNo',
-                          style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11),
+                          'DELIVERY CHALLAN & DISPATCH NOTE',
+                          style: pw.TextStyle(
+                            fontSize: 16,
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.blue900,
+                          ),
                         ),
-                        pw.Text('Date: $dateStr', style: const pw.TextStyle(fontSize: 9)),
-                        pw.Text('Status: $status - Delivery: $deliveryStatus', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey700)),
+                        pw.SizedBox(height: 2),
+                        pw.Text(
+                          'FACTORY & DISTRIBUTOR SUPPLY LOGISTICS',
+                          style: pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+                        ),
                       ],
+                    ),
+                  ),
+                  pw.SizedBox(width: 12),
+                  pw.ConstrainedBox(
+                    constraints: const pw.BoxConstraints(maxWidth: 215),
+                    child: pw.Container(
+                      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: pw.BoxDecoration(
+                        border: pw.Border.all(color: PdfColors.blueGrey800, width: 1),
+                        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                      ),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text(
+                            'Challan No: $challanNo',
+                            style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+                          ),
+                          pw.Text('Date: $dateStr', style: const pw.TextStyle(fontSize: 8.5)),
+                          pw.Text('Status: $status - Delivery: $deliveryStatus', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey700)),
+                        ],
+                      ),
                     ),
                   ),
                 ],

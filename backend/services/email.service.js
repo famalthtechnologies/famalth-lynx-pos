@@ -105,7 +105,7 @@ async function sendViaGmailOAuthApi({ clientId, clientSecret = '', refreshToken,
 /**
  * Helper service to send email via database-configured or environment email credentials
  */
-async function sendMail({ db, outlet_id, to, subject, text, html, attachments }) {
+async function sendMail({ db, outlet_id, to, subject, text, html, attachments, fromName: fromNameOverride }) {
     try {
         let config = null;
         if (!db || !db.models) {
@@ -134,7 +134,7 @@ async function sendMail({ db, outlet_id, to, subject, text, html, attachments })
         const emailUser = config?.smtp_user || config?.from_email || process.env.EMAIL_USER || process.env.EMAIL_ID;
         const isGmailOAuth = providerType === 'GMAIL_OAUTH' || providerType === 'GMAIL' || (gmailClientId && gmailRefreshToken);
         const fromEmail = config?.from_email || config?.smtp_user || emailUser || 'noreply@retail.com';
-        const fromName = config?.from_name || config?.sender_name || process.env.EMAIL_FROM_NAME || 'Retail POS';
+        const fromName = (fromNameOverride && fromNameOverride.trim()) || config?.from_name || config?.sender_name || process.env.EMAIL_FROM_NAME || 'Retail POS';
         const htmlContent = html || `<p>${text || subject}</p>`;
         // MODE 1: GMAIL OAUTH2 REST API (HTTPS Port 443 - Ultra fast)
         if (isGmailOAuth && gmailClientId && gmailRefreshToken) {

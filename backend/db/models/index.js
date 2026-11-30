@@ -219,6 +219,8 @@ models.hr_designations =
     require('../../models/property/hrDesignation.model')(propertyDb_1.default, sequelize_1.DataTypes);
 models.hr_employees =
     require('../../models/property/hrEmployee.model')(propertyDb_1.default, sequelize_1.DataTypes);
+models.hr_offer_letter_templates =
+    require('../../models/property/hrOfferLetterTemplate.model')(propertyDb_1.default, sequelize_1.DataTypes);
 models.hr_attendance_punches =
     require('../../models/property/hrAttendancePunch.model')(propertyDb_1.default, sequelize_1.DataTypes);
 models.hr_biometric_devices =

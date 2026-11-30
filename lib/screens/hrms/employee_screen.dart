@@ -8,6 +8,7 @@ import '../../core/api/endpoints.dart';
 import '../../core/auth/token_storage.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/printing/pos_invoice_printer.dart';
+import 'offer_letter_designer_screen.dart';
 
 class EmployeeScreen extends StatefulWidget {
   const EmployeeScreen({Key? key}) : super(key: key);
@@ -96,6 +97,25 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
             style: TextStyle(color: Color(0xFF1A1A2E), fontWeight: FontWeight.bold)),
         iconTheme: const IconThemeData(color: Color(0xFF1A1A2E)),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const OfferLetterDesignerScreen()),
+                );
+              },
+              icon: const Icon(Icons.design_services_outlined, size: 16, color: Color(0xFF0F172A)),
+              label: const Text('Offer Letter Designer',
+                  style: TextStyle(color: Color(0xFF0F172A), fontSize: 12.5, fontWeight: FontWeight.w600)),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFCBD5E1)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: ElevatedButton.icon(
@@ -555,6 +575,15 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
   String? _gender;
   DateTime? _dob;
   String? _bloodGroup;
+  final _qualificationCtrl = TextEditingController();
+  String _experienceType = 'Fresher';
+  final List<Map<String, TextEditingController>> _workExperiences = [];
+  final _offerLetterCtrl = TextEditingController();
+  bool _sendOfferLetterOnSave = false;
+  bool _printOfferLetterOnSave = false;
+  List<Map<String, dynamic>> _offerTemplates = [];
+  int? _selectedOfferTemplateId;
+  Map<String, dynamic> _propertyInfo = {};
 
   // Section 2: Work Info
   DateTime? _hireDate;
@@ -623,6 +652,23 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       _gender = emp['gender']?.toString();
       _dob = emp['date_of_birth'] != null ? DateTime.tryParse(emp['date_of_birth'].toString()) : null;
       _bloodGroup = emp['blood_group']?.toString();
+      _qualificationCtrl.text = (emp['qualification'] ?? '').toString();
+      final expTypeRaw = (emp['experience_type'] ?? 'Fresher').toString().trim();
+      _experienceType = ['Fresher', 'Internship', 'Experienced'].contains(expTypeRaw) ? expTypeRaw : 'Fresher';
+      final rawExpList = emp['work_experience_history'];
+      if (rawExpList is List) {
+        for (final item in rawExpList) {
+          if (item is Map) {
+            _workExperiences.add({
+              'company_name': TextEditingController(text: (item['company_name'] ?? '').toString()),
+              'designation': TextEditingController(text: (item['designation'] ?? '').toString()),
+              'years': TextEditingController(text: (item['years'] ?? '0').toString()),
+            });
+          }
+        }
+      }
+      _offerLetterCtrl.text = (emp['offer_letter_content'] ?? '').toString();
+      _selectedOfferTemplateId = emp['offer_letter_template_id'] as int?;
       
       _hireDate = emp['hire_date'] != null ? DateTime.tryParse(emp['hire_date'].toString()) : null;
       _designationId = emp['designation_id'] as int?;
@@ -714,6 +760,8 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
           debugPrint('Departments err: $e');
           return {'success': false, 'data': <dynamic>[]};
         }),
+        ApiClient.get('/api/hrms/offer-letter-templates').catchError((_) => {'success': false, 'data': <dynamic>[]}),
+        ApiClient.get(ApiEndpoints.propertyInfo).catchError((_) => {'success': false, 'data': {}}),
       ]);
 
       final allComponents = List<Map<String, dynamic>>.from(results[5]['data'] ?? []);
@@ -721,6 +769,16 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       final loadedShifts = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
       final loadedStructures = List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
       final loadedDepts = List<Map<String, dynamic>>.from(results[7]['data'] ?? (widget.initialDepartments ?? []));
+      final loadedOfferTpls = List<Map<String, dynamic>>.from(results[8]['data'] ?? []);
+      final loadedProp = results[9]['data'] is Map ? Map<String, dynamic>.from(results[9]['data']) : <String, dynamic>{};
+      if (mounted) {
+        _offerTemplates = loadedOfferTpls;
+        _propertyInfo = loadedProp;
+        if (_selectedOfferTemplateId == null && loadedOfferTpls.isNotEmpty) {
+          final def = loadedOfferTpls.firstWhere((t) => t['is_default'] == true, orElse: () => loadedOfferTpls.first);
+          _selectedOfferTemplateId = def['id'] as int?;
+        }
+      }
 
       if (allComponents.isEmpty && loadedStructures.isEmpty && _payStructures.isEmpty && widget.employee == null) {
         if (mounted) {
@@ -1136,6 +1194,24 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       final deptObj = _departments.firstWhere((d) => d['id'] == _departmentId, orElse: () => {});
       final deptName = (deptObj['department_name'] ?? deptObj['name'] ?? '').toString();
 
+      final workExpHistory = _experienceType == 'Fresher'
+          ? <Map<String, dynamic>>[]
+          : _workExperiences
+              .where((w) => w['company_name']!.text.trim().isNotEmpty)
+              .map((w) => {
+                    'company_name': w['company_name']!.text.trim(),
+                    'designation': w['designation']!.text.trim(),
+                    'years': double.tryParse(w['years']!.text.trim()) ?? 0.0,
+                  })
+              .toList();
+      final double totalExpYears = workExpHistory.fold<double>(
+        0.0,
+        (sum, item) => sum + ((item['years'] as num?)?.toDouble() ?? 0.0),
+      );
+      final offerText = _offerLetterCtrl.text.trim().isNotEmpty
+          ? _offerLetterCtrl.text.trim()
+          : _buildDefaultOfferLetterText();
+
       final payload = {
         'full_name'          : _nameCtrl.text.trim(),
         'father_name'        : _fatherNameCtrl.text.trim(),
@@ -1145,6 +1221,13 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
         'gender'             : _gender,
         'date_of_birth'      : _dob?.toIso8601String().split('T')[0],
         'blood_group'        : _bloodGroup,
+        'qualification'      : _qualificationCtrl.text.trim(),
+        'experience_type'    : _experienceType,
+        'work_experience_history': workExpHistory,
+        'total_experience_years': double.parse(totalExpYears.toStringAsFixed(2)),
+        'offer_letter_content': _offerLetterCtrl.text.trim(),
+        'offer_letter_template_id': _selectedOfferTemplateId,
+        'send_offer_letter_email': _sendOfferLetterOnSave,
         'hire_date'          : _hireDate!.toIso8601String().split('T')[0],
         'office_id'          : _officeId,
         'department_id'      : _departmentId,
@@ -1180,6 +1263,15 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       } else {
         payload['status'] = 'Active';
         await ApiClient.post(ApiEndpoints.hrmsEmployees, payload);
+      }
+
+      if (_printOfferLetterOnSave) {
+        await _printOfferLetterPdf(
+          empName: _nameCtrl.text.trim(),
+          empCode: _codeCtrl.text.trim().isNotEmpty ? _codeCtrl.text.trim() : 'NEW',
+          department: deptName,
+          bodyText: offerText,
+        );
       }
 
       widget.onSaved();
@@ -1497,7 +1589,261 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
               .toList(),
           onChanged: (v) => setState(() => _bloodGroup = v),
         ),
+        const SizedBox(height: 14),
+        _sectionLabel('Qualification & Work Experience'),
+        _field(_qualificationCtrl, 'Highest Qualification (e.g. B.Tech, MBA, B.Com)', Icons.school_outlined),
+        _dropdownField<String>(
+          label: 'Experience Type',
+          icon: Icons.work_history_outlined,
+          value: _experienceType,
+          items: ['Fresher', 'Internship', 'Experienced']
+              .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+              .toList(),
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() {
+              _experienceType = v;
+              if (v != 'Fresher' && _workExperiences.isEmpty) {
+                _workExperiences.add({
+                  'company_name': TextEditingController(),
+                  'designation': TextEditingController(),
+                  'years': TextEditingController(text: '1'),
+                });
+              }
+            });
+          },
+        ),
+        if (_experienceType != 'Fresher') ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Previous Companies (${_workExperiences.length})',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF374151)),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _workExperiences.add({
+                      'company_name': TextEditingController(),
+                      'designation': TextEditingController(),
+                      'years': TextEditingController(text: '1'),
+                    });
+                  });
+                },
+                icon: const Icon(Icons.add_circle_outline, size: 18),
+                label: const Text('Add Company'),
+              ),
+            ],
+          ),
+          ..._workExperiences.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final w = entry.value;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF9FAFB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Company #${idx + 1}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF4B5563)),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: () => setState(() => _workExperiences.removeAt(idx)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: w['company_name'],
+                    decoration: const InputDecoration(
+                      labelText: 'Previous Company Name',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: w['designation'],
+                          decoration: const InputDecoration(
+                            labelText: 'Role / Designation',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: w['years'],
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Years',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+        const SizedBox(height: 14),
+        _sectionLabel('Offer Letter Format & Delivery (3-4 Pages)'),
+        if (_offerTemplates.isNotEmpty)
+          DropdownButtonFormField<int>(
+            initialValue: _offerTemplates.any((t) => t['id'] == _selectedOfferTemplateId) ? _selectedOfferTemplateId : null,
+            decoration: const InputDecoration(
+              labelText: 'Select Offer Letter Format',
+              prefixIcon: Icon(Icons.description_outlined),
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: _offerTemplates
+                .map((t) => DropdownMenuItem<int>(
+                      value: t['id'] as int?,
+                      child: Text('${t['template_name']}${t['is_default'] == true ? " (Default)" : ""}',
+                          overflow: TextOverflow.ellipsis),
+                    ))
+                .toList(),
+            onChanged: (v) => setState(() => _selectedOfferTemplateId = v),
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const OfferLetterDesignerScreen()),
+                ).then((_) => _loadMasters());
+              },
+              icon: const Icon(Icons.design_services_outlined, size: 16),
+              label: const Text('Open 4-Page Designer', style: TextStyle(fontSize: 12)),
+            ),
+            OutlinedButton.icon(
+              onPressed: () {
+                final deptObj = _departments.firstWhere((d) => d['id'] == _departmentId, orElse: () => {});
+                final deptName = (deptObj['department_name'] ?? deptObj['name'] ?? '').toString();
+                _printOfferLetterPdf(
+                  empName: _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : 'Candidate',
+                  empCode: _codeCtrl.text.trim().isNotEmpty ? _codeCtrl.text.trim() : 'NEW',
+                  department: deptName,
+                  bodyText: _offerLetterCtrl.text.trim(),
+                );
+              },
+              icon: const Icon(Icons.print_outlined, size: 16),
+              label: const Text('Preview / Print 4-Page PDF', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _offerLetterCtrl,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            labelText: 'Custom Override Note (Optional — leave blank to use selected 4-page format)',
+            alignLabelWithHint: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Print Offer Letter on Save', style: TextStyle(fontSize: 13)),
+          value: _printOfferLetterOnSave,
+          onChanged: (v) => setState(() => _printOfferLetterOnSave = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Send Offer Letter Email on Save', style: TextStyle(fontSize: 13)),
+          subtitle: const Text('Requires employee email & SMTP config', style: TextStyle(fontSize: 11)),
+          value: _sendOfferLetterOnSave,
+          onChanged: (v) => setState(() => _sendOfferLetterOnSave = v),
+        ),
       ],
+    );
+  }
+
+  String _buildDefaultOfferLetterText() {
+    final name = _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : '[Employee Name]';
+    final deptObj = _departments.firstWhere((d) => d['id'] == _departmentId, orElse: () => {});
+    final deptName = (deptObj['department_name'] ?? deptObj['name'] ?? 'General').toString();
+    final desigObj = _designations.firstWhere((d) => d['id'] == _designationId, orElse: () => {});
+    final desigName = (desigObj['name'] ?? 'Staff').toString();
+    final joinDate = _hireDate != null ? _hireDate!.toIso8601String().split('T')[0] : DateTime.now().toIso8601String().split('T')[0];
+    final salary = _baseSalaryCtrl.text.trim().isNotEmpty ? _baseSalaryCtrl.text.trim() : '0';
+    return 'Dear $name,\n\nWe are pleased to offer you the position of $desigName in the $deptName department.\n\nJoining Date: $joinDate\nMonthly Base Salary: $salary\n\nPlease sign and return a copy of this letter to confirm your acceptance.\n\nWarm Regards,\nHR Department';
+  }
+
+  Future<void> _printOfferLetterPdf({
+    required String empName,
+    required String empCode,
+    required String department,
+    required String bodyText,
+  }) async {
+    final tpl = _offerTemplates.firstWhere(
+      (t) => t['id'] == _selectedOfferTemplateId,
+      orElse: () => _offerTemplates.isNotEmpty ? _offerTemplates.first : <String, dynamic>{},
+    );
+    final desigObj = _designations.firstWhere((d) => d['id'] == _designationId, orElse: () => {});
+    final officeObj = _offices.firstWhere((o) => o['id'] == _officeId, orElse: () => {});
+    final shiftObj = _shifts.firstWhere((s) => s['id'] == _shiftId, orElse: () => {});
+    final structObj = _payStructures.firstWhere((s) => s['id'] == _payStructureId, orElse: () => {});
+    final workingHours = shiftObj.isNotEmpty
+        ? '${shiftObj['start_time'] ?? '09:00'} to ${shiftObj['end_time'] ?? '18:00'}'
+        : '09:00 AM to 06:00 PM';
+    final leaveSummary = _leaveTypes.isNotEmpty
+        ? _leaveTypes.map((lt) => '${lt['name']}: ${lt['annual_quota'] ?? 0} days/yr').join(' | ')
+        : 'As per Company Leave Policy';
+    final totalExp = _workExperiences.fold<double>(
+      0.0,
+      (sum, w) => sum + (double.tryParse(w['years']?.text.trim() ?? '0') ?? 0.0),
+    );
+    await OfferLetterPdfBuilder.printMultiPageOfferLetter(
+      template: tpl,
+      propertyInfo: _propertyInfo,
+      employee: {
+        'full_name': empName,
+        'father_name': _fatherNameCtrl.text.trim(),
+        'employee_code': empCode,
+        'department': department,
+        'hire_date': _hireDate != null ? _hireDate!.toIso8601String().split('T')[0] : DateTime.now().toIso8601String().split('T')[0],
+        'base_salary': _baseSalaryCtrl.text.trim(),
+        'qualification': _qualificationCtrl.text.trim(),
+        'experience_type': _experienceType,
+        'total_experience_years': totalExp.toStringAsFixed(1),
+      },
+      departmentName: department.isNotEmpty ? department : 'General',
+      designationName: (desigObj['name'] ?? 'Staff').toString(),
+      officeName: (officeObj['office_name'] ?? 'Head Office').toString(),
+      shiftName: (shiftObj['name'] ?? 'General Shift').toString(),
+      workingHours: workingHours,
+      salaryGroupName: (structObj['name'] ?? 'Standard Pay Structure').toString(),
+      leaveSummary: leaveSummary,
+      customSingleBody: bodyText.trim().isNotEmpty ? bodyText : null,
     );
   }
 
@@ -2565,6 +2911,51 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
           _infoRow('Gender', emp['gender']),
           _infoRow('Date of Birth', emp['date_of_birth']),
           _infoRow('Blood Group', emp['blood_group']),
+          _infoRow('Qualification', emp['qualification']),
+          _infoRow('Experience Type', emp['experience_type'] ?? 'Fresher'),
+          if ((double.tryParse('${emp['total_experience_years'] ?? 0}') ?? 0) > 0)
+            _infoRow('Total Experience', '${emp['total_experience_years']} Years'),
+        ]),
+        if (emp['work_experience_history'] is List && (emp['work_experience_history'] as List).isNotEmpty)
+          _infoCard(
+            'PREVIOUS WORK EXPERIENCE',
+            (emp['work_experience_history'] as List).map<Widget>((w) {
+              final m = w is Map ? w : <String, dynamic>{};
+              return _infoRow(
+                (m['company_name'] ?? 'Company').toString(),
+                '${m['designation'] ?? 'Staff'} (${m['years'] ?? 0} yrs)',
+              );
+            }).toList(),
+          ),
+        _infoCard('OFFER LETTER & ONBOARDING', [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              (emp['offer_letter_content'] ?? '').toString().trim().isNotEmpty
+                  ? emp['offer_letter_content'].toString()
+                  : 'Default offer letter template ready to print or email.',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF4B5563)),
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white),
+                onPressed: () => _reprintOrEditOfferLetter(emp),
+                icon: const Icon(Icons.print_outlined, size: 16),
+                label: const Text('Edit / Reprint Offer Letter'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _emailOfferLetter(emp),
+                icon: const Icon(Icons.email_outlined, size: 16),
+                label: const Text('Send Offer Email'),
+              ),
+            ],
+          ),
         ]),
         _infoCard('WORK INFORMATION', [
           _infoRow('Hire Date', emp['hire_date']),
@@ -2595,6 +2986,203 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
         ]),
       ],
     );
+  }
+
+  String _defaultOfferTextFor(Map<String, dynamic> empData) {
+    final name = (empData['full_name'] ?? 'Candidate').toString();
+    final dept = (empData['department'] ?? 'General').toString();
+    final desig = _lookup(widget.designations, empData['designation_id'], 'name');
+    final joinDate = (empData['hire_date'] ?? '').toString();
+    final salary = (empData['base_salary'] ?? 0).toString();
+    return 'Dear $name,\n\nWe are pleased to offer you the position of $desig in the $dept department.\n\nJoining Date: $joinDate\nMonthly Base Salary: $salary\n\nPlease sign and return a copy of this letter to confirm your acceptance.\n\nWarm Regards,\nHR Department';
+  }
+
+  Future<void> _printOfferPdfFor(Map<String, dynamic> empData, String bodyText) async {
+    final pdf = pw.Document();
+    final empName = (empData['full_name'] ?? 'Candidate').toString();
+    final empCode = (empData['employee_code'] ?? '').toString();
+    final dept = (empData['department'] ?? 'General').toString();
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(36),
+        build: (pw.Context ctx) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text('OFFER OF EMPLOYMENT', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.Text('Employee: $empName ($empCode)  |  Department: $dept',
+                style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+            pw.Divider(thickness: 1.5),
+            pw.SizedBox(height: 16),
+            pw.Text(bodyText, style: const pw.TextStyle(fontSize: 12, lineSpacing: 5)),
+            pw.Spacer(),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Container(width: 160, height: 1, color: PdfColors.black),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Authorized Signatory (HR)', style: const pw.TextStyle(fontSize: 10)),
+                  ],
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Container(width: 160, height: 1, color: PdfColors.black),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Candidate Acceptance ($empName)', style: const pw.TextStyle(fontSize: 10)),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    await Printing.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save());
+  }
+
+  Future<void> _reprintOrEditOfferLetter(Map<String, dynamic> empData) async {
+    final res = await Future.wait([
+      ApiClient.get('/api/hrms/offer-letter-templates').catchError((_) => {'data': <dynamic>[]}),
+      ApiClient.get(ApiEndpoints.propertyInfo).catchError((_) => {'data': {}}),
+      ApiClient.get(ApiEndpoints.hrmsLeaveTypes).catchError((_) => {'data': <dynamic>[]}),
+    ]);
+    final templates = List<Map<String, dynamic>>.from(res[0]['data'] ?? []);
+    final propInfo = res[1]['data'] is Map ? Map<String, dynamic>.from(res[1]['data']) : <String, dynamic>{};
+    final leaveTypes = List<Map<String, dynamic>>.from(res[2]['data'] ?? []);
+    int? selectedTplId = empData['offer_letter_template_id'] as int?;
+    if (selectedTplId == null && templates.isNotEmpty) {
+      final def = templates.firstWhere((t) => t['is_default'] == true, orElse: () => templates.first);
+      selectedTplId = def['id'] as int?;
+    }
+    final ctrl = TextEditingController(text: (empData['offer_letter_content'] ?? '').toString());
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDs) => AlertDialog(
+          title: const Text('Offer Letter Format & Reprint (4-Page)'),
+          content: SizedBox(
+            width: 540,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (templates.isNotEmpty)
+                  DropdownButtonFormField<int>(
+                    initialValue: templates.any((t) => t['id'] == selectedTplId) ? selectedTplId : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Offer Letter Format',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: templates
+                        .map((t) => DropdownMenuItem<int>(
+                              value: t['id'] as int?,
+                              child: Text('${t['template_name']}${t['is_default'] == true ? " (Default)" : ""}'),
+                            ))
+                        .toList(),
+                    onChanged: (v) => setDs(() => selectedTplId = v),
+                  ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    labelText: 'Custom Override Note (Optional — leave blank for 4-page format)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final txt = ctrl.text.trim();
+                await ApiClient.put('${ApiEndpoints.hrmsEmployees}/${empData['id']}', {
+                  'offer_letter_content': txt,
+                  'offer_letter_template_id': selectedTplId,
+                });
+                if (mounted) {
+                  setState(() {
+                    emp['offer_letter_content'] = txt;
+                    emp['offer_letter_template_id'] = selectedTplId;
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Offer letter saved.')));
+                }
+              },
+              icon: const Icon(Icons.save_outlined, size: 16),
+              label: const Text('Save Only'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                final txt = ctrl.text.trim();
+                await ApiClient.put('${ApiEndpoints.hrmsEmployees}/${empData['id']}', {
+                  'offer_letter_content': txt,
+                  'offer_letter_template_id': selectedTplId,
+                });
+                if (mounted) {
+                  setState(() {
+                    emp['offer_letter_content'] = txt;
+                    emp['offer_letter_template_id'] = selectedTplId;
+                  });
+                }
+                if (dCtx.mounted) Navigator.pop(dCtx);
+                final tpl = templates.firstWhere(
+                  (t) => t['id'] == selectedTplId,
+                  orElse: () => templates.isNotEmpty ? templates.first : <String, dynamic>{},
+                );
+                final shiftObj = widget.shifts.firstWhere((s) => s['id'] == empData['shift_id'], orElse: () => {});
+                final workingHours = shiftObj.isNotEmpty
+                    ? '${shiftObj['start_time'] ?? '09:00'} to ${shiftObj['end_time'] ?? '18:00'}'
+                    : '09:00 AM to 06:00 PM';
+                final leaveSummary = leaveTypes.isNotEmpty
+                    ? leaveTypes.map((lt) => '${lt['name']}: ${lt['annual_quota'] ?? 0} days/yr').join(' | ')
+                    : 'As per Company Leave Policy';
+                await OfferLetterPdfBuilder.printMultiPageOfferLetter(
+                  template: tpl,
+                  propertyInfo: propInfo,
+                  employee: empData,
+                  departmentName: (empData['department'] ?? 'General').toString(),
+                  designationName: _lookup(widget.designations, empData['designation_id'], 'name'),
+                  officeName: (empData['office_name'] ?? empData['office']?['office_name'] ?? 'Head Office').toString(),
+                  shiftName: _lookup(widget.shifts, empData['shift_id'], 'name'),
+                  workingHours: workingHours,
+                  salaryGroupName: _lookup(widget.payStructures, empData['pay_structure_id'], 'name'),
+                  leaveSummary: leaveSummary,
+                  customSingleBody: txt.isNotEmpty ? txt : null,
+                );
+              },
+              icon: const Icon(Icons.print_outlined, size: 16),
+              label: const Text('Save & Print 4-Page PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _emailOfferLetter(Map<String, dynamic> empData) async {
+    try {
+      final res = await ApiClient.post('${ApiEndpoints.hrmsEmployees}/${empData['id']}/send-offer-letter', {
+        'offer_letter_content': (empData['offer_letter_content'] ?? '').toString().trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res['message']?.toString() ?? 'Offer letter email sent.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to send offer email: $e')));
+      }
+    }
   }
 
   Widget _buildSalaryTab() {
@@ -3518,7 +4106,16 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
   Future<void> _rejoinEmployee() async {
     final salaryCtrl = TextEditingController(text: emp['base_salary']?.toString() ?? '0');
     DateTime rejoinDate = DateTime.now();
-    
+    bool sendOfferEmail = true;
+    final tplRes = await ApiClient.get('/api/hrms/offer-letter-templates').catchError((_) => {'data': <dynamic>[]});
+    final templates = List<Map<String, dynamic>>.from(tplRes['data'] ?? []);
+    int? selectedTplId = emp['offer_letter_template_id'] as int?;
+    if (selectedTplId == null && templates.isNotEmpty) {
+      final def = templates.firstWhere((t) => t['is_default'] == true, orElse: () => templates.first);
+      selectedTplId = def['id'] as int?;
+    }
+    if (!mounted) return;
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -3571,6 +4168,33 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
                   child: Text('${rejoinDate.day.toString().padLeft(2, '0')}-${rejoinDate.month.toString().padLeft(2, '0')}-${rejoinDate.year}'),
                 ),
               ),
+              if (templates.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<int>(
+                  initialValue: templates.any((t) => t['id'] == selectedTplId) ? selectedTplId : null,
+                  decoration: InputDecoration(
+                    labelText: 'Rejoin Offer Letter Format',
+                    prefixIcon: const Icon(Icons.description_outlined, size: 18),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                  items: templates
+                      .map((t) => DropdownMenuItem<int>(
+                            value: t['id'] as int?,
+                            child: Text('${t['template_name']}${t['is_default'] == true ? " (Default)" : ""}',
+                                overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDialogState(() => selectedTplId = v),
+                ),
+              ],
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Send Offer Letter Email on Rejoin', style: TextStyle(fontSize: 13)),
+                value: sendOfferEmail,
+                onChanged: (v) => setDialogState(() => sendOfferEmail = v),
+              ),
             ],
           ),
           actions: [
@@ -3602,6 +4226,8 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
         'hire_date': rejoinDate.toIso8601String().split('T')[0],
         'terminated_date': null,
         'termination_reason': null,
+        if (selectedTplId != null) 'offer_letter_template_id': selectedTplId,
+        'send_offer_letter_email': sendOfferEmail,
       });
       if (res['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(

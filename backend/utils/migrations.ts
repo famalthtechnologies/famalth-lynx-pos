@@ -5797,6 +5797,64 @@ COMMIT;
         ALTER TABLE clinic_appointments ADD COLUMN IF NOT EXISTS patient_address TEXT;
       `);
     }
+  },
+  {
+    version: 142,
+    description: 'Add reservation refund columns to sales_refunds and qualification/experience/offer_letter columns to hr_employees',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE sales_refunds ALTER COLUMN sale_id DROP NOT NULL;
+        ALTER TABLE sales_refunds ADD COLUMN IF NOT EXISTS reservation_id INTEGER;
+        ALTER TABLE sales_refunds ADD COLUMN IF NOT EXISTS party_name VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS qualification VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS experience_type VARCHAR(50);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS work_experience_history JSONB DEFAULT '[]';
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS total_experience_years NUMERIC(5,2) DEFAULT 0;
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS offer_letter_content TEXT;
+      `);
+    }
+  },
+  {
+    version: 143,
+    description: 'Create hr_offer_letter_templates table and add offer_letter_template_id to hr_employees',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS hr_offer_letter_templates (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          template_name VARCHAR(150) NOT NULL,
+          is_default BOOLEAN NOT NULL DEFAULT FALSE,
+          page1_title VARCHAR(255),
+          page1_body TEXT,
+          page2_title VARCHAR(255),
+          page2_body TEXT,
+          page3_title VARCHAR(255),
+          page3_body TEXT,
+          page4_title VARCHAR(255),
+          page4_body TEXT,
+          training_type VARCHAR(30) DEFAULT 'Paid',
+          training_duration_days INTEGER DEFAULT 30,
+          probation_months INTEGER DEFAULT 3,
+          notice_period_days INTEGER DEFAULT 30,
+          notice_salary_policy TEXT,
+          before_resign_policy TEXT,
+          increment_rule TEXT,
+          global_company_policy TEXT,
+          hr_signatory_name VARCHAR(150),
+          hr_signatory_title VARCHAR(150),
+          hr_signature_base64 TEXT,
+          company_signatory_name VARCHAR(150),
+          company_signatory_title VARCHAR(150),
+          company_stamp_base64 TEXT,
+          show_verified_stamp BOOLEAN NOT NULL DEFAULT TRUE,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          created_by INTEGER,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS offer_letter_template_id INTEGER;
+      `);
+    }
   }
 ];
 

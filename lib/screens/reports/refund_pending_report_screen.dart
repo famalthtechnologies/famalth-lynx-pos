@@ -159,7 +159,7 @@ class _RefundPendingReportScreenState extends State<RefundPendingReportScreen> {
       final paid = double.tryParse('${row['amount_paid'] ?? 0}') ?? 0.0;
       final balance = pending - paid;
 
-      final customerName = row['sale']?['customer_name'] ?? 'Walk-in Customer';
+      final customerName = row['sale']?['customer_name'] ?? row['party_name'] ?? 'Walk-in Customer';
       final customerPhone = row['sale']?['customer_phone'] ?? '';
       final customerStr = customerPhone.isNotEmpty ? '$customerName ($customerPhone)' : customerName;
 
@@ -232,7 +232,7 @@ class _RefundPendingReportScreenState extends State<RefundPendingReportScreen> {
         final pending = double.tryParse('${row['amount_pending'] ?? 0}') ?? 0.0;
         final paid = double.tryParse('${row['amount_paid'] ?? 0}') ?? 0.0;
         final balance = pending - paid;
-        final customerName = (row['sale']?['customer_name'] ?? 'Walk-in Customer').toString();
+        final customerName = (row['sale']?['customer_name'] ?? row['party_name'] ?? 'Walk-in Customer').toString();
 
         return <String>[
           '${row['refund_no'] ?? ''}',
@@ -393,7 +393,7 @@ class _RefundPendingReportScreenState extends State<RefundPendingReportScreen> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      refund['sale']?['customer_name'] ?? 'Walk-in Customer',
+                                      refund['sale']?['customer_name'] ?? refund['party_name'] ?? 'Walk-in Customer',
                                       style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.bold,
@@ -735,7 +735,7 @@ class _RefundPendingReportScreenState extends State<RefundPendingReportScreen> {
                                     final paid = double.tryParse('${row['amount_paid'] ?? 0}') ?? 0.0;
                                     final balance = pending - paid;
 
-                                    final customerName = row['sale']?['customer_name'] ?? 'Walk-in Customer';
+                                    final customerName = row['sale']?['customer_name'] ?? row['party_name'] ?? 'Walk-in Customer';
                                     final customerPhone = row['sale']?['customer_phone'] ?? '';
                                     final customerStr = customerPhone.isNotEmpty ? '$customerName ($customerPhone)' : customerName;
                                     final statusStr = (row['status'] ?? 'PENDING').toString().toUpperCase();

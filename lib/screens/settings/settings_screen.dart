@@ -1299,9 +1299,6 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
     final showMarketplace = ModuleCapability.hasRetail(_currentActiveModule) || ModuleCapability.hasInventory(_currentActiveModule);
     final hasBilling = ModuleCapability.hasBilling(_currentActiveModule) || ModuleCapability.hasRetail(_currentActiveModule);
     final hasInventory = ModuleCapability.hasInventory(_currentActiveModule);
-    if (!hasInventory && !s.allowNegativeStock) {
-      s.allowNegativeStock = true;
-    }
     final tabCount = _calculateTabCount(_currentActiveModule);
     if (_tabController == null || _tabController!.length != tabCount) {
       _initTabController(tabCount, _currentTabIndex);
@@ -2922,6 +2919,11 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
       final newCount = _calculateTabCount(value);
       final targetIndex = newCount - 1; // Explicitly stay on Business Module tab
       _initTabController(newCount, targetIndex);
+      final hasInv = ModuleCapability.hasInventory(value);
+      final settingsCtrl = context.read<SystemSettingsController>();
+      if (settingsCtrl.settings != null) {
+        settingsCtrl.settings!.allowNegativeStock = !hasInv;
+      }
       setState(() {
         _currentActiveModule = value;
         _selectedCustomModules = ModuleCapability.parseModules(value).where((m) => m != 'ALL').toSet();

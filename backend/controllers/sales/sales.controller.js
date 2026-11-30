@@ -1254,7 +1254,12 @@ function diffDaysInclusive(startDate, endDate) {
 function buildSubscriptionMetrics(subscription, consumptions = []) {
     const cleanedRows = (Array.isArray(consumptions) ? consumptions : [])
         .filter((row) => String(row.status || '').toUpperCase() !== 'CANCELLED');
-    const totalDays = diffDaysInclusive(subscription?.start_date, subscription?.end_date);
+    const isMonthlyService = String(subscription?.subscription_type || '').toUpperCase() === 'MONTHLY_SERVICES';
+    const totalAllowedServices = Number(subscription?.total_allowed_services || 0) + Number(subscription?.bonus_qty || 0);
+    const servicesConsumed = Number(subscription?.services_consumed || 0);
+    const totalDays = isMonthlyService && totalAllowedServices > 0
+        ? totalAllowedServices
+        : diffDaysInclusive(subscription?.start_date, subscription?.end_date);
     const today = dateOnly(new Date());
     const endDay = dateOnly(subscription?.end_date);
     const activeDays = new Set();
@@ -1295,9 +1300,11 @@ function buildSubscriptionMetrics(subscription, consumptions = []) {
     const elapsedDays = (today && startDay && today >= startDay)
         ? Math.min(totalDays, diffDaysInclusive(startDay, today))
         : 0;
-    const consumedDaysCount = activeDays.size;
-    const missedDaysCount = Math.max(0, elapsedDays - consumedDaysCount);
-    const daysLeftCount = Math.max(0, totalDays - consumedDaysCount - missedDaysCount);
+    const consumedDaysCount = isMonthlyService ? servicesConsumed : activeDays.size;
+    const missedDaysCount = isMonthlyService ? 0 : Math.max(0, elapsedDays - consumedDaysCount);
+    const daysLeftCount = isMonthlyService
+        ? Math.max(0, totalDays - consumedDaysCount)
+        : Math.max(0, totalDays - consumedDaysCount - missedDaysCount);
     return {
         total_days: totalDays,
         consumed_days: consumedDaysCount,
@@ -5889,7 +5896,9 @@ exports.listSubscriptions = async (req, res) => {
             },
             bypassOutletFilter: true
         }).catch(() => { });
-        const where = {};
+        const where = {
+            subscription_type: { [Op.ne]: 'MONTHLY_SERVICES' }
+        };
         if (outletIds.length === 1) {
             where.outlet_id = outletIds[0];
         }
@@ -7614,12 +7623,14 @@ exports.listRefunds = async (req, res) => {
             {
                 model: req.propertyDb.models.sales_headers,
                 as: 'sale',
-                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin']
+                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin'],
+                required: false
             }
         ];
         if (search) {
             where[Op.or] = [
                 { refund_no: { [Op.iLike]: `%${search}%` } },
+                { party_name: { [Op.iLike]: `%${search}%` } },
                 { notes: { [Op.iLike]: `%${search}%` } },
                 { '$sale.sale_no$': { [Op.iLike]: `%${search}%` } },
                 { '$sale.customer_name$': { [Op.iLike]: `%${search}%` } },
@@ -7670,11 +7681,13 @@ exports.payRefund = async (req, res) => {
             notes: notes || refund.notes,
             updated_by: req.user.id
         }, { transaction: t });
-        // Fetch sale to log correct party_name
-        const sale = await req.propertyDb.models.sales_headers.findOne({
-            where: { id: refund.sale_id, outlet_id },
-            transaction: t
-        });
+        // Fetch sale to log correct party_name (null for reservation refunds)
+        const sale = refund.sale_id
+            ? await req.propertyDb.models.sales_headers.findOne({
+                where: { id: refund.sale_id, outlet_id },
+                transaction: t
+            })
+            : null;
         // Sync with delivery order if applicable
         if (sale && sale.notes) {
             const match = String(sale.notes).match(/#(\d+)$/);
@@ -7694,18 +7707,19 @@ exports.payRefund = async (req, res) => {
             }
         }
         // Insert into Cash Ledger
+        const isReservationRefund = Boolean(refund.reservation_id);
         await createLedgerEntry({
             db: req.propertyDb,
             outlet_id,
             txn_date: new Date(),
-            transaction_type: 'SALE_REFUND',
-            reference_type: 'SALE_REFUND',
+            transaction_type: isReservationRefund ? 'RESERVATION_ADVANCE_REFUND' : 'SALE_REFUND',
+            reference_type: isReservationRefund ? 'TABLE_RESERVATION_REFUND' : 'SALE_REFUND',
             reference_id: refund.id,
             reference_no: refund.refund_no,
-            party_name: sale?.customer_name || sale?.customer_phone || 'Walk-in Customer',
+            party_name: sale?.customer_name || sale?.customer_phone || refund.party_name || 'Walk-in Customer',
             payment_method: payment_mode || 'CASH',
             amount_out: amountPaidNumeric,
-            notes: notes || `Refund paid against bill ${sale?.sale_no || ''}`,
+            notes: notes || (isReservationRefund ? refund.notes : `Refund paid against bill ${sale?.sale_no || ''}`),
             created_by: req.user.id,
             transaction: t
         });
