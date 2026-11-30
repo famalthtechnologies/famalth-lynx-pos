@@ -781,28 +781,52 @@ const updateReservationStatus = async (req, res) => {
             updateFields.remarks = prevRemarks ? `${prevRemarks} | Cancelled: ${reasonStr}` : `Cancelled: ${reasonStr}`;
         }
         await reservation.update(updateFields, { transaction: t });
-        // On Reservation Cancellation, refund any Advance Paid as DEBIT in Financial Cash Ledger
+        // On Reservation Cancellation, create a Pending Refund record in sales_refunds
+        // supporting Full Refund, Half Refund (50%), Retention Charge / Custom, or No Refund.
         const advPaid = Number(reservation.advance_paid || 0);
         if (status === 'Cancelled' && prevStatus !== 'Cancelled' && advPaid > 0) {
-            try {
-                const { createLedgerEntry } = require('../../services/cashLedger.service');
-                const payMode = (req.body.payment_mode || reservation.payment_mode || 'CASH').toString().toUpperCase();
-                await createLedgerEntry({
-                    db: req.propertyDb,
-                    outlet_id,
-                    txn_date: new Date(),
-                    transaction_type: 'RESERVATION_ADVANCE_REFUND',
-                    reference_type: 'TABLE_RESERVATION_REFUND',
-                    reference_id: reservation.id,
-                    reference_no: `RESV-REF-${reservation.id}`,
-                    party_name: reservation.customer_name || 'Guest',
-                    payment_method: payMode,
-                    amount_out: advPaid,
-                    notes: `Reservation Advance Refund (Cancelled): ${reservation.table_names || ''} - ${reasonStr || 'Cancelled'}`
-                });
+            const refundMode = String(req.body.refund_mode || 'FULL').trim().toUpperCase();
+            let retentionCharge = Math.max(0, Number(req.body.retention_charge || 0));
+            let refundableAmount = advPaid;
+            if (refundMode === 'NONE' || refundMode === 'NO_REFUND') {
+                refundableAmount = 0;
+                retentionCharge = advPaid;
             }
-            catch (ledgerErr) {
-                console.error('[RESERVATION REFUND LEDGER ERROR]', ledgerErr);
+            else if (refundMode === 'HALF') {
+                refundableAmount = Number((advPaid * 0.5).toFixed(2));
+                retentionCharge = Number((advPaid - refundableAmount).toFixed(2));
+            }
+            else if (refundMode === 'CUSTOM' || refundMode === 'RETENTION') {
+                retentionCharge = Math.min(advPaid, retentionCharge);
+                refundableAmount = Number((advPaid - retentionCharge).toFixed(2));
+            }
+            else {
+                // FULL
+                refundableAmount = advPaid;
+                retentionCharge = 0;
+            }
+            if (refundableAmount > 0 && req.propertyDb.models.sales_refunds) {
+                const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+                const refundCount = await req.propertyDb.models.sales_refunds.count({
+                    where: { outlet_id, refund_date: new Date() },
+                    transaction: t
+                });
+                const seqRefund = String(refundCount + 1).padStart(4, '0');
+                const refund_no = `RESV-REF-${todayStr}-${seqRefund}`;
+                const partyLabel = `${reservation.customer_name || 'Guest'}${reservation.customer_phone ? ` (${reservation.customer_phone})` : ''}`;
+                await req.propertyDb.models.sales_refunds.create({
+                    outlet_id,
+                    sale_id: null,
+                    reservation_id: reservation.id,
+                    party_name: partyLabel,
+                    refund_no,
+                    refund_date: new Date(),
+                    amount_pending: refundableAmount,
+                    amount_paid: 0,
+                    status: 'PENDING',
+                    notes: `Table Reservation Refund (${reservation.table_names || 'Table'}) | Adv: ${advPaid.toFixed(2)} | Retention: ${retentionCharge.toFixed(2)} (${refundMode}) | Reason: ${reasonStr || 'Cancelled'}`,
+                    created_by: req.user?.id || null
+                }, { transaction: t });
             }
         }
         const targetIds = Array.isArray(reservation.table_ids) && reservation.table_ids.length > 0

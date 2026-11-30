@@ -5778,6 +5778,22 @@ COMMIT;
         ALTER TABLE clinic_appointments ADD COLUMN IF NOT EXISTS patient_address TEXT;
       `);
         }
+    },
+    {
+        version: 142,
+        description: 'Add reservation refund columns to sales_refunds and qualification/experience/offer_letter columns to hr_employees',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sales_refunds ALTER COLUMN sale_id DROP NOT NULL;
+        ALTER TABLE sales_refunds ADD COLUMN IF NOT EXISTS reservation_id INTEGER;
+        ALTER TABLE sales_refunds ADD COLUMN IF NOT EXISTS party_name VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS qualification VARCHAR(255);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS experience_type VARCHAR(50);
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS work_experience_history JSONB DEFAULT '[]';
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS total_experience_years NUMERIC(5,2) DEFAULT 0;
+        ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS offer_letter_content TEXT;
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

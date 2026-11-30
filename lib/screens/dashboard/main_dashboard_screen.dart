@@ -6227,11 +6227,18 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ClosingReportScreen())),
       },
       {
-        'category': 'Reports',
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Reports',
         'icon': Icons.nightlight_round,
         'label': 'Night Audit (EOD)',
         'permission': 'NIGHT_AUDIT',
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NightAuditScreen())),
+      },
+      {
+        'category': ModuleCapability.hasRetail(_businessModule) ? 'Retail & POS' : 'Reports',
+        'icon': Icons.badge_outlined,
+        'label': 'Cashier Shift Handover',
+        'permission': 'CASHIER_HANDOVER',
+        'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CashierHandoverReportScreen())),
       },
       {
         'category': 'Reports',

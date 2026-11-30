@@ -20,6 +20,7 @@ export interface SendMailOptions {
   text?: string;
   html?: string;
   attachments?: any[];
+  fromName?: string;
 }
 
 /**
@@ -153,7 +154,8 @@ export async function sendMail({
   subject,
   text,
   html,
-  attachments
+  attachments,
+  fromName: fromNameOverride
 }: SendMailOptions): Promise<boolean> {
   try {
     let config: any = null;
@@ -190,7 +192,7 @@ export async function sendMail({
       providerType === 'GMAIL_OAUTH' || providerType === 'GMAIL' || (gmailClientId && gmailRefreshToken);
 
     const fromEmail = config?.from_email || config?.smtp_user || emailUser || 'noreply@retail.com';
-    const fromName = config?.from_name || config?.sender_name || process.env.EMAIL_FROM_NAME || 'Retail POS';
+    const fromName = (fromNameOverride && fromNameOverride.trim()) || config?.from_name || config?.sender_name || process.env.EMAIL_FROM_NAME || 'Retail POS';
     const htmlContent = html || `<p>${text || subject}</p>`;
 
     // MODE 1: GMAIL OAUTH2 REST API (HTTPS Port 443 - Ultra fast)

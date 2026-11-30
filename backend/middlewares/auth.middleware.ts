@@ -73,14 +73,16 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 
     req.user = {
       ...data,
-      id: data.user_id || data.id
+      id: data.user_id || data.id || data.staff_id
     };
 
     // Strict Account Existence Check:
-    // - Portal tokens (Employee, Driver, Customer, Supplier, Rider) do NOT live in `users` table.
+    // - Portal & Control Plane tokens (Employee, Driver, Customer, Supplier, Rider, Control Plane Staff) do NOT live in `users` table.
     // - Regular POS/Admin/Staff tokens MUST exist and be active in `users`.
     const tokenRole = String(data.role || '').toUpperCase();
+    const isControlPlaneToken = Boolean(data.is_control_plane === true && data.staff_id);
     const isPortalNonUserToken = Boolean(
+      isControlPlaneToken ||
       data.employee_id ||
       data.driver_id ||
       data.customer_id ||

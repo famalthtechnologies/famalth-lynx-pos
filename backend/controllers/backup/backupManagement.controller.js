@@ -726,6 +726,7 @@ class BackupManagementController {
             db: activeDb,
             outlet_id: outletId,
             to: recipientEmail,
+            fromName: 'Famalth Disaster Recovery',
             subject: `[Backup Ready] Disaster Recovery Archive: ${path_1.default.basename(filename)} (${sizePretty})`,
             html: htmlContent,
         });

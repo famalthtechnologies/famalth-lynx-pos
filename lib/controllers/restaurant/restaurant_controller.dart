@@ -486,11 +486,23 @@ class RestaurantController extends ChangeNotifier {
     }
   }
 
-  Future<bool> updateReservationStatus(int id, String status, {String? cancellationReason}) async {
+  Future<bool> updateReservationStatus(
+    int id,
+    String status, {
+    String? cancellationReason,
+    String? refundMode,
+    double? retentionCharge,
+  }) async {
     try {
       final body = <String, dynamic>{'status': status};
       if (cancellationReason != null && cancellationReason.trim().isNotEmpty) {
         body['cancellation_reason'] = cancellationReason.trim();
+      }
+      if (refundMode != null && refundMode.isNotEmpty) {
+        body['refund_mode'] = refundMode;
+      }
+      if (retentionCharge != null) {
+        body['retention_charge'] = retentionCharge;
       }
       final res = await ApiClient.put('${ApiEndpoints.restaurantReservations}/$id/status', body);
       await loadReservations();

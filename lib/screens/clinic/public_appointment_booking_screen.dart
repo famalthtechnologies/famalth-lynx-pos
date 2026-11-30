@@ -531,7 +531,12 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
       medicineBill = double.tryParse('${apt['medicine_bill'] ?? apt['pharmacy_total'] ?? 0}') ?? 0.0;
     }
     final double totalBill = fee + medicineBill;
-    final double balanceDue = (totalBill - paidConsultation) > 0 ? (totalBill - paidConsultation) : 0.0;
+    final bool medicinePaid = apt['pharmacy_paid'] == true ||
+        (apt['medicine_payment_status']?.toString().toUpperCase() == 'PAID') ||
+        (apt['billing_status']?.toString().toUpperCase() == 'BILLED' &&
+            apt['medicine_payment_status']?.toString().toUpperCase() != 'UNPAID');
+    final double totalPaid = paidConsultation + (medicinePaid ? medicineBill : 0.0);
+    final double balanceDue = (totalBill - totalPaid) > 0 ? (totalBill - totalPaid) : 0.0;
 
     pdf.addPage(
       pw.Page(
@@ -741,9 +746,16 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                           pw.SizedBox(height: 4),
                           pw.Text('Consultation Fee: ${CurrencyService.code} ${fee.toStringAsFixed(2)}',
                               style: const pw.TextStyle(fontSize: 9.5)),
-                          pw.Text('Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)}" : "Billed at Pharmacy / N/A"}',
-                              style: const pw.TextStyle(fontSize: 9.5)),
-                          pw.Text('Payment Status: $payStatus${payMode.isNotEmpty ? " ($payMode)" : ""}',
+                          pw.Text(
+                              'Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)} (${medicinePaid ? "PAID" : "UNPAID"})" : "Billed at Pharmacy / N/A"}',
+                              style: pw.TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: medicineBill > 0 ? pw.FontWeight.bold : pw.FontWeight.normal,
+                                color: medicineBill > 0
+                                    ? (medicinePaid ? PdfColors.green800 : PdfColors.red700)
+                                    : PdfColors.black,
+                              )),
+                          pw.Text('Consultation Status: $payStatus${payMode.isNotEmpty ? " ($payMode)" : ""}',
                               style: pw.TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: pw.FontWeight.bold,
@@ -756,7 +768,7 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                         children: [
                           pw.Text('Total Bill: ${CurrencyService.code} ${totalBill.toStringAsFixed(2)}',
                               style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900)),
-                          pw.Text('Amount Paid: ${CurrencyService.code} ${paidConsultation.toStringAsFixed(2)}',
+                          pw.Text('Amount Paid: ${CurrencyService.code} ${totalPaid.toStringAsFixed(2)}',
                               style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
                           if (balanceDue > 0)
                             pw.Text('Balance Due: ${CurrencyService.code} ${balanceDue.toStringAsFixed(2)}',

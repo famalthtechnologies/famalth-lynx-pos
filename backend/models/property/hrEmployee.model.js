@@ -41,6 +41,14 @@ module.exports = (sequelize, DataTypes) => {
         reset_otp_expires_at: { type: DataTypes.DATE, allowNull: true },
         bound_device_id: { type: DataTypes.STRING(255), allowNull: true },
         bound_device_info: { type: DataTypes.TEXT, allowNull: true },
+        pan_number: { type: DataTypes.STRING(30), allowNull: true },
+        esi_number: { type: DataTypes.STRING(50), allowNull: true },
+        pf_uan_number: { type: DataTypes.STRING(50), allowNull: true },
+        qualification: { type: DataTypes.STRING(255), allowNull: true },
+        experience_type: { type: DataTypes.STRING(50), allowNull: true },
+        work_experience_history: { type: DataTypes.JSONB, allowNull: true },
+        total_experience_years: { type: DataTypes.DECIMAL(5, 2), allowNull: true, defaultValue: 0 },
+        offer_letter_content: { type: DataTypes.TEXT, allowNull: true },
         created_by: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         tableName: 'hr_employees',

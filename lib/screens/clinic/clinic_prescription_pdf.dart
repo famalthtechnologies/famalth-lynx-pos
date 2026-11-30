@@ -96,7 +96,11 @@ class ClinicPrescriptionPdf {
       medicineBill = double.tryParse('${appointment['medicine_bill'] ?? appointment['pharmacy_total'] ?? 0}') ?? 0.0;
     }
     final double totalBill = consultationFee + medicineBill;
-    final double totalPaid = paidConsultation + (appointment['pharmacy_paid'] == true ? medicineBill : 0.0);
+    final bool medicinePaid = appointment['pharmacy_paid'] == true ||
+        (appointment['medicine_payment_status']?.toString().toUpperCase() == 'PAID') ||
+        (appointment['billing_status']?.toString().toUpperCase() == 'BILLED' &&
+            appointment['medicine_payment_status']?.toString().toUpperCase() != 'UNPAID');
+    final double totalPaid = paidConsultation + (medicinePaid ? medicineBill : 0.0);
 
     doc.addPage(
       pw.Page(
@@ -576,8 +580,14 @@ class ClinicPrescriptionPdf {
                           style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
                         ),
                         pw.Text(
-                          'Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)}" : "Billed separately at Pharmacy"}',
-                          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+                          'Medicine Bill: ${medicineBill > 0 ? "${CurrencyService.code} ${medicineBill.toStringAsFixed(2)} (${medicinePaid ? "PAID" : "UNPAID"})" : "Billed separately at Pharmacy"}',
+                          style: pw.TextStyle(
+                            fontSize: 8,
+                            fontWeight: medicineBill > 0 ? pw.FontWeight.bold : pw.FontWeight.normal,
+                            color: medicineBill > 0
+                                ? (medicinePaid ? PdfColors.green800 : PdfColors.red700)
+                                : PdfColors.grey800,
+                          ),
                         ),
                       ],
                     ),

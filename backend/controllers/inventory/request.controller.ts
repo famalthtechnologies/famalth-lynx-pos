@@ -74,7 +74,8 @@ export const createRequest = async (req: Request, res: Response) => {
                 item_id: it.item_id,
                 item_code: it.code,
                 qty: it.qty,
-                rate: it.rate
+                rate: it.rate,
+                line_status: it.line_status || 'OPEN'
             }, { transaction: t });
         }
 

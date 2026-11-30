@@ -262,6 +262,22 @@ export const MCP_ERP_TOOL_DEFINITIONS = [
         bankName: { type: 'string', description: 'Bank Name' },
         bankAccountNo: { type: 'string', description: 'Bank Account No.' },
         ifscCode: { type: 'string', description: 'IFSC Code' },
+        qualification: { type: 'string', description: 'Highest educational qualification (e.g. B.Tech, MBA, B.Com)' },
+        experienceType: { type: 'string', enum: ['Fresher', 'Internship', 'Experienced'], description: 'Work experience category' },
+        totalExperienceYears: { type: 'number', description: 'Total years of prior work experience' },
+        workExperienceHistory: {
+          type: 'array',
+          description: 'List of previous companies and experience years',
+          items: {
+            type: 'object',
+            properties: {
+              company_name: { type: 'string' },
+              designation: { type: 'string' },
+              years: { type: 'number' },
+            },
+          },
+        },
+        offerLetterContent: { type: 'string', description: 'Custom offer letter body text (optional)' },
         outletId: { type: 'number' },
       },
       required: ['fullName'],
@@ -1241,7 +1257,22 @@ export async function toolCreateEmployee(db: any, scope: any, args: any) {
     return { status: 'NEEDS_INPUT', missingField: 'fullName', message: 'fullName is required to create an employee.' };
   }
   const rawEmpCode = String(args.employeeCode || '').trim().toUpperCase();
-  const empCode = rawEmpCode || await getNextMasterCode(activeDb, 'hr_employees', 'employee_code', outletId, 'EMP', 3);
+  let empCode = rawEmpCode;
+  if (!empCode) {
+    const [existingCodes]: any = await activeDb.query(
+      `SELECT employee_code FROM hr_employees WHERE outlet_id = $1`,
+      { bind: [outletId] }
+    ).catch(() => [[]]);
+    let maxNum = 0;
+    for (const row of existingCodes || []) {
+      const m = String(row.employee_code || '').match(/EMP-?(\d+)/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    empCode = `EMP-${String(maxNum + 1).padStart(3, '0')}`;
+  }
   const hireDate = args.hireDate || todayYmd();
 
   let deptId: number | null = args.departmentId ? Number(args.departmentId) : null;
@@ -1304,6 +1335,11 @@ export async function toolCreateEmployee(db: any, scope: any, args: any) {
     esi_number: args.esiNumber || args.esi_number || null,
     pf_uan_number: args.pfUanNumber || args.pf_uan_number || null,
   };
+  const expHistory = Array.isArray(args.workExperienceHistory || args.work_experience_history)
+    ? (args.workExperienceHistory || args.work_experience_history)
+    : [];
+  const totalExpYears = Number(args.totalExperienceYears ?? args.total_experience_years ?? 0) ||
+    expHistory.reduce((acc: number, row: any) => acc + (Number(row?.years || 0) || 0), 0);
 
   const [rows] = await activeDb.query(
     `INSERT INTO hr_employees (
@@ -1313,6 +1349,7 @@ export async function toolCreateEmployee(db: any, scope: any, args: any) {
        level1_approver_id, level2_approver_id,
        bank_name, bank_account_no, bank_ifsc,
        pan_number, esi_number, pf_uan_number, kyc_documents,
+       qualification, experience_type, work_experience_history, total_experience_years, offer_letter_content,
        created_at, updated_at
      )
      VALUES (
@@ -1322,9 +1359,10 @@ export async function toolCreateEmployee(db: any, scope: any, args: any) {
        $18, $19,
        $20, $21, $22,
        $23, $24, $25, $26::jsonb,
+       $27, $28, $29::jsonb, $30, $31,
        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
      )
-     RETURNING id, employee_code, full_name, father_name, mobile, contact_email, department, base_salary, date_of_birth, blood_group, payroll_start_date, office_id, shift_id, bank_name, bank_account_no, bank_ifsc, pan_number, esi_number, pf_uan_number, status`,
+     RETURNING id, employee_code, full_name, father_name, mobile, contact_email, department, base_salary, date_of_birth, blood_group, payroll_start_date, office_id, shift_id, bank_name, bank_account_no, bank_ifsc, pan_number, esi_number, pf_uan_number, qualification, experience_type, work_experience_history, total_experience_years, offer_letter_content, status`,
     {
       bind: [
         outletId, empCode, fullName, args.fatherName || args.father_name || null,
@@ -1338,6 +1376,11 @@ export async function toolCreateEmployee(db: any, scope: any, args: any) {
         args.bankAccountNo || args.bank_account_no || null,
         args.ifscCode || args.bank_ifsc || null,
         kycDocs.pan_number, kycDocs.esi_number, kycDocs.pf_uan_number, JSON.stringify(kycDocs),
+        args.qualification || null,
+        args.experienceType || args.experience_type || 'Fresher',
+        JSON.stringify(expHistory),
+        Number(totalExpYears.toFixed(2)),
+        args.offerLetterContent || args.offer_letter_content || null,
       ],
     }
   );
@@ -2095,7 +2138,7 @@ export async function toolGetPartyLedgers(db: any, scope: any, args: any) {
          COALESCE(pays.total_paid, 0) AS total_paid
        FROM supplier_master sm
        LEFT JOIN (
-         SELECT supplier_id, SUM(total_amount) AS total_billed FROM supplier_bills WHERE outlet_id = $1 GROUP BY supplier_id
+         SELECT supplier_id, SUM(bill_amount) AS total_billed FROM supplier_bills WHERE outlet_id = $1 GROUP BY supplier_id
        ) bills ON bills.supplier_id = sm.id
        LEFT JOIN (
          SELECT supplier_id, SUM(amount + COALESCE(credit_adjusted, 0)) AS total_paid FROM supplier_payments WHERE outlet_id = $1 GROUP BY supplier_id
@@ -2855,7 +2898,7 @@ export async function toolCreateMaterialRequisition(db: any, scope: any, args: a
     });
   }
 
-  const requestCtrl = require('../controllers/inventory/request.controller');
+  const requestCtrl = require('../controllers/inventory/requestWorkflow.controller');
   const result = await invokeMutationController(requestCtrl.createRequest, activeDb, scope, outletId, {
     body: {
       department,

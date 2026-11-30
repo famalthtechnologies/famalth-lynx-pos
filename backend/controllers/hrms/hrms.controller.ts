@@ -479,7 +479,7 @@ exports.getNextEmployeeCode = async (req, res) => {
         }
       }
     }
-    const nextCode = `EMP${String(maxNum + 1).padStart(3, '0')}`;
+    const nextCode = `EMP-${String(maxNum + 1).padStart(3, '0')}`;
     return res.json({ success: true, code: nextCode });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -517,7 +517,7 @@ exports.createEmployee = async (req, res) => {
           }
         }
       }
-      empCode = `EMP${String(maxNum + 1).padStart(3, '0')}`;
+      empCode = `EMP-${String(maxNum + 1).padStart(3, '0')}`;
     } else {
       empCode = empCode.trim();
     }
@@ -573,8 +573,10 @@ exports.createEmployee = async (req, res) => {
     const bcryptModule = require('bcryptjs');
     const rawPass = String(employeeData.initial_password || employeeData.password || '123456').trim();
     const passHash = await bcryptModule.hash(rawPass, 10);
+    const shouldSendOfferEmail = employeeData.send_offer_letter_email === true;
     delete employeeData.initial_password;
     delete employeeData.password;
+    delete employeeData.send_offer_letter_email;
 
     const employee = await hr_employees.create({
       ...employeeData,
@@ -624,6 +626,14 @@ exports.createEmployee = async (req, res) => {
         }).catch(mailErr => console.warn('[WELCOME EMAIL NOTICE]', mailErr.message));
       } catch (emailErr) {
         console.warn('[WELCOME EMAIL ERROR]', emailErr.message);
+      }
+    }
+
+    if (shouldSendOfferEmail && employee.contact_email && employee.contact_email.trim() !== '') {
+      try {
+        await dispatchOfferLetterEmail(req.propertyDb, req.user.outlet_id, employee);
+      } catch (offerErr: any) {
+        console.warn('[OFFER LETTER EMAIL ERROR]', offerErr?.message || offerErr);
       }
     }
 
@@ -699,12 +709,25 @@ exports.updateEmployee = async (req, res) => {
       employeeData.password_hash = await bcryptModule.hash(String(employeeData.password).trim(), 10);
       delete employeeData.password;
     }
+    const shouldSendOfferEmail = employeeData.send_offer_letter_email === true;
     if (employeeData.initial_password) delete employeeData.initial_password;
+    delete employeeData.send_offer_letter_email;
 
     const [updated] = await hr_employees.update(employeeData, {
       where: { id: req.params.id, outlet_id: req.user.outlet_id }
     });
     if (!updated) return res.status(404).json({ success: false, message: 'Not found' });
+
+    if (shouldSendOfferEmail) {
+      try {
+        const refreshedEmp = await hr_employees.findOne({ where: { id: req.params.id, outlet_id: req.user.outlet_id } });
+        if (refreshedEmp && refreshedEmp.contact_email && String(refreshedEmp.contact_email).trim() !== '') {
+          await dispatchOfferLetterEmail(req.propertyDb, req.user.outlet_id, refreshedEmp);
+        }
+      } catch (offerErr: any) {
+        console.warn('[OFFER LETTER UPDATE EMAIL ERROR]', offerErr?.message || offerErr);
+      }
+    }
 
     if (leave_quotas) {
       const currentYear = new Date().getFullYear();
@@ -737,6 +760,65 @@ exports.updateEmployee = async (req, res) => {
     const data = await hr_employees.findByPk(req.params.id);
     return res.json({ success: true, data });
   } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, customBody?: string) {
+  const { sendMail } = require('../../services/email.service');
+  const propInfo = db.models.property_info
+    ? await db.models.property_info.findOne({ where: { outlet_id: outletId } }).catch(() => null)
+    : null;
+  const companyName = propInfo?.property_name || 'Our Company';
+  const bodyText = (customBody || emp.offer_letter_content || '').toString().trim() ||
+    `Dear ${emp.full_name},\n\nWe are pleased to offer you the position in the ${emp.department || 'General'} department at ${companyName}.\n\nEmployee Code: ${emp.employee_code}\nJoining Date: ${emp.hire_date || ''}\nMonthly Base Salary: ${emp.base_salary || 0}\n\nWe look forward to welcoming you to our team!\n\nBest Regards,\nHR Department\n${companyName}`;
+  const formattedBody = bodyText.replace(/\n/g, '<br/>');
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 12px; background: #ffffff;">
+      <div style="border-bottom: 2px solid #0F172A; padding-bottom: 12px; margin-bottom: 18px;">
+        <h2 style="margin: 0; color: #0F172A;">OFFER LETTER</h2>
+        <p style="margin: 4px 0 0 0; color: #64748B; font-size: 13px;">${companyName} &bull; Ref: ${emp.employee_code}</p>
+      </div>
+      <div style="color: #1E293B; font-size: 14px; line-height: 1.65;">${formattedBody}</div>
+    </div>
+  `;
+  return await sendMail({
+    db,
+    outlet_id: outletId,
+    to: emp.contact_email,
+    fromName: companyName,
+    subject: `Offer Letter - ${emp.full_name} (${emp.employee_code}) | ${companyName}`,
+    html
+  });
+}
+
+exports.sendOfferLetterEmail = async (req, res) => {
+  try {
+    const { hr_employees } = req.propertyDb.models;
+    const emp = await hr_employees.findOne({
+      where: { id: req.params.id, outlet_id: req.user.outlet_id }
+    });
+    if (!emp) {
+      return res.status(404).json({ success: false, message: 'Employee not found' });
+    }
+    const targetEmail = (req.body?.email || emp.contact_email || '').toString().trim();
+    if (!targetEmail) {
+      return res.status(400).json({ success: false, message: 'Employee does not have an email address configured.' });
+    }
+    if (req.body?.offer_letter_content !== undefined) {
+      await emp.update({ offer_letter_content: req.body.offer_letter_content });
+    }
+    const sent = await dispatchOfferLetterEmail(
+      req.propertyDb,
+      req.user.outlet_id,
+      { ...emp.toJSON(), contact_email: targetEmail },
+      req.body?.offer_letter_content
+    );
+    return res.json({
+      success: sent,
+      message: sent ? `Offer letter emailed to ${targetEmail}.` : 'Email delivery skipped (SMTP not configured).'
+    });
+  } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
@@ -1735,8 +1817,10 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
             }
             total_overtime_hours += ot;
 
-            if (hw < empWorkingHoursPerDay && (punch.status === 'Present' || punch.status === 'Half-Day' || punch.status === 'Half Day')) {
-              total_less_hours += (empWorkingHoursPerDay - hw);
+            const isHalfDayStatus = punch.status === 'Half-Day' || punch.status === 'Half Day';
+            const expectedDayHours = isHalfDayStatus ? (empWorkingHoursPerDay * 0.5) : empWorkingHoursPerDay;
+            if (hw < expectedDayHours && (punch.status === 'Present' || isHalfDayStatus)) {
+              total_less_hours += (expectedDayHours - hw);
             }
           } else {
             // No punch record for this working day

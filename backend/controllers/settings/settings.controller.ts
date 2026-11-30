@@ -200,9 +200,6 @@ exports.getSettings = async (req, res) => {
         }
 
         let settingsData = settings.toJSON ? settings.toJSON() : settings;
-        if (!hasInv && !settingsData.allow_negative_stock) {
-            settingsData.allow_negative_stock = true;
-        }
         if (!settingsData.merchant_upi_id && req.propertyDb.models.property_info) {
             const propInfo = await req.propertyDb.models.property_info.findOne({
                 where: { outlet_id }

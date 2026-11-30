@@ -1445,72 +1445,175 @@ class _RestaurantSetupScreenState extends State<RestaurantSetupScreen> with Sing
   void _showCancelReservationDialog(BuildContext context, RestaurantController ctrl, Map<String, dynamic> resv) {
     final reasonCtrl = TextEditingController();
     final quickReasons = ['Guest Requested', 'No-Show / Late', 'Date Rescheduled', 'Double Booking', 'Event Cancelled'];
+    final double advPaid = double.tryParse('${resv['advance_paid'] ?? 0}') ?? 0.0;
+    String refundMode = 'FULL';
+    final retentionCtrl = TextEditingController(text: '0');
 
     showDialog(
       context: context,
       builder: (dCtx) => StatefulBuilder(
-        builder: (dCtx, setDs) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: Row(
-            children: [
-              const Icon(Icons.cancel_outlined, color: Colors.red),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Cancel Booking — ${resv['customer_name'] ?? 'Guest'}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+        builder: (dCtx, setDs) {
+          double calcRetention() {
+            if (refundMode == 'FULL') return 0.0;
+            if (refundMode == 'HALF') return double.parse((advPaid * 0.5).toStringAsFixed(2));
+            if (refundMode == 'NONE') return advPaid;
+            final val = double.tryParse(retentionCtrl.text.trim()) ?? 0.0;
+            return val.clamp(0.0, advPaid);
+          }
+          final retention = calcRetention();
+          final refundable = (advPaid - retention).clamp(0.0, advPaid);
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: quickReasons.map((r) => ActionChip(
-                    label: Text(r, style: const TextStyle(fontSize: 11)),
-                    onPressed: () => setDs(() => reasonCtrl.text = r),
-                  )).toList(),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonCtrl,
-                  autofocus: true,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Cancellation Reason *',
-                    hintText: 'Enter reason for cancelling this reservation...',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                const Icon(Icons.cancel_outlined, color: Colors.red),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Cancel Booking — ${resv['customer_name'] ?? 'Guest'}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Back')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.red),
-              onPressed: () async {
-                final reason = reasonCtrl.text.trim();
-                if (reason.isEmpty) {
-                  ScaffoldMessenger.of(dCtx).showSnackBar(
-                    const SnackBar(content: Text('Please enter a cancellation reason.')),
-                  );
-                  return;
-                }
-                Navigator.pop(dCtx);
-                await ctrl.updateReservationStatus(resv['id'], 'Cancelled', cancellationReason: reason);
-              },
-              child: const Text('Confirm Cancel'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: quickReasons.map((r) => ActionChip(
+                        label: Text(r, style: const TextStyle(fontSize: 11)),
+                        onPressed: () => setDs(() => reasonCtrl.text = r),
+                      )).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: reasonCtrl,
+                      autofocus: true,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Cancellation Reason *',
+                        hintText: 'Enter reason for cancelling this reservation...',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    if (advPaid > 0) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF7ED),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFED7AA)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Advance Paid: ${advPaid.toStringAsFixed(2)} — Refund Option',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF9A3412)),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('Full Refund (100%)', style: TextStyle(fontSize: 11)),
+                                  selected: refundMode == 'FULL',
+                                  onSelected: (_) => setDs(() {
+                                    refundMode = 'FULL';
+                                    retentionCtrl.text = '0';
+                                  }),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Half Refund (50%)', style: TextStyle(fontSize: 11)),
+                                  selected: refundMode == 'HALF',
+                                  onSelected: (_) => setDs(() {
+                                    refundMode = 'HALF';
+                                    retentionCtrl.text = (advPaid * 0.5).toStringAsFixed(2);
+                                  }),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Retention Charge', style: TextStyle(fontSize: 11)),
+                                  selected: refundMode == 'CUSTOM',
+                                  onSelected: (_) => setDs(() => refundMode = 'CUSTOM'),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('No Refund (0%)', style: TextStyle(fontSize: 11)),
+                                  selected: refundMode == 'NONE',
+                                  onSelected: (_) => setDs(() {
+                                    refundMode = 'NONE';
+                                    retentionCtrl.text = advPaid.toStringAsFixed(2);
+                                  }),
+                                ),
+                              ],
+                            ),
+                            if (refundMode == 'CUSTOM') ...[
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: retentionCtrl,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                onChanged: (_) => setDs(() {}),
+                                decoration: InputDecoration(
+                                  labelText: 'Retention / Cancellation Charge (Max ${advPaid.toStringAsFixed(2)})',
+                                  border: const OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Retention Fee: ${retention.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: Colors.black87)),
+                                Text(
+                                  'Pending Refund: ${refundable.toStringAsFixed(2)}',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Back')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () async {
+                  final reason = reasonCtrl.text.trim();
+                  if (reason.isEmpty) {
+                    ScaffoldMessenger.of(dCtx).showSnackBar(
+                      const SnackBar(content: Text('Please enter a cancellation reason.')),
+                    );
+                    return;
+                  }
+                  Navigator.pop(dCtx);
+                  await ctrl.updateReservationStatus(
+                    resv['id'],
+                    'Cancelled',
+                    cancellationReason: reason,
+                    refundMode: advPaid > 0 ? refundMode : null,
+                    retentionCharge: advPaid > 0 ? retention : null,
+                  );
+                },
+                child: const Text('Confirm Cancel'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

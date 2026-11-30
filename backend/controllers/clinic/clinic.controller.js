@@ -86,6 +86,24 @@ const getAppointments = async (req, res) => {
                                 billing_sale_no: null
                             }).catch(() => null);
                         }
+                        else if (String(sale.status || '').toUpperCase() !== 'CANCELLED') {
+                            const payMode = String(sale.payment_mode || '').toUpperCase();
+                            const isCredit = payMode === 'CREDIT';
+                            const isPaid = !isCredit && ['COMPLETED', 'BILLED', 'PAID', 'SETTLED', ''].includes(String(sale.status || '').toUpperCase());
+                            const medAmt = Number(sale.net_amount || 0);
+                            if (appt.setDataValue) {
+                                appt.setDataValue('pharmacy_paid', isPaid);
+                                appt.setDataValue('medicine_payment_status', isPaid ? 'PAID' : 'UNPAID');
+                                appt.setDataValue('medicine_payment_mode', sale.payment_mode || 'CASH');
+                                appt.setDataValue('medicine_bill', medAmt);
+                            }
+                            else {
+                                appt.pharmacy_paid = isPaid;
+                                appt.medicine_payment_status = isPaid ? 'PAID' : 'UNPAID';
+                                appt.medicine_payment_mode = sale.payment_mode || 'CASH';
+                                appt.medicine_bill = medAmt;
+                            }
+                        }
                     }
                 }
                 catch (_) { }
@@ -1678,16 +1696,43 @@ const getPublicDoctors = async (req, res) => {
         for (const o of allOutlets) {
             outletMap.set(o.id, o);
         }
+        // Check clinic_doctors table so any doctor marked inactive there is also excluded
+        const inactiveClinicDocKeys = new Set();
+        if (req.propertyDb.models.clinic_doctors) {
+            const cDocs = await req.propertyDb.models.clinic_doctors.findAll({
+                where: { is_active: false },
+                bypassOutletFilter: true
+            }).catch(() => []);
+            for (const cd of cDocs) {
+                const nm = String(cd.name || '').trim().toLowerCase();
+                if (nm)
+                    inactiveClinicDocKeys.add(`${cd.outlet_id}:${nm}`);
+                if (cd.registration_no)
+                    inactiveClinicDocKeys.add(`${cd.outlet_id}:reg:${String(cd.registration_no).trim().toLowerCase()}`);
+            }
+        }
+        const isDoctorActive = (d) => {
+            const outlet = outletMap.get(d.outlet_id);
+            if (outlet && outlet.is_active === false)
+                return false;
+            const nm = String(d.full_name || d.username || '').trim().toLowerCase();
+            if (nm && inactiveClinicDocKeys.has(`${d.outlet_id}:${nm}`))
+                return false;
+            if (d.registration_no && inactiveClinicDocKeys.has(`${d.outlet_id}:reg:${String(d.registration_no).trim().toLowerCase()}`))
+                return false;
+            return true;
+        };
+        const activeDoctorUsers = doctorUsers.filter(isDoctorActive);
         // Group doctors by clinic outlet to support multi-doctor clinics
         const doctorsByOutlet = new Map();
-        for (const d of doctorUsers) {
+        for (const d of activeDoctorUsers) {
             if (!doctorsByOutlet.has(d.outlet_id)) {
                 doctorsByOutlet.set(d.outlet_id, []);
             }
             doctorsByOutlet.get(d.outlet_id).push(d);
         }
         let results = [];
-        for (const d of doctorUsers) {
+        for (const d of activeDoctorUsers) {
             const clinic = clinicByOutlet.get(d.outlet_id) || {};
             const st = settingsByOutlet.get(d.outlet_id);
             const isGatewayEnabled = Boolean(st?.enable_payment_gateway);
@@ -2100,6 +2145,26 @@ const getPatientHistoryPublic = async (req, res) => {
             json.clinic_name = propInfo?.property_name || json.outlet?.outlet_name || 'Clinic';
             json.clinic_city = propInfo?.city || '';
             json.clinic_address = propInfo?.address || '';
+            // Attach pharmacy / medicine bill payment status from linked sales_headers
+            json.pharmacy_paid = false;
+            json.medicine_payment_status = 'UNPAID';
+            if (req.propertyDb.models.sales_headers && json.billing_sale_id) {
+                try {
+                    const sale = await req.propertyDb.models.sales_headers.findOne({
+                        where: { id: json.billing_sale_id, outlet_id: json.outlet_id },
+                        attributes: ['id', 'status', 'payment_mode', 'net_amount']
+                    });
+                    if (sale && String(sale.status || '').toUpperCase() !== 'CANCELLED') {
+                        const isCredit = String(sale.payment_mode || '').toUpperCase() === 'CREDIT';
+                        const isPaid = !isCredit && ['COMPLETED', 'BILLED', 'PAID', 'SETTLED', ''].includes(String(sale.status || '').toUpperCase());
+                        json.pharmacy_paid = isPaid;
+                        json.medicine_payment_status = isPaid ? 'PAID' : 'UNPAID';
+                        json.medicine_payment_mode = sale.payment_mode || 'CASH';
+                        json.medicine_bill = Number(sale.net_amount || 0);
+                    }
+                }
+                catch (_) { }
+            }
             enriched.push(json);
         }
         return res.json({

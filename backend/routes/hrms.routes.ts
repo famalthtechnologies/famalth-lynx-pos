@@ -77,6 +77,7 @@ router.get('/employees/next-code', ctrl.getNextEmployeeCode);
 router.get('/employees/:id', ctrl.getEmployee);
 router.post('/employees', ctrl.createEmployee);
 router.put('/employees/:id', ctrl.updateEmployee);
+router.post('/employees/:id/send-offer-letter', ctrl.sendOfferLetterEmail);
 router.post('/employees/:id/terminate', ctrl.terminateEmployee);
 router.post('/employees/:id/unbind-device', ctrl.unbindEmployeeDevice);
 router.post('/employees/:id/revise-salary', ctrl.reviseSalary);
