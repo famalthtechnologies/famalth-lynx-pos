@@ -770,16 +770,112 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     ? await db.models.property_info.findOne({ where: { outlet_id: outletId } }).catch(() => null)
     : null;
   const companyName = propInfo?.property_name || 'Our Company';
-  const bodyText = (customBody || emp.offer_letter_content || '').toString().trim() ||
-    `Dear ${emp.full_name},\n\nWe are pleased to offer you the position in the ${emp.department || 'General'} department at ${companyName}.\n\nEmployee Code: ${emp.employee_code}\nJoining Date: ${emp.hire_date || ''}\nMonthly Base Salary: ${emp.base_salary || 0}\n\nWe look forward to welcoming you to our team!\n\nBest Regards,\nHR Department\n${companyName}`;
-  const formattedBody = bodyText.replace(/\n/g, '<br/>');
+  const companyAddress = [propInfo?.address || propInfo?.address_line1, propInfo?.city, propInfo?.state].filter(Boolean).join(', ');
+  const companyPhone = propInfo?.mobile || propInfo?.phone || '';
+  const companyEmail = propInfo?.email || '';
+
+  // Load linked offer letter template if present
+  let tpl: any = null;
+  if (db.models.hr_offer_letter_templates) {
+    if (emp.offer_letter_template_id) {
+      tpl = await db.models.hr_offer_letter_templates.findOne({ where: { id: emp.offer_letter_template_id, outlet_id: outletId } }).catch(() => null);
+    }
+    if (!tpl) {
+      tpl = await db.models.hr_offer_letter_templates.findOne({ where: { outlet_id: outletId, is_default: true, is_active: true } }).catch(() => null);
+    }
+  }
+
+  // Resolve related HR masters for placeholder substitution
+  const desig = emp.designation_id && db.models.hr_designations ? await db.models.hr_designations.findByPk(emp.designation_id).catch(() => null) : null;
+  const shift = emp.shift_id && db.models.hr_shifts ? await db.models.hr_shifts.findByPk(emp.shift_id).catch(() => null) : null;
+  const office = emp.office_id && db.models.hr_offices ? await db.models.hr_offices.findByPk(emp.office_id).catch(() => null) : null;
+  const payStruct = emp.pay_structure_id && db.models.hr_pay_structures ? await db.models.hr_pay_structures.findByPk(emp.pay_structure_id).catch(() => null) : null;
+  const leaveTypes = db.models.hr_leave_types ? await db.models.hr_leave_types.findAll({ where: { outlet_id: outletId, is_active: true } }).catch(() => []) : [];
+  const leaveSummary = leaveTypes.length > 0
+    ? leaveTypes.map((lt: any) => `${lt.name}: ${lt.annual_quota || 0} days/year`).join(' | ')
+    : 'As per Company Leave Policy';
+  const workingHours = shift ? `${shift.start_time || '09:00'} to ${shift.end_time || '18:00'}` : '09:00 AM to 06:00 PM';
+
+  const replaceVars = (txt: string) => {
+    const vars: Record<string, string> = {
+      '{{company_name}}': companyName,
+      '{{company_address}}': companyAddress || 'Head Office',
+      '{{company_phone}}': companyPhone,
+      '{{company_email}}': companyEmail,
+      '{{employee_name}}': emp.full_name || '',
+      '{{father_name}}': emp.father_name || '',
+      '{{employee_code}}': emp.employee_code || '',
+      '{{department}}': emp.department || 'General',
+      '{{designation}}': desig?.name || 'Staff',
+      '{{office_name}}': office?.office_name || 'Head Office',
+      '{{shift_name}}': shift?.name || 'General Shift',
+      '{{working_hours}}': workingHours,
+      '{{hire_date}}': emp.hire_date || '',
+      '{{base_salary}}': String(emp.base_salary || 0),
+      '{{salary_group}}': payStruct?.name || 'Standard Pay Structure',
+      '{{leaves}}': leaveSummary,
+      '{{qualification}}': emp.qualification || '-',
+      '{{experience_type}}': emp.experience_type || 'Fresher',
+      '{{total_experience}}': `${emp.total_experience_years || 0} Years`,
+      '{{training_policy}}': tpl ? `${tpl.training_type || 'Paid'} Training (${tpl.training_duration_days || 30} days)` : 'Paid Training (30 days)',
+      '{{probation_months}}': String(tpl?.probation_months ?? 3),
+      '{{notice_period}}': `${tpl?.notice_period_days ?? 30} days`,
+      '{{notice_salary_policy}}': tpl?.notice_salary_policy || 'Salary paid for served notice period; unserved notice days subject to recovery.',
+      '{{before_resign_policy}}': tpl?.before_resign_policy || 'Employee must submit formal written resignation and complete full handover before relieving.',
+      '{{increment_rule}}': tpl?.increment_rule || 'Annual appraisal & performance-based salary increment reviewed every 12 months.',
+      '{{global_company_policy}}': tpl?.global_company_policy || 'All employees must adhere to company code of conduct, attendance, and confidentiality policies.',
+    };
+    let out = txt || '';
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.split(k).join(v);
+    }
+    return out;
+  };
+
+  const hasCustom = Boolean((customBody || emp.offer_letter_content || '').toString().trim());
+  const pagesHtml = hasCustom
+    ? `<div style="color: #1E293B; font-size: 14px; line-height: 1.7;">${replaceVars((customBody || emp.offer_letter_content).toString()).replace(/\n/g, '<br/>')}</div>`
+    : [1, 2, 3, 4].map((n) => {
+        const title = tpl?.[`page${n}_title`] || `Section ${n}`;
+        const body = replaceVars(tpl?.[`page${n}_body`] || '');
+        if (!body.trim()) return '';
+        return `
+          <div style="margin-bottom: 22px; padding: 16px; background: #F8FAFC; border-left: 4px solid #0F172A; border-radius: 6px;">
+            <h3 style="margin: 0 0 8px 0; color: #0F172A; font-size: 15px;">Page ${n}: ${title}</h3>
+            <div style="color: #334155; font-size: 13.5px; line-height: 1.65;">${body.replace(/\n/g, '<br/>')}</div>
+          </div>`;
+      }).join('');
+
+  const hrSigHtml = tpl?.hr_signature_base64
+    ? `<img src="data:image/png;base64,${tpl.hr_signature_base64}" style="max-height: 55px; display: block; margin-bottom: 4px;" />`
+    : `<div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>`;
+  const stampHtml = tpl?.show_verified_stamp !== false
+    ? `<div style="display:inline-block; border: 2px solid #059669; color: #059669; padding: 6px 12px; border-radius: 999px; font-weight: bold; font-size: 11px; letter-spacing: 1px;">VERIFIED &bull; ${companyName.toUpperCase()}</div>`
+    : '';
+
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 12px; background: #ffffff;">
-      <div style="border-bottom: 2px solid #0F172A; padding-bottom: 12px; margin-bottom: 18px;">
-        <h2 style="margin: 0; color: #0F172A;">OFFER LETTER</h2>
-        <p style="margin: 4px 0 0 0; color: #64748B; font-size: 13px;">${companyName} &bull; Ref: ${emp.employee_code}</p>
+    <div style="font-family: Arial, sans-serif; max-width: 720px; margin: 0 auto; padding: 28px; border: 1px solid #CBD5E1; border-radius: 12px; background: #ffffff;">
+      <div style="border-bottom: 2px solid #0F172A; padding-bottom: 14px; margin-bottom: 20px; display: flex; justify-content: space-between;">
+        <div>
+          <h2 style="margin: 0; color: #0F172A;">OFFER OF APPOINTMENT</h2>
+          <p style="margin: 4px 0 0 0; color: #475569; font-size: 13px;">${companyName}${companyAddress ? ` &bull; ${companyAddress}` : ''}</p>
+          <p style="margin: 2px 0 0 0; color: #64748B; font-size: 12px;">Ref: ${emp.employee_code} &bull; Candidate: ${emp.full_name}</p>
+        </div>
       </div>
-      <div style="color: #1E293B; font-size: 14px; line-height: 1.65;">${formattedBody}</div>
+      ${pagesHtml}
+      <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: flex-end;">
+        <div>
+          ${hrSigHtml}
+          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.hr_signatory_name || 'HR Manager'}</div>
+          <div style="font-size: 11.5px; color: #64748B;">${tpl?.hr_signatory_title || 'Human Resources'}</div>
+        </div>
+        <div style="text-align: center;">${stampHtml}</div>
+        <div style="text-align: right;">
+          <div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>
+          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.company_signatory_name || 'Authorized Signatory'}</div>
+          <div style="font-size: 11.5px; color: #64748B;">${tpl?.company_signatory_title || companyName}</div>
+        </div>
+      </div>
     </div>
   `;
   return await sendMail({
@@ -791,6 +887,97 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     html
   });
 }
+
+function defaultOfferLetterTemplateSeed(outletId: number) {
+  return {
+    outlet_id: outletId,
+    template_name: 'Standard Full-Time Offer (4 Pages)',
+    is_default: true,
+    training_type: 'Paid',
+    training_duration_days: 30,
+    probation_months: 3,
+    notice_period_days: 30,
+    notice_salary_policy: 'Full salary is paid for notice days duly served with proper handover. Unserved notice period is deductible from final settlement.',
+    before_resign_policy: 'Before resigning, the employee must submit written resignation to Reporting Manager & HR, complete client/stock/asset handover, and serve the full notice period.',
+    increment_rule: 'Annual increment of 8%–15% based on KPI achievement, attendance discipline, and management performance review after completion of 12 months.',
+    global_company_policy: 'All employees must strictly follow workplace ethics, punctuality, biometric/GPS attendance rules, dress code, zero-tolerance data privacy, and POS/cash integrity.',
+    hr_signatory_name: 'HR Manager',
+    hr_signatory_title: 'Human Resources Department',
+    company_signatory_name: 'Director / Authorized Signatory',
+    company_signatory_title: '{{company_name}}',
+    show_verified_stamp: true,
+    page1_title: 'Appointment & Compensation Summary',
+    page1_body: `Date: {{hire_date}}\nRef: {{employee_code}}\n\nDear {{employee_name}} (S/o / D/o {{father_name}}),\n\nWe are delighted to offer you employment at {{company_name}} ({{company_address}}).\n\n1. POSITION & WORK SCHEDULE\n- Department: {{department}}\n- Designation: {{designation}}\n- Assigned Office: {{office_name}}\n- Shift & Working Hours: {{shift_name}} ({{working_hours}})\n- Qualification: {{qualification}} | Experience: {{experience_type}} ({{total_experience}})\n\n2. COMPENSATION & PAY GROUP\n- Salary Group / Pay Structure: {{salary_group}}\n- Monthly Base Salary: {{base_salary}}\n- Salary Increment Rule: {{increment_rule}}`,
+    page2_title: 'Training, Probation & Leave Entitlements',
+    page2_body: `3. TRAINING & PROBATION PERIOD\n- Training Policy: {{training_policy}}\n- Probation Period: {{probation_months}} Months from Date of Joining ({{hire_date}}).\n- During probation, performance, punctuality, and adherence to SOPs will be evaluated before confirmation.\n\n4. LEAVE ENTITLEMENTS\n- Annual Leave Allocation: {{leaves}}\n- Unapproved absences or excess leave beyond quota will be treated as Leave Without Pay (LWP).\n\n5. INCREMENT & APPRAISAL\n- {{increment_rule}}`,
+    page3_title: 'Notice Period, Resignation & Company Policies',
+    page3_body: `6. NOTICE PERIOD & SALARY SETTLEMENT\n- Standard Notice Period: {{notice_period}}\n- Notice Salary Pay Rule: {{notice_salary_policy}}\n\n7. BEFORE-RESIGNATION POLICY\n- {{before_resign_policy}}\n\n8. GLOBAL COMPANY POLICY & CONFIDENTIALITY\n- {{global_company_policy}}\n- All business data, customer lists, pricing, and software credentials remain strictly confidential during and after employment.`,
+    page4_title: 'Declaration, Verification & Signatures',
+    page4_body: `9. CANDIDATE ACCEPTANCE\nI, {{employee_name}}, confirm that I have read, understood, and accepted all terms, compensation details, training/probation conditions, notice period rules, and company policies mentioned across Pages 1 to 4 of this Offer Letter.\n\nI agree to report for duty on {{hire_date}} at {{office_name}}.\n\nCandidate Name: {{employee_name}}\nEmployee Code: {{employee_code}}\nDate: ___________________    Candidate Signature: ___________________`
+  };
+}
+
+exports.getOfferLetterTemplates = async (req, res) => {
+  try {
+    const outlet_id = req.user.outlet_id;
+    const { hr_offer_letter_templates } = req.propertyDb.models;
+    let list = await hr_offer_letter_templates.findAll({
+      where: { outlet_id, is_active: true },
+      order: [['is_default', 'DESC'], ['id', 'ASC']]
+    });
+    if (list.length === 0) {
+      const seeded = await hr_offer_letter_templates.create(defaultOfferLetterTemplateSeed(outlet_id));
+      list = [seeded];
+    }
+    return res.json({ success: true, data: list });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.createOfferLetterTemplate = async (req, res) => {
+  try {
+    const outlet_id = req.user.outlet_id;
+    const { hr_offer_letter_templates } = req.propertyDb.models;
+    const payload = { ...req.body, outlet_id, created_by: req.user.id };
+    if (payload.is_default === true) {
+      await hr_offer_letter_templates.update({ is_default: false }, { where: { outlet_id } });
+    }
+    const created = await hr_offer_letter_templates.create(payload);
+    return res.json({ success: true, data: created });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.updateOfferLetterTemplate = async (req, res) => {
+  try {
+    const outlet_id = req.user.outlet_id;
+    const { hr_offer_letter_templates } = req.propertyDb.models;
+    const tpl = await hr_offer_letter_templates.findOne({ where: { id: req.params.id, outlet_id } });
+    if (!tpl) return res.status(404).json({ success: false, message: 'Template not found' });
+    if (req.body.is_default === true) {
+      await hr_offer_letter_templates.update({ is_default: false }, { where: { outlet_id } });
+    }
+    await tpl.update(req.body);
+    return res.json({ success: true, data: tpl });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.deleteOfferLetterTemplate = async (req, res) => {
+  try {
+    const outlet_id = req.user.outlet_id;
+    const { hr_offer_letter_templates } = req.propertyDb.models;
+    const tpl = await hr_offer_letter_templates.findOne({ where: { id: req.params.id, outlet_id } });
+    if (!tpl) return res.status(404).json({ success: false, message: 'Template not found' });
+    await tpl.update({ is_active: false });
+    return res.json({ success: true, message: 'Template deleted' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
 
 exports.sendOfferLetterEmail = async (req, res) => {
   try {

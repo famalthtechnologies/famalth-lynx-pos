@@ -47,6 +47,7 @@ module.exports = (sequelize, DataTypes) => {
         work_experience_history: { type: DataTypes.JSONB, allowNull: true },
         total_experience_years: { type: DataTypes.DECIMAL(5, 2), allowNull: true, defaultValue: 0 },
         offer_letter_content: { type: DataTypes.TEXT, allowNull: true },
+        offer_letter_template_id: { type: DataTypes.INTEGER, allowNull: true },
         created_by: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         tableName: 'hr_employees',
