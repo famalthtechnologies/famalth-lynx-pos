@@ -382,7 +382,44 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 5, vsync: this);
+    _applyFallbackStandardTemplate();
     _loadAll();
+  }
+
+  void _applyFallbackStandardTemplate() {
+    _applyTemplateToForm({
+      'template_name': 'Standard Full-Time Offer (4 Pages)',
+      'is_default': true,
+      'training_type': 'Paid',
+      'training_duration_days': 30,
+      'probation_months': 3,
+      'notice_period_days': 30,
+      'notice_salary_policy':
+          'Full salary is paid for notice days duly served with proper handover. Unserved notice period is deductible from final settlement.',
+      'before_resign_policy':
+          'Before resigning, the employee must submit written resignation to Reporting Manager & HR, complete client/stock/asset handover, and serve the full notice period.',
+      'increment_rule':
+          'Annual increment of 8%–15% based on KPI achievement, attendance discipline, and management performance review after completion of 12 months.',
+      'global_company_policy':
+          'All employees must strictly follow workplace ethics, punctuality, biometric/GPS attendance rules, dress code, zero-tolerance data privacy, and POS/cash integrity.',
+      'hr_signatory_name': 'HR Manager',
+      'hr_signatory_title': 'Human Resources Department',
+      'company_signatory_name': 'Director / Authorized Signatory',
+      'company_signatory_title': '{{company_name}}',
+      'show_verified_stamp': true,
+      'page1_title': 'Appointment & Compensation Summary',
+      'page1_body':
+          'Date: {{hire_date}}\nRef: {{employee_code}}\n\nDear {{employee_name}} (S/o / D/o {{father_name}}),\n\nWe are delighted to offer you employment at {{company_name}} ({{company_address}}).\n\n1. POSITION & WORK SCHEDULE\n- Department: {{department}}\n- Designation: {{designation}}\n- Assigned Office: {{office_name}}\n- Shift & Working Hours: {{shift_name}} ({{working_hours}})\n- Qualification: {{qualification}} | Experience: {{experience_type}} ({{total_experience}})\n\n2. COMPENSATION & PAY GROUP\n- Salary Group / Pay Structure: {{salary_group}}\n- Monthly Base Salary: {{base_salary}}\n- Salary Increment Rule: {{increment_rule}}',
+      'page2_title': 'Training, Probation & Leave Entitlements',
+      'page2_body':
+          '3. TRAINING & PROBATION PERIOD\n- Training Policy: {{training_policy}}\n- Probation Period: {{probation_months}} Months from Date of Joining ({{hire_date}}).\n- During probation, performance, punctuality, and adherence to SOPs will be evaluated before confirmation.\n\n4. LEAVE ENTITLEMENTS\n- Annual Leave Allocation: {{leaves}}\n- Unapproved absences or excess leave beyond quota will be treated as Leave Without Pay (LWP).\n\n5. INCREMENT & APPRAISAL\n- {{increment_rule}}',
+      'page3_title': 'Notice Period, Resignation & Company Policies',
+      'page3_body':
+          '6. NOTICE PERIOD & SALARY SETTLEMENT\n- Standard Notice Period: {{notice_period}}\n- Notice Salary Pay Rule: {{notice_salary_policy}}\n\n7. BEFORE-RESIGNATION POLICY\n- {{before_resign_policy}}\n\n8. GLOBAL COMPANY POLICY & CONFIDENTIALITY\n- {{global_company_policy}}\n- All business data, customer lists, pricing, and software credentials remain strictly confidential during and after employment.',
+      'page4_title': 'Declaration, Verification & Signatures',
+      'page4_body':
+          '9. CANDIDATE ACCEPTANCE\nI, {{employee_name}}, confirm that I have read, understood, and accepted all terms, compensation details, training/probation conditions, notice period rules, and company policies mentioned across Pages 1 to 4 of this Offer Letter.\n\nI agree to report for duty on {{hire_date}} at {{office_name}}.\n\nCandidate Name: {{employee_name}}\nEmployee Code: {{employee_code}}\nDate: ___________________    Candidate Signature: ___________________',
+    });
   }
 
   @override
@@ -647,7 +684,7 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                color: const Color(0xFF0F172A),
+                color: const Color(0xFF1E3A8A),
                 child: Row(
                   children: [
                     const Icon(Icons.preview_outlined, color: Colors.white),
@@ -951,24 +988,30 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Offer Letter Designer (4-Page Builder)'),
-        backgroundColor: const Color(0xFF0F172A),
-        foregroundColor: Colors.white,
+        title: const Text(
+          'Offer Letter Designer (4-Page Builder)',
+          style: TextStyle(color: Color(0xFF1A1A2E), fontWeight: FontWeight.bold, fontSize: 17),
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF1A1A2E),
+        iconTheme: const IconThemeData(color: Color(0xFF1A1A2E)),
+        elevation: 0.5,
         actions: [
           TextButton.icon(
             onPressed: _loading ? null : _openLivePreviewDialog,
-            icon: const Icon(Icons.visibility_outlined, color: Colors.white),
-            label: const Text('Live Preview', style: TextStyle(color: Colors.white)),
+            icon: const Icon(Icons.visibility_outlined, color: Color(0xFF1E3A8A), size: 18),
+            label: const Text('Live Preview', style: TextStyle(color: Color(0xFF1E3A8A), fontWeight: FontWeight.w600)),
           ),
           TextButton.icon(
             onPressed: _loading ? null : _openPrintPreview,
-            icon: const Icon(Icons.print_outlined, color: Colors.white),
-            label: const Text('Print PDF', style: TextStyle(color: Colors.white)),
+            icon: const Icon(Icons.print_outlined, color: Color(0xFF1E3A8A), size: 18),
+            label: const Text('Print PDF', style: TextStyle(color: Color(0xFF1E3A8A), fontWeight: FontWeight.w600)),
           ),
           const SizedBox(width: 6),
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
             onPressed: _loading || _saving ? null : () => _saveTemplate(),
             icon: const Icon(Icons.save_outlined, size: 18),
             label: Text(_saving ? 'Saving...' : 'Save Template'),
@@ -978,9 +1021,9 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
         bottom: TabBar(
           controller: _tabCtrl,
           isScrollable: true,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          indicatorColor: const Color(0xFF10B981),
+          labelColor: const Color(0xFFE03E2D),
+          unselectedLabelColor: const Color(0xFF64748B),
+          indicatorColor: const Color(0xFFE03E2D),
           tabs: const [
             Tab(text: 'Page 1: Appointment & Pay'),
             Tab(text: 'Page 2: Training & Leaves'),

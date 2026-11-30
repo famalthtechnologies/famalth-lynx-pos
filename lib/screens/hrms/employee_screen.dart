@@ -4106,7 +4106,16 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
   Future<void> _rejoinEmployee() async {
     final salaryCtrl = TextEditingController(text: emp['base_salary']?.toString() ?? '0');
     DateTime rejoinDate = DateTime.now();
-    
+    bool sendOfferEmail = true;
+    final tplRes = await ApiClient.get('/api/hrms/offer-letter-templates').catchError((_) => {'data': <dynamic>[]});
+    final templates = List<Map<String, dynamic>>.from(tplRes['data'] ?? []);
+    int? selectedTplId = emp['offer_letter_template_id'] as int?;
+    if (selectedTplId == null && templates.isNotEmpty) {
+      final def = templates.firstWhere((t) => t['is_default'] == true, orElse: () => templates.first);
+      selectedTplId = def['id'] as int?;
+    }
+    if (!mounted) return;
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -4159,6 +4168,33 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
                   child: Text('${rejoinDate.day.toString().padLeft(2, '0')}-${rejoinDate.month.toString().padLeft(2, '0')}-${rejoinDate.year}'),
                 ),
               ),
+              if (templates.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<int>(
+                  initialValue: templates.any((t) => t['id'] == selectedTplId) ? selectedTplId : null,
+                  decoration: InputDecoration(
+                    labelText: 'Rejoin Offer Letter Format',
+                    prefixIcon: const Icon(Icons.description_outlined, size: 18),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                  items: templates
+                      .map((t) => DropdownMenuItem<int>(
+                            value: t['id'] as int?,
+                            child: Text('${t['template_name']}${t['is_default'] == true ? " (Default)" : ""}',
+                                overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDialogState(() => selectedTplId = v),
+                ),
+              ],
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Send Offer Letter Email on Rejoin', style: TextStyle(fontSize: 13)),
+                value: sendOfferEmail,
+                onChanged: (v) => setDialogState(() => sendOfferEmail = v),
+              ),
             ],
           ),
           actions: [
@@ -4190,6 +4226,8 @@ class _EmployeeDetailScreenState extends State<_EmployeeDetailScreen>
         'hire_date': rejoinDate.toIso8601String().split('T')[0],
         'terminated_date': null,
         'termination_reason': null,
+        if (selectedTplId != null) 'offer_letter_template_id': selectedTplId,
+        'send_offer_letter_email': sendOfferEmail,
       });
       if (res['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(

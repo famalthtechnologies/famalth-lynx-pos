@@ -697,15 +697,23 @@ exports.updateEmployee = async (req, res) => {
             delete employeeData.password;
         }
         const shouldSendOfferEmail = employeeData.send_offer_letter_email === true;
+        const explicitSkipOfferEmail = employeeData.send_offer_letter_email === false;
         if (employeeData.initial_password)
             delete employeeData.initial_password;
         delete employeeData.send_offer_letter_email;
+        const existingBeforeUpdate = await hr_employees.findOne({
+            where: { id: req.params.id, outlet_id: req.user.outlet_id },
+            attributes: ['id', 'status']
+        });
+        const isRejoining = Boolean(existingBeforeUpdate &&
+            String(existingBeforeUpdate.status || '').toLowerCase() === 'terminated' &&
+            String(employeeData.status || '').toLowerCase() === 'active');
         const [updated] = await hr_employees.update(employeeData, {
             where: { id: req.params.id, outlet_id: req.user.outlet_id }
         });
         if (!updated)
             return res.status(404).json({ success: false, message: 'Not found' });
-        if (shouldSendOfferEmail) {
+        if (shouldSendOfferEmail || (isRejoining && !explicitSkipOfferEmail)) {
             try {
                 const refreshedEmp = await hr_employees.findOne({ where: { id: req.params.id, outlet_id: req.user.outlet_id } });
                 if (refreshedEmp && refreshedEmp.contact_email && String(refreshedEmp.contact_email).trim() !== '') {
@@ -894,17 +902,65 @@ function defaultOfferLetterTemplateSeed(outletId) {
         page4_body: `9. CANDIDATE ACCEPTANCE\nI, {{employee_name}}, confirm that I have read, understood, and accepted all terms, compensation details, training/probation conditions, notice period rules, and company policies mentioned across Pages 1 to 4 of this Offer Letter.\n\nI agree to report for duty on {{hire_date}} at {{office_name}}.\n\nCandidate Name: {{employee_name}}\nEmployee Code: {{employee_code}}\nDate: ___________________    Candidate Signature: ___________________`
     };
 }
+function defaultInternshipOfferLetterTemplateSeed(outletId) {
+    return {
+        outlet_id: outletId,
+        template_name: 'Internship / Training Offer (4 Pages)',
+        is_default: false,
+        training_type: 'Paid',
+        training_duration_days: 60,
+        probation_months: 2,
+        notice_period_days: 15,
+        notice_salary_policy: 'Stipend/salary is paid pro-rata for completed training days. Leaving mid-training without 15 days notice forfeits completion certificate.',
+        before_resign_policy: 'Before discontinuing, trainee must notify HR 15 days in advance and submit all assigned project files, credentials, and company property.',
+        increment_rule: 'Upon successful completion of training and performance evaluation, candidate is eligible for confirmation and full-time salary revision.',
+        global_company_policy: 'Trainee must maintain 95% attendance, punctuality, strict confidentiality of company/client data, and professional conduct at all times.',
+        hr_signatory_name: 'HR Manager',
+        hr_signatory_title: 'Human Resources Department',
+        company_signatory_name: 'Director / Authorized Signatory',
+        company_signatory_title: '{{company_name}}',
+        show_verified_stamp: true,
+        page1_title: 'Internship / Training Appointment Summary',
+        page1_body: `Date: {{hire_date}}\nRef: {{employee_code}}\n\nDear {{employee_name}} (S/o / D/o {{father_name}}),\n\nWe are pleased to offer you a Training / Internship position at {{company_name}} ({{company_address}}).\n\n1. ROLE & SCHEDULE\n- Department: {{department}}\n- Designation: {{designation}}\n- Assigned Office: {{office_name}}\n- Shift & Working Hours: {{shift_name}} ({{working_hours}})\n- Qualification: {{qualification}} | Experience: {{experience_type}} ({{total_experience}})\n\n2. STIPEND / COMPENSATION\n- Pay Group: {{salary_group}}\n- Monthly Stipend / Base Pay: {{base_salary}}`,
+        page2_title: 'Training Structure, Evaluation & Leaves',
+        page2_body: `3. TRAINING DURATION & CONFIRMATION\n- Training Policy: {{training_policy}}\n- Probation / Assessment Period: {{probation_months}} Months from {{hire_date}}.\n- Confirmation to permanent payroll depends on punctuality, skill growth, and mentor feedback.\n\n4. LEAVE POLICY DURING TRAINING\n- Leave Entitlement: {{leaves}}\n- Unplanned absences during training may extend the training duration by equivalent days.\n\n5. CONVERSION & INCREMENT\n- {{increment_rule}}`,
+        page3_title: 'Notice Period, Separation & Company Conduct',
+        page3_body: `6. NOTICE PERIOD & STIPEND SETTLEMENT\n- Notice Period: {{notice_period}}\n- Notice Salary / Stipend Rule: {{notice_salary_policy}}\n\n7. BEFORE-RESIGNATION POLICY\n- {{before_resign_policy}}\n\n8. CONFIDENTIALITY & GLOBAL POLICY\n- {{global_company_policy}}\n- All source code, operational manuals, customer records, and POS data remain the sole intellectual property of {{company_name}}.`,
+        page4_title: 'Acceptance, Verification & Signatures',
+        page4_body: `9. TRAINEE ACCEPTANCE\nI, {{employee_name}}, accept the terms of this 4-page Training / Internship Offer Letter and agree to join {{company_name}} on {{hire_date}} at {{office_name}}.\n\nCandidate Name: {{employee_name}}\nEmployee Code: {{employee_code}}\nDate: ___________________    Candidate Signature: ___________________`
+    };
+}
 exports.getOfferLetterTemplates = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
-        const { hr_offer_letter_templates } = req.propertyDb.models;
+        let { hr_offer_letter_templates } = req.propertyDb.models;
+        if (!hr_offer_letter_templates) {
+            await req.propertyDb.query(`
+        CREATE TABLE IF NOT EXISTS hr_offer_letter_templates (
+          id SERIAL PRIMARY KEY, outlet_id INTEGER NOT NULL, template_name VARCHAR(150) NOT NULL,
+          is_default BOOLEAN NOT NULL DEFAULT FALSE, page1_title VARCHAR(255), page1_body TEXT,
+          page2_title VARCHAR(255), page2_body TEXT, page3_title VARCHAR(255), page3_body TEXT,
+          page4_title VARCHAR(255), page4_body TEXT, training_type VARCHAR(30) DEFAULT 'Paid',
+          training_duration_days INTEGER DEFAULT 30, probation_months INTEGER DEFAULT 3,
+          notice_period_days INTEGER DEFAULT 30, notice_salary_policy TEXT, before_resign_policy TEXT,
+          increment_rule TEXT, global_company_policy TEXT, hr_signatory_name VARCHAR(150),
+          hr_signatory_title VARCHAR(150), hr_signature_base64 TEXT, company_signatory_name VARCHAR(150),
+          company_signatory_title VARCHAR(150), company_stamp_base64 TEXT,
+          show_verified_stamp BOOLEAN NOT NULL DEFAULT TRUE, is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          created_by INTEGER, created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(), updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+      `);
+            hr_offer_letter_templates = require('../../models/property/hrOfferLetterTemplate.model')(req.propertyDb, require('sequelize').DataTypes);
+            req.propertyDb.models.hr_offer_letter_templates = hr_offer_letter_templates;
+        }
         let list = await hr_offer_letter_templates.findAll({
             where: { outlet_id, is_active: true },
             order: [['is_default', 'DESC'], ['id', 'ASC']]
         });
         if (list.length === 0) {
-            const seeded = await hr_offer_letter_templates.create(defaultOfferLetterTemplateSeed(outlet_id));
-            list = [seeded];
+            const s1 = await hr_offer_letter_templates.create(defaultOfferLetterTemplateSeed(outlet_id));
+            const s2 = await hr_offer_letter_templates.create(defaultInternshipOfferLetterTemplateSeed(outlet_id));
+            list = [s1, s2];
         }
         return res.json({ success: true, data: list });
     }
@@ -986,18 +1042,20 @@ exports.sendOfferLetterEmail = async (req, res) => {
 };
 exports.terminateEmployee = async (req, res) => {
     try {
-        const { hr_employees, hr_attendance_punches } = req.propertyDb.models;
+        const { hr_employees, hr_attendance_punches, property_info } = req.propertyDb.models;
         const { terminated_date, termination_reason } = req.body;
         const termDate = terminated_date || moment().format('YYYY-MM-DD');
-        const [updated] = await hr_employees.update({
-            status: 'Terminated',
-            terminated_date: termDate,
-            termination_reason: termination_reason || 'Employment Terminated'
-        }, {
+        const reasonText = (termination_reason || '').toString().trim() || 'Employment Terminated';
+        const emp = await hr_employees.findOne({
             where: { id: req.params.id, outlet_id: req.user.outlet_id }
         });
-        if (!updated)
+        if (!emp)
             return res.status(404).json({ success: false, message: 'Not found' });
+        await emp.update({
+            status: 'Terminated',
+            terminated_date: termDate,
+            termination_reason: reasonText
+        });
         // Clean up any attendance punches on or after termination date
         await hr_attendance_punches.destroy({
             where: {
@@ -1005,7 +1063,64 @@ exports.terminateEmployee = async (req, res) => {
                 punch_date: { [Op.gte]: termDate }
             }
         });
-        return res.json({ success: true, message: 'Employee terminated and subsequent attendance records cleared.' });
+        // Send official Termination Letter email if employee email is configured
+        let emailSent = false;
+        if (emp.contact_email && String(emp.contact_email).trim() !== '') {
+            try {
+                const { sendMail } = require('../../services/email.service');
+                const propInfo = property_info
+                    ? await property_info.findOne({ where: { outlet_id: req.user.outlet_id } }).catch(() => null)
+                    : null;
+                const companyName = propInfo?.property_name || 'Human Resources';
+                const companyAddress = [propInfo?.address || propInfo?.address_line1, propInfo?.city, propInfo?.state].filter(Boolean).join(', ');
+                const companyEmail = propInfo?.email || '';
+                const companyPhone = propInfo?.mobile || propInfo?.phone || '';
+                const html = `
+          <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 26px; border: 1px solid #CBD5E1; border-radius: 12px; background: #ffffff;">
+            <div style="border-bottom: 2px solid #991B1B; padding-bottom: 12px; margin-bottom: 18px;">
+              <h2 style="margin: 0; color: #991B1B;">OFFICIAL NOTICE OF EMPLOYMENT TERMINATION</h2>
+              <p style="margin: 4px 0 0 0; color: #475569; font-size: 13px;">${companyName}${companyAddress ? ` &bull; ${companyAddress}` : ''}</p>
+            </div>
+            <p style="color: #1E293B; font-size: 14px;">Dear <strong>${emp.full_name}</strong> (${emp.employee_code}),</p>
+            <p style="color: #334155; font-size: 14px; line-height: 1.65;">
+              This is an official communication confirming that your employment with <strong>${companyName}</strong>
+              ${emp.department ? `in the <strong>${emp.department}</strong> department ` : ''}has been terminated effective
+              <strong>${termDate}</strong>.
+            </p>
+            <div style="background: #FEF2F2; border-left: 4px solid #DC2626; padding: 14px 16px; border-radius: 6px; margin: 16px 0;">
+              <div style="font-size: 12px; font-weight: bold; color: #991B1B; text-transform: uppercase;">Reason for Termination</div>
+              <div style="font-size: 14px; color: #1E293B; margin-top: 4px;">${reasonText}</div>
+            </div>
+            <p style="color: #334155; font-size: 13.5px; line-height: 1.65;">
+              Please ensure all company assets, ID cards, keys, and system access credentials are handed over to HR/Management.
+              Your full and final settlement (if applicable) will be processed as per company policy.
+            </p>
+            <div style="margin-top: 22px; padding-top: 14px; border-top: 1px solid #E2E8F0; color: #475569; font-size: 12.5px;">
+              <strong>HR Department — ${companyName}</strong><br/>
+              ${companyEmail ? `Email: ${companyEmail} ` : ''}${companyPhone ? `| Phone: ${companyPhone}` : ''}
+            </div>
+          </div>
+        `;
+                emailSent = await sendMail({
+                    db: req.propertyDb,
+                    outlet_id: req.user.outlet_id,
+                    to: emp.contact_email,
+                    fromName: companyName,
+                    subject: `Official Notice of Termination - ${emp.full_name} (${emp.employee_code}) | ${companyName}`,
+                    html
+                });
+            }
+            catch (mailErr) {
+                console.warn('[TERMINATION EMAIL ERROR]', mailErr?.message || mailErr);
+            }
+        }
+        return res.json({
+            success: true,
+            email_sent: emailSent,
+            message: emailSent
+                ? 'Employee terminated, subsequent attendance cleared, and official termination email sent.'
+                : 'Employee terminated and subsequent attendance records cleared.'
+        });
     }
     catch (err) {
         return res.status(500).json({ success: false, message: err.message });
