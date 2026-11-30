@@ -1953,32 +1953,99 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                                 style: TextStyle(color: isUser ? Colors.white : const Color(0xFF0F172A), fontSize: 13),
                               ),
                               if (items.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: items.map((it) {
-                                    return ActionChip(
-                                      avatar: const Icon(Icons.add_shopping_cart, size: 14, color: Color(0xFF4F46E5)),
-                                      label: Text(
-                                        '+ ${it['qty']}x ${it['item_name']} (${_getEffectiveCurrency()}${(double.tryParse('${it['rate'] ?? 0}') ?? 0).toStringAsFixed(0)})',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                      ),
-                                      onPressed: () {
-                                        final sid = int.tryParse('${it['item_id']}');
-                                        final qty = int.tryParse('${it['qty'] ?? 1}') ?? 1;
-                                        final match = _allItems.firstWhere((x) => int.tryParse('${x['id']}') == sid, orElse: () => null);
-                                        if (match != null) {
-                                          for (int i = 0; i < qty; i++) {
-                                            _addItemToCart(match);
-                                          }
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text('Added ${qty}x ${it['item_name']} to cart')),
+                                const SizedBox(height: 10),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: DataTable(
+                                        headingRowHeight: 34,
+                                        dataRowMinHeight: 40,
+                                        dataRowMaxHeight: 48,
+                                        columnSpacing: 16,
+                                        horizontalMargin: 10,
+                                        headingRowColor: WidgetStateProperty.all(const Color(0xFFEEF2FF)),
+                                        columns: const [
+                                          DataColumn(label: Text('Dish', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF312E81)))),
+                                          DataColumn(label: Text('Category', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF312E81)))),
+                                          DataColumn(label: Text('Price', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF312E81)))),
+                                          DataColumn(label: Text('Order', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF312E81)))),
+                                        ],
+                                        rows: items.asMap().entries.map((entry) {
+                                          final rIdx = entry.key;
+                                          final it = entry.value;
+                                          final price = double.tryParse('${it['rate'] ?? 0}') ?? 0;
+                                          final qty = int.tryParse('${it['qty'] ?? 1}') ?? 1;
+                                          final cat = (it['category'] ?? 'Menu').toString();
+                                          return DataRow(
+                                            color: WidgetStateProperty.all(rIdx.isEven ? Colors.white : const Color(0xFFF8FAFC)),
+                                            cells: [
+                                              DataCell(
+                                                ConstrainedBox(
+                                                  constraints: const BoxConstraints(maxWidth: 180),
+                                                  child: Text(
+                                                    '${it['item_name'] ?? ''}',
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                                  ),
+                                                ),
+                                              ),
+                                              DataCell(
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFFEF3C7),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                  ),
+                                                  child: Text(
+                                                    cat,
+                                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                                                  ),
+                                                ),
+                                              ),
+                                              DataCell(
+                                                Text(
+                                                  '${_getEffectiveCurrency()}${price.toStringAsFixed(0)}',
+                                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                                ),
+                                              ),
+                                              DataCell(
+                                                FilledButton.tonalIcon(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor: const Color(0xFFEEF2FF),
+                                                    foregroundColor: const Color(0xFF4F46E5),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                    minimumSize: const Size(0, 28),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                                  ),
+                                                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 13),
+                                                  label: Text(qty > 1 ? '+ $qty' : 'Add', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                                  onPressed: () {
+                                                    final sid = int.tryParse('${it['item_id']}');
+                                                    final match = _allItems.firstWhere((x) => int.tryParse('${x['id']}') == sid, orElse: () => null);
+                                                    if (match != null) {
+                                                      for (int i = 0; i < qty; i++) {
+                                                        _addItemToCart(match);
+                                                      }
+                                                      ScaffoldMessenger.of(context).showSnackBar(
+                                                        SnackBar(content: Text('Added ${qty}x ${it['item_name']} to cart')),
+                                                      );
+                                                    }
+                                                  },
+                                                ),
+                                              ),
+                                            ],
                                           );
-                                        }
-                                      },
-                                    );
-                                  }).toList(),
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ],
