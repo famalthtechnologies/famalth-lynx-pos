@@ -875,11 +875,6 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
     final pdf = await PosInvoicePrinter.createDocument();
     final sysCountry = mounted ? context.read<SystemSettingsController>().settings?.billingCountry : null;
     final sysTaxMode = mounted ? context.read<SystemSettingsController>().settings?.billingTaxMode : null;
-    final currencySymbol = CurrencyService.symbol;
-    final currency = NumberFormat.currency(
-      locale: CurrencyService.code == 'INR' ? 'en_IN' : 'en_US',
-      symbol: '$currencySymbol ',
-    );
     final branding = await BrandingStorage.getCurrentBrandingContext();
     final logo = await BrandingStorage.loadPdfLogo(branding?.logoPath);
     final nowStr = DateFormat('dd-MMM-yyyy hh:mm a').format(DateTime.now());
@@ -999,8 +994,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                   _pdfKpiBlock('Total Invoices', invoicesCount.toString(), PdfColor.fromHex('#1E40AF')),
                   _pdfKpiBlock('Total Items', ctrl.filteredData.length.toString(), PdfColor.fromHex('#2563EB')),
                   if (ctrl.totalRoundOff.abs() > 0.001)
-                    _pdfKpiBlock('Total Round Off', currency.format(ctrl.totalRoundOff), PdfColor.fromHex('#7C3AED')),
-                  _pdfKpiBlock('Total Net Amount', currency.format(ctrl.totalInvoiceNet), PdfColor.fromHex('#166534')),
+                    _pdfKpiBlock('Total Round Off', PosInvoicePrinter.formatMoney(ctrl.totalRoundOff), PdfColor.fromHex('#7C3AED')),
+                  _pdfKpiBlock('Total Net Amount', PosInvoicePrinter.formatMoney(ctrl.totalInvoiceNet), PdfColor.fromHex('#166534')),
                 ],
               ),
             ),
@@ -1054,10 +1049,10 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                 e.unit,
                 e.qty.toString(),
                 e.rate.toStringAsFixed(2),
-                currency.format(e.amount),
+                PosInvoicePrinter.formatMoney(e.amount),
                 '${e.gst.toStringAsFixed(0)}%',
-                currency.format(e.taxAmount),
-                currency.format(e.netAmount),
+                PosInvoicePrinter.formatMoney(e.taxAmount),
+                PosInvoicePrinter.formatMoney(e.netAmount),
               ];
             }).toList();
 
@@ -1106,8 +1101,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                   padding: const pw.EdgeInsets.only(top: 4, bottom: 10),
                   child: pw.Text(
                     invRoundOff.abs() > 0.001
-                        ? 'Items: ${currency.format(invoiceTotal)}  |  Round Off: ${invRoundOff >= 0 ? '+' : ''}${currency.format(invRoundOff)}  |  Invoice Total: ${currency.format(grandInvTotal)}'
-                        : 'Invoice Total: ${currency.format(grandInvTotal)}',
+                        ? 'Items: ${PosInvoicePrinter.formatMoney(invoiceTotal)}  |  Round Off: ${invRoundOff >= 0 ? '+' : ''}${PosInvoicePrinter.formatMoney(invRoundOff)}  |  Invoice Total: ${PosInvoicePrinter.formatMoney(grandInvTotal)}'
+                        : 'Invoice Total: ${PosInvoicePrinter.formatMoney(grandInvTotal)}',
                     style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColor.fromHex('#166534')),
                   ),
                 ),

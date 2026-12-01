@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const currency_1 = require("../../utils/currency");
 const { Op } = require('sequelize');
 const bcrypt = require('bcryptjs');
 const { sendOtpEmail } = require('../../modules/emailService');
@@ -433,6 +434,7 @@ exports.placeOrder = async (req, res) => {
             transaction: t
         });
         const allowNegativeStock = systemSettings?.allow_negative_stock ?? false;
+        const currency = (0, currency_1.currencyFromSettings)(systemSettings || undefined);
         if (!allowNegativeStock) {
             // Aggregate required quantities by item_code
             const requiredQuantities = {};
@@ -607,7 +609,7 @@ exports.placeOrder = async (req, res) => {
             outlet_id: actualOutletId,
             module: 'DELIVERY',
             title: 'New Customer Order',
-            message: `New order #${order.id} received from ${customer_name} (Rs. ${toAmount(net_amount).toFixed(2)})`,
+            message: `New order #${order.id} received from ${customer_name} (${currency.format(toAmount(net_amount))})`,
             type: 'SUCCESS',
             entity_id: order.id
         }, { transaction: t });
@@ -616,7 +618,7 @@ exports.placeOrder = async (req, res) => {
             outlet_id: actualOutletId,
             module: 'CUSTOMER',
             title: 'Order Placed! ≡ƒÄë',
-            message: `Your order #${order.id} (Rs. ${toAmount(net_amount).toFixed(2)}) has been placed and is awaiting confirmation.`,
+            message: `Your order #${order.id} (${currency.format(toAmount(net_amount))}) has been placed and is awaiting confirmation.`,
             type: 'SUCCESS',
             entity_id: order.id
         }, { transaction: t });
@@ -2614,9 +2616,10 @@ exports.payRiderCommission = async (req, res) => {
             transaction: t
         });
         await t.commit();
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id);
         res.json({
             success: true,
-            message: `Paid Rs. ${totalCommission.toFixed(2)} commission for ${orders.length} deliveries. Debited from ledger.`,
+            message: `Paid ${currency.format(totalCommission)} commission for ${orders.length} deliveries. Debited from ledger.`,
             data: {
                 rider_id: rider.id,
                 amount_paid: totalCommission,
@@ -3436,6 +3439,7 @@ exports.getReturnSettings = async (req, res) => {
                 console.error("Γ¥î Fallback system settings query failed:", fallbackErr.stack);
             }
         }
+        const currency = (0, currency_1.currencyFromSettings)(sysSettings || undefined);
         const meta = settings?.meta_data || {};
         res.json({
             success: true,
@@ -3457,7 +3461,11 @@ exports.getReturnSettings = async (req, res) => {
                 enable_payment_gateway: sysSettings?.enable_payment_gateway ?? false,
                 payment_gateway_provider: sysSettings?.payment_gateway_provider ?? 'SANDBOX',
                 payment_gateway_api_key: sysSettings?.payment_gateway_api_key ?? '',
-                merchant_upi_id: sysSettings?.merchant_upi_id ?? ''
+                currency_code: currency.code,
+                currency_symbol: currency.symbol,
+                currency_symbol_position: currency.position,
+                currency_decimals: currency.decimals,
+                merchant_upi_id: currency.code === 'INR' ? (sysSettings?.merchant_upi_id ?? '') : ''
             }
         });
     }
@@ -4756,11 +4764,12 @@ exports.refundGatewayViaCreditNote = async (req, res) => {
             transaction: t
         });
         await t.commit();
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id);
         const orderJson = order.toJSON();
         orderJson.bill_no = await resolveOrderBillNo(req, orderJson, outlet_id);
         res.json({
             success: true,
-            message: `Gateway refund of Rs. ${refundAmt.toFixed(2)} processed successfully.`,
+            message: `Gateway refund of ${currency.format(refundAmt)} processed successfully.`,
             data: orderJson
         });
     }

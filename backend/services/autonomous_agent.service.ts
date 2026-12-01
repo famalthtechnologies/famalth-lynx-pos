@@ -1,3 +1,5 @@
+import { loadCurrency } from '../utils/currency';
+
 /**
  * LYNX AI AGENT - Autonomous Business Operating System Service
  * Proactive business anomaly detection, automated proposal generation, owner 1-click approval cards, and audit trails.
@@ -13,6 +15,7 @@ export interface Proposal {
     payload: any;
     status: 'PENDING' | 'APPROVED' | 'REJECTED';
     createdAt: string;
+    impactAmount?: number;
 }
 
 export interface AuditLog {
@@ -40,7 +43,8 @@ let proposalsStore: Proposal[] = [
         title: 'Near-Expiry Stock Clearance Discount',
         category: 'Waste Prevention',
         description: 'Batch "Bata - Shoes" has 3 units expiring in 15 days. Apply automated 15% POS promo discount to accelerate sales velocity.',
-        expectedImpact: 'Recovers ₹3,450 capital before stock expiration.',
+        expectedImpact: 'Recovers {{amount}} capital before stock expiration.',
+        impactAmount: 3450,
         actionType: 'APPLY_DISCOUNT',
         payload: { itemCode: 'ITEM54-RED-7', discountPercent: 15 },
         status: 'PENDING',
@@ -51,7 +55,8 @@ let proposalsStore: Proposal[] = [
         title: 'High-Value Customer Win-Back Campaign',
         category: 'Customer Retention',
         description: 'VIP Customer "John Doe" has not purchased in 45 days. Auto-send 10% WhatsApp win-back discount voucher.',
-        expectedImpact: 'Re-engages customer with estimated lifetime value ₹25,000.',
+        expectedImpact: 'Re-engages customer with estimated lifetime value {{amount}}.',
+        impactAmount: 25000,
         actionType: 'SEND_WHATSAPP_VOUCHER',
         payload: { phone: '9876543210', voucherCode: 'WELCOME10' },
         status: 'PENDING',
@@ -69,8 +74,17 @@ let auditLogsStore: AuditLog[] = [
     }
 ];
 
+function displayProposal(proposal: Proposal, currency: Awaited<ReturnType<typeof loadCurrency>>): Proposal {
+    const { impactAmount, ...data } = proposal;
+    return impactAmount === undefined ? data : {
+        ...data,
+        expectedImpact: data.expectedImpact.replace('{{amount}}', currency.format(impactAmount))
+    };
+}
+
 export async function getProposals(propertyDb?: any, outletId: number = 0): Promise<Proposal[]> {
-    return proposalsStore;
+    const currency = await loadCurrency(propertyDb, outletId);
+    return proposalsStore.map(proposal => displayProposal(proposal, currency));
 }
 
 export async function approveProposal(propertyDb?: any, outletId: number = 0, proposalId?: string) {
@@ -80,20 +94,21 @@ export async function approveProposal(propertyDb?: any, outletId: number = 0, pr
     }
 
     proposal.status = 'APPROVED';
+    const displayed = displayProposal(proposal, await loadCurrency(propertyDb, outletId));
 
     const logEntry: AuditLog = {
         id: `LOG_${Date.now()}`,
         actionTitle: proposal.title,
         executedBy: 'FAMALTH LYNX AI AGENT (Approved by Owner)',
         timestamp: new Date().toISOString(),
-        impact: proposal.expectedImpact
+        impact: displayed.expectedImpact
     };
 
     auditLogsStore.unshift(logEntry);
 
     return {
         success: true,
-        proposal,
+        proposal: displayed,
         auditLog: logEntry
     };
 }
@@ -105,7 +120,7 @@ export async function rejectProposal(propertyDb?: any, outletId: number = 0, pro
     }
 
     proposal.status = 'REJECTED';
-    return { success: true, proposal };
+    return { success: true, proposal: displayProposal(proposal, await loadCurrency(propertyDb, outletId)) };
 }
 
 export async function getAuditLogs(propertyDb?: any, outletId: number = 0): Promise<AuditLog[]> {

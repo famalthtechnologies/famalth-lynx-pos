@@ -1109,8 +1109,8 @@ class _AddEmployeeFormState extends State<_AddEmployeeForm> {
       }
       if (baseSalary > 100000000) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Base Salary cannot exceed ₹100,000,000.'),
+          SnackBar(
+            content: Text('Base Salary cannot exceed ${CurrencyService.format(100000000)}.'),
             backgroundColor: Color(0xFFDC2626),
           )
         );

@@ -1,3 +1,4 @@
+import { loadCurrency } from '../../utils/currency';
 'use strict';
 export {};
 const { Op } = require('sequelize');
@@ -1155,6 +1156,7 @@ exports.employeeRequestLoan = async (req: any, res: any) => {
     const { hr_loans } = req.propertyDb.models;
     const employee = await resolveEmployee(req, req.propertyDb.models);
     if (!employee) return res.status(404).json({ success: false, message: 'Employee not found.' });
+    const currency = await loadCurrency(req.propertyDb, employee.outlet_id);
 
     const amount = parseFloat(req.body.loan_amount || req.body.amount || 0);
     const emi = parseFloat(req.body.monthly_emi || req.body.emi || 0);
@@ -1194,7 +1196,7 @@ exports.employeeRequestLoan = async (req: any, res: any) => {
     return res.json({
       success: true,
       data: loan,
-      message: `✅ Advance / Loan request for ₹${amount.toFixed(2)} submitted successfully. Awaiting manager approval.`
+      message: `✅ Advance / Loan request for ${currency.format(amount)} submitted successfully. Awaiting manager approval.`
     });
   } catch (err: any) {
     console.error('employeeRequestLoan error:', err);
@@ -1210,6 +1212,7 @@ exports.employeeRequestSalaryRaise = async (req: any, res: any) => {
     const { hr_salary_revisions } = req.propertyDb.models;
     const employee = await resolveEmployee(req, req.propertyDb.models);
     if (!employee) return res.status(404).json({ success: false, message: 'Employee not found.' });
+    const currency = await loadCurrency(req.propertyDb, employee.outlet_id);
 
     const newSalary = parseFloat(req.body.requested_salary || req.body.new_salary || 0);
     const reason = (req.body.reason || req.body.notes || '').trim();
@@ -1218,7 +1221,7 @@ exports.employeeRequestSalaryRaise = async (req: any, res: any) => {
     if (!newSalary || newSalary <= currentSalary) {
       return res.status(400).json({
         success: false,
-        message: `Requested salary (₹${newSalary.toFixed(2)}) must be greater than current base salary (₹${currentSalary.toFixed(2)}).`
+        message: `Requested salary (${currency.format(newSalary)}) must be greater than current base salary (${currency.format(currentSalary)}).`
       });
     }
 
@@ -1247,7 +1250,7 @@ exports.employeeRequestSalaryRaise = async (req: any, res: any) => {
     return res.json({
       success: true,
       data: revision,
-      message: `✅ Salary raise request to ₹${newSalary.toFixed(2)} submitted successfully. Awaiting HR review.`
+      message: `✅ Salary raise request to ${currency.format(newSalary)} submitted successfully. Awaiting HR review.`
     });
   } catch (err: any) {
     console.error('employeeRequestSalaryRaise error:', err);

@@ -7,6 +7,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../models/inventory/sale_item_model.dart';
 import '../../models/inventory/sale_order_model.dart';
+import '../../core/currency/currency_service.dart';
 
 class MobileBillModifySheet extends StatefulWidget {
   final SaleOrder initialOrder;
@@ -363,7 +364,7 @@ class _MobileBillModifySheetState extends State<MobileBillModifySheet> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(it.itemName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
-                                      Text('₹${it.rate.toStringAsFixed(2)} × ${it.qty.toInt()} = ₹${(it.rate * it.qty).toStringAsFixed(2)}',
+                                      Text('${CurrencyService.format(it.rate)} × ${it.qty.toInt()} = ${CurrencyService.format((it.rate * it.qty))}',
                                           style: const TextStyle(color: textMuted, fontSize: 11)),
                                     ],
                                   ),
@@ -425,7 +426,7 @@ class _MobileBillModifySheetState extends State<MobileBillModifySheet> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text('Modified Net Payable:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              Text('₹${_computedNetTotal.toStringAsFixed(2)}',
+                              Text('${CurrencyService.format(_computedNetTotal)}',
                                   style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold, fontSize: 16)),
                             ],
                           ),

@@ -1,13 +1,4 @@
 "use strict";
-/**
- * FAMALTH LYNX - Model Context Protocol (MCP) & AI Gateway Service
- *
- * Strict Multi-Tenant Security Policy:
- * AI Models (ChatGPT, Gemini, Claude, Cursor) are strictly restricted to:
- * 1. Their particular assigned outlet, OR
- * 2. Authorized linked outlets (master outlet + child branches cluster).
- * Access to 'ALL' outlets or unauthorized tenant outlets is strictly blocked.
- */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MCP_PROMPTS = exports.MCP_RESOURCES = exports.MCP_TOOLS = void 0;
 exports.normalizeOutletScope = normalizeOutletScope;
@@ -22,6 +13,16 @@ exports.handleJsonRpc = handleJsonRpc;
 exports.getChatGptOpenApiSpec = getChatGptOpenApiSpec;
 exports.getGeminiToolsSpec = getGeminiToolsSpec;
 exports.getClaudeConfigSnippet = getClaudeConfigSnippet;
+const currency_1 = require("../utils/currency");
+/**
+ * FAMALTH LYNX - Model Context Protocol (MCP) & AI Gateway Service
+ *
+ * Strict Multi-Tenant Security Policy:
+ * AI Models (ChatGPT, Gemini, Claude, Cursor) are strictly restricted to:
+ * 1. Their particular assigned outlet, OR
+ * 2. Authorized linked outlets (master outlet + child branches cluster).
+ * Access to 'ALL' outlets or unauthorized tenant outlets is strictly blocked.
+ */
 const defaultDb = require('../db/models');
 const { MCP_ERP_TOOL_DEFINITIONS, toolGetOutletProfile, toolGetAccountingReports, toolCreatePurchaseOrder, toolApprovePurchaseOrder, toolCreateTableOrder, toolCreateSupplier, toolCreateCustomer, toolGetAttendance, toolCreateEmployee, toolCreateMasterRecord, toolListMasterRecords, toolUpdateMasterRecord, toolManageLoyaltyProgram, toolManagePaymentMethods, toolManageLuckyDrawCampaign, toolManageBankAndCapital, toolRecordFinanceEntry, toolGetPartyLedgers, toolManagePricingAndPromos, toolCreateTaxGroup, toolCreateOutletBackup, toolManagePlugins, toolCreateSubscription, toolManageSalesSchemes, toolCreateReceiving, toolCreateStockDispatch, toolCreateMaterialRequisition, toolCreateDepartmentReturn, toolCreateDamageEntry, toolCreateVendorReturn, toolListSupplierBills, toolPaySupplierBill } = require('./mcpErpTools.service');
 function normalizeOutletScope(ctxOrId) {
@@ -302,6 +303,7 @@ async function toolAnalyzeSales(db, outletContext = 1, args = {}) {
         effectiveOutletIds = scope.allowedOutletIds;
     }
     const outletFilter = `AND outlet_id IN (${effectiveOutletIds.join(',')})`;
+    const currency = await (0, currency_1.loadCurrency)(rawDb, effectiveOutletIds.length === 1 ? effectiveOutletIds[0] : scope.primaryOutletId);
     let dateCondition = `sale_date >= CURRENT_DATE`;
     let periodName = "Today";
     if (timeframe === 'yesterday') {
@@ -402,18 +404,18 @@ async function toolAnalyzeSales(db, outletContext = 1, args = {}) {
         ? `Outlet #${effectiveOutletIds[0]}`
         : `Linked Cluster [${effectiveOutletIds.map(id => `#${id}`).join(', ')}]`;
     const topItemSummary = topItems.length > 0
-        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ₹${i.revenue.toFixed(2)})`).join('\n')
+        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ${currency.format(i.revenue)})`).join('\n')
         : 'No line item details recorded for this period.';
     const paymentSummary = paymentBreakdown.length > 0
-        ? paymentBreakdown.map(p => `• ${p.mode}: ₹${p.amount.toFixed(2)} (${p.percent}%, ${p.count} bills)`).join('\n')
+        ? paymentBreakdown.map(p => `• ${p.mode}: ${currency.format(p.amount)} (${p.percent}%, ${p.count} bills)`).join('\n')
         : 'No payments recorded.';
     const narrative = `📊 SALES REPORT [${periodName.toUpperCase()} - ${scopeLabel}]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-• Total Revenue: ₹${totalRevenue.toFixed(2)}
+• Total Revenue: ${currency.format(totalRevenue)}
 • Total Orders: ${totalOrders}
-• Average Bill Value: ₹${avgOrderValue.toFixed(2)}
+• Average Bill Value: ${currency.format(avgOrderValue)}
 • Total Units Sold: ${totalUnits}
-• Total Discounts Given: ₹${totalDiscounts.toFixed(2)}
+• Total Discounts Given: ${currency.format(totalDiscounts)}
 • Scoped Outlets: ${scopeLabel}
 
 💳 PAYMENT BREAKDOWN:
@@ -610,8 +612,9 @@ async function toolCreateOrderBill(db, outletContext = 1, args = {}) {
         }
     }
     // Format clean ASCII receipt
+    const currency = await (0, currency_1.loadCurrency)(rawDb, targetOutlet);
     const itemsTable = processedItems.map(it => {
-        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ₹${it.unitPrice.toFixed(2).padStart(7)} = ₹${it.lineTotal.toFixed(2).padStart(8)}`;
+        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ${currency.format(it.unitPrice)} = ${currency.format(it.lineTotal)}`;
     }).join('\n');
     const formattedReceipt = `🧾 ══════════════════════════════════════════
           FAMALTH LYNX RETAIL POS          
@@ -628,10 +631,10 @@ ITEM DESCRIPTION     QTY     RATE     TOTAL
 ──────────────────────────────────────────
 ${itemsTable}
 ──────────────────────────────────────────
-Subtotal (${totalQty} items)        : ₹${grossSubTotal.toFixed(2)}
-Discount Applied           : ₹${discountAmount.toFixed(2)}
+Subtotal (${totalQty} items)        : ${currency.format(grossSubTotal)}
+Discount Applied           : ${currency.format(discountAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GRAND TOTAL (NET PAYABLE)  : ₹${netAmount.toFixed(2)}
+GRAND TOTAL (NET PAYABLE)  : ${currency.format(netAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Notes: ${notes}
    Thank you for your business! Have a great day!
@@ -679,6 +682,7 @@ async function toolGetInventoryStatus(db, outletContext = 1, args = {}) {
         targetIds = [reqId];
     }
     let whereClause = `is_active = TRUE AND outlet_id IN (${targetIds.join(',')})`;
+    const currency = await (0, currency_1.loadCurrency)(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
     const binds = [];
     if (filter === 'low_stock') {
         binds.push(threshold);
@@ -742,10 +746,10 @@ async function toolGetInventoryStatus(db, outletContext = 1, args = {}) {
 • Total Active Catalog SKUs: ${totalItems}
 • Low Stock Alert (<= ${threshold} units): ${lowStockCount} items
 • Out of Stock (0 stock): ${outOfStockCount} items
-• Total Inventory Value: ₹${totalValuation.toFixed(2)}
+• Total Inventory Value: ${currency.format(totalValuation)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Showing ${mappedItems.length} items (Filter: ${filter}):
-${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ₹${i.sellingPrice}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
+${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ${currency.format(i.sellingPrice)}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
     return {
         scopedOutlets: targetIds,
         summary: {
@@ -811,8 +815,9 @@ async function toolSearchProducts(db, outletContext = 1, args = {}) {
         sellingPrice: Number(r.rate || 0),
         availableStock: Number(r.opening_balance || 0)
     }));
+    const currency = await (0, currency_1.loadCurrency)(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
     const textOutput = results.length > 0
-        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ₹${r.sellingPrice.toFixed(2)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
+        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ${currency.format(r.sellingPrice)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
         : `No products found matching '${query}' in authorized outlets [${targetIds.join(', ')}].`;
     return {
         query,

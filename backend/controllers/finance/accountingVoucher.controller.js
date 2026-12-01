@@ -1,10 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const currency_1 = require("../../utils/currency");
 const { Op } = require('sequelize');
 const { createLedgerEntry } = require('../../services/cashLedger.service');
 const { getNextNumber } = require('../../services/numbering.service');
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
 exports.createVoucher = async (req, res) => {
+    const currency = await (0, currency_1.loadCurrency)(req.propertyDb, req.user?.outlet_id);
     const t = await req.propertyDb.transaction();
     try {
         const outlet_id = req.user.outlet_id;
@@ -30,7 +32,7 @@ exports.createVoucher = async (req, res) => {
             await t.rollback();
             return res.status(400).json({
                 success: false,
-                message: `Voucher is unbalanced. Total Debit: ₹${totalDebit}, Total Credit: ₹${totalCredit}`
+                message: `Voucher is unbalanced. Total Debit: ${currency.format(totalDebit)}, Total Credit: ${currency.format(totalCredit)}`
             });
         }
         let autoNo;

@@ -2813,13 +2813,14 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                     onChanged: (val) => setDState(() => selectedEmpId = val),
                   ),
                   const SizedBox(height: 12),
-                  const Text('Penalty / Fine Amount (₹) *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                  Text('Penalty / Fine Amount (${CurrencyService.code}) *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                   const SizedBox(height: 4),
                   TextField(
                     controller: amountCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
-                      prefixText: '₹ ',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       hintText: 'e.g. 500',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -3198,11 +3199,11 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
       // Salary Revision Report
       return DataTable(
         headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
-        columns: const [
+        columns: [
           DataColumn(label: Text('Employee', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Previous Salary', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('New / Requested Salary', style: TextStyle(fontWeight: FontWeight.bold))),
-          DataColumn(label: Text('Increment (₹)', style: TextStyle(fontWeight: FontWeight.bold))),
+          DataColumn(label: Text('Increment (${CurrencyService.code})', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Effective Date', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Reason', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),

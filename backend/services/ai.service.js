@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.translateTextToQuery = translateTextToQuery;
 exports.analyzeDatasetSummary = analyzeDatasetSummary;
 exports.processLynxAssist = processLynxAssist;
+const currency_1 = require("../utils/currency");
 const https = require('https');
 const { DATABASE_SCHEMA_REGISTRY, getActionMappingList, matchActionFromQuery } = require('./ai_registry.service');
 const supplierMasterController = require('../controllers/supplier/supplierMaster.controller');
@@ -714,7 +715,7 @@ async function fetchLiveStoreContext(propertyDb, outletId = 0) {
     }
     return context;
 }
-function getMockLynxAssist(prompt, liveContext = {}) {
+function getMockLynxAssist(prompt, liveContext, currency) {
     const q = (prompt || '').toLowerCase();
     // 0. Customer Subscriptions (Milk / Daily consumables)
     if (q.includes('subscribe') || q.includes('subscription') || q.includes('daily milk') || q.includes('daily item') || q.includes('daily base')) {
@@ -913,20 +914,20 @@ function getMockLynxAssist(prompt, liveContext = {}) {
         const storeName = liveContext.storeProfile?.propertyName || 'Your Store';
         const storeCode = liveContext.storeProfile?.outletCode || `Outlet-${liveContext.storeProfile?.outletId || 1}`;
         const todayDateStr = liveContext.currentIstDate || 'Today';
-        const sales = (liveContext.todaySales || 0).toLocaleString('en-IN');
+        const sales = (liveContext.todaySales || 0);
         const orders = liveContext.todayOrders || 0;
-        const cash = (liveContext.cashSales || 0).toLocaleString('en-IN');
-        const card = (liveContext.cardSales || 0).toLocaleString('en-IN');
-        const upi = (liveContext.upiSales || 0).toLocaleString('en-IN');
+        const cash = (liveContext.cashSales || 0);
+        const card = (liveContext.cardSales || 0);
+        const upi = (liveContext.upiSales || 0);
         if (orders === 0 && (liveContext.todaySales || 0) === 0) {
             return {
                 reply: `📊 **Daily Sales Overview - ${todayDateStr}**\n\n` +
                     `For **${storeName} (${storeCode})**, no sales transactions have been logged today (${todayDateStr}).\n\n` +
-                    `* 💰 **Total Sales**: ₹0.00\n` +
+                    `* 💰 **Total Sales**: ${currency.format(0)}\n` +
                     `* 🛍️ **Total Orders**: 0\n` +
-                    `* 💵 **Cash Sales**: ₹0.00\n` +
-                    `* 💳 **Card Sales**: ₹0.00\n` +
-                    `* 📱 **UPI Sales**: ₹0.00\n\n` +
+                    `* 💵 **Cash Sales**: ${currency.format(0)}\n` +
+                    `* 💳 **Card Sales**: ${currency.format(0)}\n` +
+                    `* 📱 **UPI Sales**: ${currency.format(0)}\n\n` +
                     `ℹ️ *Your connected outlet holds 0 sales today.*`,
                 action: { type: "VIEW_REPORTS", label: "Open Sales Reports" },
                 quickReplies: ["Create New Bill", "View Low Stock Items", "Generate Closing Report"]
@@ -935,11 +936,11 @@ function getMockLynxAssist(prompt, liveContext = {}) {
         return {
             reply: `📊 **Daily Sales Overview - ${todayDateStr}**\n\n` +
                 `For **${storeName} (${storeCode})**, today's performance summary is as follows:\n\n` +
-                `* 💰 **Total Sales**: ₹${sales}\n` +
+                `* 💰 **Total Sales**: ${currency.format(sales)}\n` +
                 `* 🛍️ **Total Orders**: ${orders}\n` +
-                `* 💵 **Cash Sales**: ₹${cash}\n` +
-                `* 💳 **Card Sales**: ₹${card}\n` +
-                `* 📱 **UPI Sales**: ₹${upi}`,
+                `* 💵 **Cash Sales**: ${currency.format(cash)}\n` +
+                `* 💳 **Card Sales**: ${currency.format(card)}\n` +
+                `* 📱 **UPI Sales**: ${currency.format(upi)}`,
             action: { type: "VIEW_REPORTS", label: "Open Sales Reports" },
             quickReplies: ["Day Closing Report", "Cash Ledger", "Top Categories"]
         };
@@ -948,7 +949,7 @@ function getMockLynxAssist(prompt, liveContext = {}) {
         let topList = '';
         if (liveContext.topProducts && liveContext.topProducts.length > 0) {
             topList = "\n\n**Top Best-Selling Items Today:**\n" +
-                liveContext.topProducts.map((p, idx) => `${idx + 1}. **${p.item_name}** — ${p.total_qty} units sold (Revenue: ₹${parseFloat(p.total_revenue || 0).toLocaleString('en-IN')})`).join('\n');
+                liveContext.topProducts.map((p, idx) => `${idx + 1}. **${p.item_name}** — ${p.total_qty} units sold (Revenue: ${currency.format(parseFloat(p.total_revenue || 0))})`).join('\n');
         }
         else {
             topList = "\n\nNo product sales logged yet for today's shift.";
@@ -961,9 +962,9 @@ function getMockLynxAssist(prompt, liveContext = {}) {
     }
     if (q.includes('stock value') || q.includes('inventory value') || q.includes('total product') || q.includes('stock worth')) {
         const totalItems = liveContext.totalProducts || 0;
-        const val = (liveContext.stockValue || 0).toLocaleString('en-IN');
+        const val = (liveContext.stockValue || 0);
         return {
-            reply: `💰 **Live Inventory Valuation**: Store holds **${totalItems} active catalog products** valued at **₹${val}**.`,
+            reply: `💰 **Live Inventory Valuation**: Store holds **${totalItems} active catalog products** valued at **${currency.format(val)}**.`,
             action: { type: "SEARCH_ITEM", label: "Open Item Master" },
             quickReplies: ["Low Stock Alert", "Stock Transfer", "Create Purchase Order"]
         };
@@ -978,9 +979,9 @@ function getMockLynxAssist(prompt, liveContext = {}) {
         };
     }
     if (q.includes('profit') || q.includes('revenue') || q.includes('report') || q.includes('trend') || q.includes('sales')) {
-        const sales = (liveContext.todaySales || 0).toLocaleString('en-IN');
+        const sales = (liveContext.todaySales || 0);
         return {
-            reply: `📊 **FAMALTH LYNX Store Performance**: Today's logged revenue is **₹${sales}** across **${liveContext.todayOrders || 0} completed orders**.`,
+            reply: `📊 **FAMALTH LYNX Store Performance**: Today's logged revenue is **${currency.format(sales)}** across **${liveContext.todayOrders || 0} completed orders**.`,
             action: { type: "VIEW_REPORTS", label: "Open Sales Reports" },
             quickReplies: ["Day Closing Report", "Cash Ledger", "AI Analytics"]
         };
@@ -1026,6 +1027,7 @@ async function handleOutletVerification(prompt, history = [], propertyDb = null,
     };
 }
 async function handleKotOrderDraft(prompt, history = [], propertyDb = null, outletId = 0, config = {}) {
+    const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
     if (!prompt || typeof prompt !== 'string')
         return null;
     const q = prompt.toLowerCase();
@@ -1118,19 +1120,20 @@ Output ONLY a raw JSON object with schema:
     const itemLines = items.map(it => {
         const lineTotal = (it.qty || 1) * (it.rate || 0);
         totalVal += lineTotal;
-        return `* 🍽️ **${it.item_name || 'Item'}**: ${it.qty || 1} units @ ₹${it.rate || 0} = **₹${lineTotal.toLocaleString('en-IN')}**`;
+        return `* 🍽️ **${it.item_name || 'Item'}**: ${it.qty || 1} units @ ${currency.format(it.rate || 0)} = **${currency.format(lineTotal)}**`;
     });
     return {
         reply: `🍽️ **Restaurant KOT Order Ready for Table ${tableNo}!**\n\n` +
             `* 🪑 **Table Number**: Table ${tableNo} (${pax} Pax)\n` +
             (itemLines.length > 0 ? itemLines.join('\n') + '\n' : '') +
-            `* 💰 **Estimated Order Value**: ₹${totalVal.toLocaleString('en-IN')}\n\n` +
+            `* 💰 **Estimated Order Value**: ${currency.format(totalVal)}\n\n` +
             `*Click the button below to open Table ${tableNo} KOT Order Basket directly.*`,
         action: { type: "KOT_BUILDER", label: `Open Table ${tableNo} Order Basket`, tableNo, pax, items, payload: { tableNo, pax, items, totalVal } },
         quickReplies: [`Open Table ${tableNo} Order Basket`, "View Kitchen Display (KDS)"]
     };
 }
 async function handleSalesOrderDraft(prompt, history = [], propertyDb = null, outletId = 0, config = {}) {
+    const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
     if (!prompt || typeof prompt !== 'string')
         return null;
     const q = prompt.toLowerCase();
@@ -1216,19 +1219,20 @@ Output ONLY a raw JSON object with schema:
     const itemLines = items.map(it => {
         const lineTotal = (it.qty || 1) * (it.rate || 0);
         totalVal += lineTotal;
-        return `* 🛒 **${it.item_name || 'Product'}** (${it.item_code || 'ITEM'}): ${it.qty || 1} units @ ₹${it.rate || 0} = **₹${lineTotal.toLocaleString('en-IN')}**`;
+        return `* 🛒 **${it.item_name || 'Product'}** (${it.item_code || 'ITEM'}): ${it.qty || 1} units @ ${currency.format(it.rate || 0)} = **${currency.format(lineTotal)}**`;
     });
     return {
         reply: `🛒 **POS Sale Draft Ready!**\n\n` +
             `Selected items added to POS Billing Cart:\n` +
             itemLines.join('\n') + '\n\n' +
-            `* 💰 **Estimated Cart Total**: ₹${totalVal.toLocaleString('en-IN')}\n\n` +
+            `* 💰 **Estimated Cart Total**: ${currency.format(totalVal)}\n\n` +
             `*Click the button below to open POS Billing with cart pre-filled.*`,
         action: { type: "CREATE_BILL", label: "Proceed to POS Sales Cart", items, payload: { items, totalVal } },
         quickReplies: ["Proceed to POS Sales Cart", "Create New Bill"]
     };
 }
 async function handlePurchaseOrderDraft(prompt, history = [], propertyDb = null, outletId = 0, config = {}) {
+    const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
     if (!prompt || typeof prompt !== 'string')
         return null;
     const q = prompt.toLowerCase();
@@ -1363,13 +1367,13 @@ Output ONLY a raw JSON object with schema:
     const itemLines = items.map(it => {
         const lineTotal = (it.qty || 1) * (it.rate || 0);
         totalVal += lineTotal;
-        return `* 📦 **${it.itemName || 'Product'}** (${it.itemCode || 'ITEM'}): ${it.qty || 1} units @ ₹${it.rate || 0} = **₹${lineTotal.toLocaleString('en-IN')}**`;
+        return `* 📦 **${it.itemName || 'Product'}** (${it.itemCode || 'ITEM'}): ${it.qty || 1} units @ ${currency.format(it.rate || 0)} = **${currency.format(lineTotal)}**`;
     });
     return {
         reply: `📝 **Purchase Order Draft Ready!**\n\n` +
             `* 🏭 **Supplier**: ${supplierName || 'Pending Selection'}\n` +
             (itemLines.length > 0 ? itemLines.join('\n') + '\n' : '') +
-            `* 💰 **Total Draft Value**: ₹${totalVal.toLocaleString('en-IN')}\n\n` +
+            `* 💰 **Total Draft Value**: ${currency.format(totalVal)}\n\n` +
             `*Click the button below to review and submit this purchase order in your outlet dashboard.*`,
         action: { type: "OPEN_PURCHASE_ORDER_DRAFT", label: "Review & Submit Purchase Order", supplierId, supplierName, items, payload: { supplierId, supplierName, items, totalVal } },
         quickReplies: ["Review & Submit Purchase Order", "Cancel Draft"]
@@ -1883,6 +1887,7 @@ Output ONLY a raw JSON object with schema:
     };
 }
 async function handleImageInvoiceExtraction(prompt, history = [], config = {}, propertyDb = null, outletId = 0) {
+    const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
     const imageBase64 = config.imageBase64 || config.image_base64;
     if (!imageBase64)
         return null;
@@ -1941,7 +1946,7 @@ STRICT RULE: Return valid JSON ONLY without markdown formatting.`;
         }
         const supplier = parsedData.supplierName || "Extracted Vendor";
         const items = parsedData.items;
-        let itemsSummary = items.map((it, idx) => `  ${idx + 1}. **${it.item_name}** — Qty: **${it.qty} ${it.unit || 'nos'}** @ ₹${it.rate} (Amt: ₹${it.amount})`).join('\n');
+        let itemsSummary = items.map((it, idx) => `  ${idx + 1}. **${it.item_name}** — Qty: **${it.qty} ${it.unit || 'nos'}** @ ${currency.format(it.rate)} (Amt: ${currency.format(it.amount)})`).join('\n');
         return {
             reply: `🧾 **Invoice OCR Auto-Extraction Successful!**\n\n` +
                 `* 🏬 **Supplier**: **${supplier}** ${parsedData.supplierCode ? `(${parsedData.supplierCode})` : ''}\n` +
@@ -2063,7 +2068,7 @@ async function processLynxAssist(prompt, history = [], config = {}, propertyDb =
         }
     }
     if (!apiKey && !config.aiApiKey) {
-        return getMockLynxAssist(prompt, liveContext);
+        return getMockLynxAssist(prompt, liveContext, await (0, currency_1.loadCurrency)(propertyDb, outletId));
     }
     try {
         const fullPrompt = `LIVE DATABASE SNAPSHOT (Outlet ID: ${outletId}):
@@ -2134,7 +2139,7 @@ User Question / Command: ${prompt}`;
     }
     catch (err) {
         console.error('[LYNX ASSIST AI ERROR]:', err.message);
-        return getMockLynxAssist(prompt, liveContext);
+        return getMockLynxAssist(prompt, liveContext, await (0, currency_1.loadCurrency)(propertyDb, outletId));
     }
 }
 exports.default = { translateTextToQuery, analyzeDatasetSummary, processLynxAssist };

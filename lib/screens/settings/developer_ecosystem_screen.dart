@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
+import '../../core/currency/currency_service.dart';
 
 class DeveloperEcosystemScreen extends StatefulWidget {
   const DeveloperEcosystemScreen({super.key});
@@ -2279,7 +2280,7 @@ class _DeveloperEcosystemScreenState extends State<DeveloperEcosystemScreen> wit
                             child: TextField(
                               controller: itemPriceCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: "Price (₹)", border: OutlineInputBorder()),
+                              decoration: InputDecoration(labelText: "Price (${CurrencyService.code})", border: OutlineInputBorder()),
                             ),
                           ),
                         ],

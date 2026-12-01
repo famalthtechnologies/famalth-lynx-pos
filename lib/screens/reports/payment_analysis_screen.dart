@@ -419,10 +419,10 @@ class _PaymentAnalysisScreenState extends State<PaymentAnalysisScreen> {
                                     scrollDirection: Axis.horizontal,
                                     child: DataTable(
                                       headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                                      columns: const [
+                                      columns: [
                                         DataColumn(label: Text('Payment Method')),
                                         DataColumn(label: Text('Transactions')),
-                                        DataColumn(label: Text('Volume (INR)')),
+                                        DataColumn(label: Text('Volume (${CurrencyService.code})')),
                                         DataColumn(label: Text('Share (%)')),
                                       ],
                                       rows: [

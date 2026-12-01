@@ -45,36 +45,44 @@ class CurrencyService {
 
   static NumberFormat get currencyFormat => NumberFormat.currency(
         locale: _code == 'INR' ? 'en_IN' : 'en_US',
-        symbol: _position == 'AFTER' ? '' : (_hasSpacing ? '$_symbol ' : _symbol),
+        name: _code,
+        symbol: _symbol,
+        customPattern: _currencyPattern,
         decimalDigits: _decimals,
       );
 
-  static NumberFormat get compactCurrencyFormat => NumberFormat.compactCurrency(
+  static String get _currencyPattern {
+    final number = _code == 'INR' ? '#,##,##0' : '#,##0';
+    final space = _hasSpacing ? ' ' : '';
+    return _position == 'AFTER' ? '$number$space¤' : '¤$space$number';
+  }
+
+  static NumberFormat get compactCurrencyFormat => _position == 'AFTER'
+      ? currencyFormat
+      : NumberFormat.compactCurrency(
         locale: _code == 'INR' ? 'en_IN' : 'en_US',
         symbol: _hasSpacing ? '$_symbol ' : _symbol,
       );
 
-  static String format(dynamic amount, [int? decimals]) {
-    final num numValue = amount is num ? amount : (num.tryParse(amount?.toString() ?? '0') ?? 0);
-    final d = decimals ?? _decimals;
-    final formattedAmount = numValue.toDouble().toStringAsFixed(d);
-    final sym = _symbol.trim();
-    final space = _hasSpacing ? ' ' : '';
-    if (_position == 'AFTER') {
-      return '$formattedAmount$space$sym';
-    } else {
-      return '$sym$space$formattedAmount';
-    }
-  }
+  static String format(dynamic amount, [int? decimals]) =>
+      formatFor(amount, decimals: decimals);
 
-  static String formatWithSymbol(dynamic amount, String overrideSymbol, [int? decimals]) {
+  static String formatWithSymbol(dynamic amount, String overrideSymbol, [int? decimals]) =>
+      formatFor(amount, symbol: overrideSymbol, decimals: decimals);
+
+  static String formatFor(
+    dynamic amount, {
+    String? symbol,
+    String? position,
+    int? decimals,
+  }) {
     final num numValue = amount is num ? amount : (num.tryParse(amount?.toString() ?? '0') ?? 0);
-    final d = decimals ?? _decimals;
+    final d = (decimals ?? _decimals).clamp(0, 20);
     final formattedAmount = numValue.toDouble().toStringAsFixed(d);
-    final sym = overrideSymbol.trim();
+    final sym = (symbol ?? _symbol).trim();
     final hasSpace = sym.length > 1;
     final space = hasSpace ? ' ' : '';
-    if (_position == 'AFTER') {
+    if ((position ?? _position) == 'AFTER') {
       return '$formattedAmount$space$sym';
     } else {
       return '$sym$space$formattedAmount';

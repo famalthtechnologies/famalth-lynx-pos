@@ -1521,7 +1521,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                                   style: TextStyle(color: Color(0xFF64748B), fontSize: 10),
                                                 ),
                                                 Text(
-                                                  '₹${runningTotal.toStringAsFixed(2)}',
+                                                  '${CurrencyService.format(runningTotal)}',
                                                   style: const TextStyle(
                                                     color: Color(0xFF0F172A),
                                                     fontSize: 16,
@@ -1680,7 +1680,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
               Text('Invoice: ${order.saleNo}',
                   style: const TextStyle(color: textDark, fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              Text('Total Paid: ₹${order.netAmount.toStringAsFixed(2)} (${order.paymentMode})',
+              Text('Total Paid: ${CurrencyService.format(order.netAmount)} (${order.paymentMode})',
                   style: const TextStyle(color: Color(0xFF2563EB), fontSize: 15, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
               const Text('Share digital invoice or print 80mm thermal receipt:',
@@ -2315,7 +2315,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            '₹${price.toStringAsFixed(2)}',
+                                            '${CurrencyService.format(price)}',
                                             style: const TextStyle(
                                               color: Color(0xFF059669),
                                               fontSize: 15,
@@ -2324,7 +2324,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                           ),
                                           if (item.mrp > price)
                                             Text(
-                                              '₹${item.mrp.toStringAsFixed(0)}',
+                                              '${CurrencyService.format(item.mrp)}',
                                               style: const TextStyle(
                                                 color: textMuted,
                                                 fontSize: 10,
@@ -2483,7 +2483,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                         const Text('Total Bill',
                             style: TextStyle(color: Colors.white70, fontSize: 11)),
                         Text(
-                          '₹${_cartGrandTotal.toStringAsFixed(2)}',
+                          '${CurrencyService.format(_cartGrandTotal)}',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 17,
@@ -2718,7 +2718,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                     style: const TextStyle(color: Color(0xFF2563EB), fontSize: 12.5, fontWeight: FontWeight.w600),
                                   ),
                                   Text(
-                                    '₹${order.netAmount.toStringAsFixed(2)}',
+                                    '${CurrencyService.format(order.netAmount)}',
                                     style: const TextStyle(
                                       color: Color(0xFF2563EB),
                                       fontSize: 16,
@@ -3030,7 +3030,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                 ),
               ),
               Text(
-                '₹${origAmount.toStringAsFixed(2)}',
+                '${CurrencyService.format(origAmount)}',
                 style: const TextStyle(color: Color(0xFF059669), fontSize: 14, fontWeight: FontWeight.bold),
               ),
             ],
@@ -3057,7 +3057,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                         const Text('Advance Left', style: TextStyle(color: textMuted, fontSize: 11)),
                         const SizedBox(height: 2),
                         Text(
-                          '₹${remainingAmount.clamp(0, double.infinity).toStringAsFixed(2)}',
+                          '${CurrencyService.format(remainingAmount.clamp(0, double.infinity))}',
                           style: const TextStyle(
                             color: Color(0xFF059669),
                             fontSize: 14,
@@ -3065,7 +3065,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                           ),
                         ),
                         Text(
-                          'Paid: ₹${origAmount.toStringAsFixed(0)} • Used: ₹${consumedAmount.toStringAsFixed(0)}',
+                          'Paid: ${CurrencyService.format(origAmount)} • Used: ${CurrencyService.format(consumedAmount)}',
                           style: const TextStyle(color: textMuted, fontSize: 10),
                         ),
                       ],
@@ -3336,9 +3336,9 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                     pw.TableRow(
                       children: [
                         pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('Advance Payment', style: const pw.TextStyle(fontSize: 10))),
-                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('Rs. ${origAmount.toStringAsFixed(2)}', style: const pw.TextStyle(fontSize: 10), textAlign: pw.TextAlign.right)),
-                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('Rs. ${consumedAmount.toStringAsFixed(2)}', style: const pw.TextStyle(fontSize: 10), textAlign: pw.TextAlign.right)),
-                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('Rs. ${remainingAmount.clamp(0, double.infinity).toStringAsFixed(2)}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800), textAlign: pw.TextAlign.right)),
+                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('${CurrencyService.format(origAmount)}', style: const pw.TextStyle(fontSize: 10), textAlign: pw.TextAlign.right)),
+                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('${CurrencyService.format(consumedAmount)}', style: const pw.TextStyle(fontSize: 10), textAlign: pw.TextAlign.right)),
+                        pw.Padding(padding: const pw.EdgeInsets.all(8), child: pw.Text('${CurrencyService.format(remainingAmount.clamp(0, double.infinity))}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800), textAlign: pw.TextAlign.right)),
                       ],
                     ),
                     pw.TableRow(
@@ -3485,7 +3485,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       children: [
                         Text('$custName ($custPhone)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                         const SizedBox(height: 4),
-                        Text('$itemName • ₹${itemRate.toStringAsFixed(2)} / unit', style: const TextStyle(color: Color(0xFF2563EB), fontSize: 12)),
+                        Text('$itemName • ${CurrencyService.format(itemRate)} / unit', style: const TextStyle(color: Color(0xFF2563EB), fontSize: 12)),
                       ],
                     ),
                   ),
@@ -3575,7 +3575,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Text('Renewal Total:', style: TextStyle(color: textDark, fontSize: 13, fontWeight: FontWeight.w600)),
-                            Text('₹${totalAmount.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 16, fontWeight: FontWeight.bold)),
+                            Text('${CurrencyService.format(totalAmount)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 16, fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ],
@@ -3637,7 +3637,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                           );
                         }
                       },
-                      child: Text('Confirm Renewal (₹${totalAmount.toStringAsFixed(2)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      child: Text('Confirm Renewal (${CurrencyService.format(totalAmount)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     ),
                   ),
                 ],
@@ -3760,7 +3760,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                   selected: isSel,
                                   selectedTileColor: const Color(0xFFEFF6FF),
                                   title: Text(item.itemName, style: TextStyle(fontWeight: isSel ? FontWeight.bold : FontWeight.w600, fontSize: 13)),
-                                  subtitle: Text('Rate: ₹${price.toStringAsFixed(2)} • Code: ${item.itemCode}', style: const TextStyle(fontSize: 11)),
+                                  subtitle: Text('Rate: ${CurrencyService.format(price)} • Code: ${item.itemCode}', style: const TextStyle(fontSize: 11)),
                                   trailing: isSel ? const Icon(Icons.check_circle, color: Color(0xFF2563EB), size: 18) : null,
                                   onTap: () {
                                     setModalState(() => selectedItem = item);
@@ -3892,7 +3892,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                 const Text('Subscription Product (Tap to Search)', style: TextStyle(color: textMuted, fontSize: 11)),
                                 const SizedBox(height: 2),
                                 Text(
-                                  selectedItem != null ? '${selectedItem!.itemName} (₹${itemRate.toStringAsFixed(2)})' : 'Tap to select product...',
+                                  selectedItem != null ? '${selectedItem!.itemName} (${CurrencyService.format(itemRate)})' : 'Tap to select product...',
                                   style: const TextStyle(color: textDark, fontWeight: FontWeight.bold, fontSize: 13),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -4058,7 +4058,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                'Taxable: ₹${taxableAmount.toStringAsFixed(2)}${taxPercent > 0 ? ' | GST (${taxPercent.toStringAsFixed(2)}%): ₹${taxAmount.toStringAsFixed(2)}' : ''}',
+                                'Taxable: ${CurrencyService.format(taxableAmount)}${taxPercent > 0 ? ' | GST (${taxPercent.toStringAsFixed(2)}%): ${CurrencyService.format(taxAmount)}' : ''}',
                                 style: const TextStyle(color: Color(0xFF475569), fontSize: 11),
                               ),
                               if (bonusQty > 0)
@@ -4071,7 +4071,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Text('Total Plan Price:', style: TextStyle(color: textDark, fontSize: 13, fontWeight: FontWeight.w600)),
-                            Text('₹${totalAmount.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 16, fontWeight: FontWeight.bold)),
+                            Text('${CurrencyService.format(totalAmount)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 16, fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ],
@@ -4136,7 +4136,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                           );
                         }
                       },
-                      child: Text('Create Plan (₹${totalAmount.toStringAsFixed(2)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      child: Text('Create Plan (${CurrencyService.format(totalAmount)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     ),
                   ),
                 ],
@@ -4190,7 +4190,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       Expanded(
                         child: _buildMetricCard(
                           title: "$periodLabel Revenue",
-                          value: '₹${_analyticsRevenue.toStringAsFixed(2)}',
+                          value: '${CurrencyService.format(_analyticsRevenue)}',
                           icon: Icons.payments_outlined,
                           accentColor: const Color(0xFF059669),
                           badgeColor: const Color(0xFFECFDF5),
@@ -4214,7 +4214,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       Expanded(
                         child: _buildMetricCard(
                           title: 'Cash Collected',
-                          value: '₹${_analyticsCash.toStringAsFixed(2)}',
+                          value: '${CurrencyService.format(_analyticsCash)}',
                           icon: Icons.account_balance_wallet_outlined,
                           accentColor: const Color(0xFFD97706),
                           badgeColor: const Color(0xFFFFFBEB),
@@ -4224,7 +4224,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       Expanded(
                         child: _buildMetricCard(
                           title: 'Online / UPI',
-                          value: '₹${_analyticsDigital.toStringAsFixed(2)}',
+                          value: '${CurrencyService.format(_analyticsDigital)}',
                           icon: Icons.qr_code_scanner_outlined,
                           accentColor: const Color(0xFF7C3AED),
                           badgeColor: const Color(0xFFF5F3FF),
@@ -4238,7 +4238,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       Expanded(
                         child: _buildMetricCard(
                           title: 'Payment Collected',
-                          value: '₹${(_analyticsCash + _analyticsDigital).toStringAsFixed(2)}',
+                          value: '${CurrencyService.format((_analyticsCash + _analyticsDigital))}',
                           icon: Icons.price_check_rounded,
                           accentColor: const Color(0xFF059669),
                           badgeColor: const Color(0xFFECFDF5),
@@ -4248,7 +4248,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                       Expanded(
                         child: _buildMetricCard(
                           title: '$periodLabel Debited (-)',
-                          value: '₹${_analyticsDebitedOut.toStringAsFixed(2)}',
+                          value: '${CurrencyService.format(_analyticsDebitedOut)}',
                           icon: Icons.outbox_rounded,
                           accentColor: const Color(0xFFDC2626),
                           badgeColor: const Color(0xFFFEF2F2),
@@ -4298,7 +4298,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                     const Text('Receivable Due', style: TextStyle(color: textMuted, fontSize: 10)),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '₹${_customerCreditOutstanding.toStringAsFixed(2)}',
+                                      '${CurrencyService.format(_customerCreditOutstanding)}',
                                       style: const TextStyle(color: Color(0xFFB45309), fontSize: 15, fontWeight: FontWeight.bold),
                                     ),
                                     if (_analyticsCreditSales > 0) ...[
@@ -4310,7 +4310,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                           borderRadius: BorderRadius.circular(4),
                                         ),
                                         child: Text(
-                                          'Period Due: ₹${_analyticsCreditSales.toStringAsFixed(2)}',
+                                          'Period Due: ${CurrencyService.format(_analyticsCreditSales)}',
                                           style: const TextStyle(color: Color(0xFFB45309), fontSize: 9.5, fontWeight: FontWeight.bold),
                                         ),
                                       ),
@@ -4335,7 +4335,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                                     const Text('Retailer Need to Pay', style: TextStyle(color: textMuted, fontSize: 10)),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '₹${_supplierPayableOutstanding.toStringAsFixed(2)}',
+                                      '${CurrencyService.format(_supplierPayableOutstanding)}',
                                       style: const TextStyle(color: Color(0xFFDC2626), fontSize: 15, fontWeight: FontWeight.bold),
                                     ),
                                   ],
@@ -4370,7 +4370,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '₹${avgBasket.toStringAsFixed(2)}',
+                              '${CurrencyService.format(avgBasket)}',
                               style: const TextStyle(
                                 color: textDark,
                                 fontSize: 20,
@@ -9415,7 +9415,7 @@ class _BarcodeScannerSheetState extends State<_BarcodeScannerSheet> {
                             ),
                           ),
                           Text(
-                            '₹${widget.getItemPrice(_lastScannedItem!).toStringAsFixed(2)}',
+                            '${CurrencyService.format(widget.getItemPrice(_lastScannedItem!))}',
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                           ),
                         ],
@@ -9499,7 +9499,7 @@ class _BarcodeScannerSheetState extends State<_BarcodeScannerSheet> {
                   ],
                 ),
                 Text(
-                  '₹${totalAmount.toStringAsFixed(2)}',
+                  '${CurrencyService.format(totalAmount)}',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF059669)),
                 ),
               ],
@@ -9571,7 +9571,7 @@ class _BarcodeScannerSheetState extends State<_BarcodeScannerSheet> {
                                     ],
                                   ),
                                   const SizedBox(height: 2),
-                                  Text('₹${price.toStringAsFixed(2)} each',
+                                  Text('${CurrencyService.format(price)} each',
                                       style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                 ],
                               ),
@@ -9615,7 +9615,7 @@ class _BarcodeScannerSheetState extends State<_BarcodeScannerSheet> {
                               ],
                             ),
                             const SizedBox(width: 12),
-                            Text('₹${lineTotal.toStringAsFixed(2)}',
+                            Text('${CurrencyService.format(lineTotal)}',
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669))),
                             IconButton(
                               icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFF94A3B8)),
@@ -9652,7 +9652,7 @@ class _BarcodeScannerSheetState extends State<_BarcodeScannerSheet> {
                 children: [
                   Text(
                     totalCount > 0
-                        ? 'Proceed to Tender & Pay (₹${totalAmount.toStringAsFixed(2)})'
+                        ? 'Proceed to Tender & Pay (${CurrencyService.format(totalAmount)})'
                         : 'Scan Items to Tender',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
@@ -9726,7 +9726,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
   final TextEditingController _customerGstinCtrl = TextEditingController();
 
   // Manual Discount
-  String _manualDiscountType = 'AMOUNT'; // 'AMOUNT' (₹) or 'PERCENT' (%)
+  String _manualDiscountType = 'AMOUNT'; // 'AMOUNT' (${CurrencyService.code}) or 'PERCENT' (%)
   final TextEditingController _manualDiscountCtrl = TextEditingController();
 
   // Tax Mode: 'CGST_SGST' (Local supply) or 'IGST' (Interstate supply)
@@ -10193,8 +10193,8 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                       child: Row(
                         children: [
                           Expanded(flex: 5, child: Text(tax.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
-                          Expanded(flex: 3, child: Text('₹${tax.taxableAmount.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12))),
-                          Expanded(flex: 3, child: Text('₹${tax.taxAmount.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)))),
+                          Expanded(flex: 3, child: Text('${CurrencyService.format(tax.taxableAmount)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12))),
+                          Expanded(flex: 3, child: Text('${CurrencyService.format(tax.taxAmount)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)))),
                         ],
                       ),
                     );
@@ -10206,7 +10206,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('Total GST Collected:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      Text('₹${computation.totalTax.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF2563EB))),
+                      Text('${CurrencyService.format(computation.totalTax)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF2563EB))),
                     ],
                   ),
                 ),
@@ -10476,7 +10476,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                             Text(
                               isSubscribed && entry.quantity <= 1
                                   ? 'Free with Subscription'
-                                  : '₹${price.toStringAsFixed(2)} each • ${entry.item.taxPercent.toStringAsFixed(0)}% Tax',
+                                  : '${CurrencyService.format(price)} each • ${entry.item.taxPercent.toStringAsFixed(0)}% Tax',
                               style: TextStyle(color: isSubscribed ? const Color(0xFF15803D) : const Color(0xFF64748B), fontSize: 11),
                             ),
                           ],
@@ -10497,7 +10497,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                         ),
                         const SizedBox(width: 14),
                         Text(
-                          '₹${lineTotal.toStringAsFixed(2)}',
+                          '${CurrencyService.format(lineTotal)}',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                         ),
                       ] else ...[
@@ -10543,7 +10543,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                         ),
                         const SizedBox(width: 14),
                         Text(
-                          '₹${lineTotal.toStringAsFixed(2)}',
+                          '${CurrencyService.format(lineTotal)}',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                         ),
                         const SizedBox(width: 4),
@@ -10627,7 +10627,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                               color: _manualDiscountType == 'AMOUNT' ? const Color(0xFF2563EB) : Colors.transparent,
                               borderRadius: BorderRadius.circular(5),
                             ),
-                            child: Text('₹ Flat', style: TextStyle(color: _manualDiscountType == 'AMOUNT' ? Colors.white : const Color(0xFF0F172A), fontSize: 11, fontWeight: FontWeight.bold)),
+                            child: Text('${CurrencyService.code} Flat', style: TextStyle(color: _manualDiscountType == 'AMOUNT' ? Colors.white : const Color(0xFF0F172A), fontSize: 11, fontWeight: FontWeight.bold)),
                           ),
                         ),
                         GestureDetector(
@@ -10653,7 +10653,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                         keyboardType: TextInputType.number,
                         style: const TextStyle(fontSize: 12),
                         decoration: InputDecoration(
-                          hintText: _manualDiscountType == 'AMOUNT' ? '₹ 0.00' : '0 %',
+                          hintText: _manualDiscountType == 'AMOUNT' ? CurrencyService.format(0) : '0 %',
                           contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           filled: true,
                           fillColor: Colors.white,
@@ -10672,7 +10672,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text('Subtotal:', style: TextStyle(color: Color(0xFF64748B))),
-                Text('₹${displaySubtotal.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF0F172A))),
+                Text('${CurrencyService.format(displaySubtotal)}', style: const TextStyle(color: Color(0xFF0F172A))),
               ],
             ),
             const SizedBox(height: 4),
@@ -10697,7 +10697,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                     ),
                   ],
                 ),
-                Text('₹${computation.totalTax.toStringAsFixed(2)}',
+                Text('${CurrencyService.format(computation.totalTax)}',
                     style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600)),
               ],
             ),
@@ -10736,7 +10736,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                       ),
                     ],
                   ),
-                  Text('₹${computation.chargeTotal.toStringAsFixed(2)}',
+                  Text('${CurrencyService.format(computation.chargeTotal)}',
                       style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w500)),
                 ],
               ),
@@ -10748,7 +10748,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                 children: [
                   const Text('Subscription Adjustment:',
                       style: TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('-₹${subAdj.toStringAsFixed(2)}',
+                  Text('-${CurrencyService.format(subAdj)}',
                       style: const TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -10760,7 +10760,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                 children: [
                   Text('Scheme (${_selectedScheme?.schemeName ?? 'Promo'}):',
                       style: const TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('-₹${computation.schemeDiscountAmount.toStringAsFixed(2)}',
+                  Text('-${CurrencyService.format(computation.schemeDiscountAmount)}',
                       style: const TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -10772,7 +10772,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                 children: [
                   const Text('Manual Discount:',
                       style: TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('-₹${computation.manualDiscountAmount.toStringAsFixed(2)}',
+                  Text('-${CurrencyService.format(computation.manualDiscountAmount)}',
                       style: const TextStyle(color: Color(0xFF16A34A), fontSize: 13, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -10783,7 +10783,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
               children: [
                 const Text('Net Payable:',
                     style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.bold)),
-                Text('₹${finalPayable.toStringAsFixed(2)}',
+                Text('${CurrencyService.format(finalPayable)}',
                     style: const TextStyle(color: Color(0xFF059669), fontSize: 18, fontWeight: FontWeight.w800)),
               ],
             ),
@@ -10967,7 +10967,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                           const Icon(Icons.warning_amber_rounded, size: 14, color: Color(0xFFDC2626)),
                           const SizedBox(width: 4),
                           Text(
-                            'Credit Due: ₹${_customerOutstanding.toStringAsFixed(2)}',
+                            'Credit Due: ${CurrencyService.format(_customerOutstanding)}',
                             style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ],
@@ -10989,7 +10989,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                           const Icon(Icons.account_balance_wallet_outlined, size: 14, color: Color(0xFF065F46)),
                           const SizedBox(width: 4),
                           Text(
-                            'Advance: ₹${_customerAdvance.toStringAsFixed(2)}',
+                            'Advance: ${CurrencyService.format(_customerAdvance)}',
                             style: const TextStyle(color: Color(0xFF065F46), fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ],
@@ -11154,7 +11154,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Adv Left: ₹${remainingAmount.clamp(0, double.infinity).toStringAsFixed(0)}',
+                                  'Adv Left: ${CurrencyService.format(remainingAmount.clamp(0, double.infinity))}',
                                   style: const TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.bold),
                                 ),
                                 Text(
@@ -11274,7 +11274,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                         children: [
                           const Text('Change Due', style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
                           Text(
-                            '₹${changeAmt.toStringAsFixed(2)}',
+                            '${CurrencyService.format(changeAmt)}',
                             style: const TextStyle(
                                 color: Color(0xFF059669), fontSize: 14, fontWeight: FontWeight.bold),
                           ),
@@ -11305,7 +11305,7 @@ class _CheckoutModalSheetState extends State<_CheckoutModalSheet> {
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
                     : Text(
-                        'Complete Sale (₹${finalPayable.toStringAsFixed(2)})',
+                        'Complete Sale (${CurrencyService.format(finalPayable)})',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                       ),
               ),
@@ -11451,7 +11451,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                                     ),
                                   ),
                                   Text(
-                                    '₹${it.lineTotal.toStringAsFixed(2)}',
+                                    '${CurrencyService.format(it.lineTotal)}',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                                   ),
                                 ],
@@ -11461,7 +11461,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    '${it.qty.toInt()} × ₹${it.rate.toStringAsFixed(2)}',
+                                    '${it.qty.toInt()} × ${CurrencyService.format(it.rate)}',
                                     style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                   ),
                                   Container(
@@ -11472,7 +11472,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                                       border: Border.all(color: const Color(0xFFDBEAFE)),
                                     ),
                                     child: Text(
-                                      'Tax ${it.taxPercent.toStringAsFixed(0)}%: ₹${it.taxAmount.toStringAsFixed(2)}',
+                                      'Tax ${it.taxPercent.toStringAsFixed(0)}%: ${CurrencyService.format(it.taxAmount)}',
                                       style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF2563EB)),
                                     ),
                                   ),
@@ -11487,7 +11487,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Taxable Subtotal:', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
-                        Text('₹${_order.subTotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        Text('${CurrencyService.format(_order.subTotal)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -11495,7 +11495,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Total Tax (GST):', style: TextStyle(color: Color(0xFF2563EB), fontSize: 12, fontWeight: FontWeight.w600)),
-                        Text('₹${_order.totalTax.toStringAsFixed(2)}',
+                        Text('${CurrencyService.format(_order.totalTax)}',
                             style: const TextStyle(color: Color(0xFF2563EB), fontSize: 12, fontWeight: FontWeight.bold)),
                       ],
                     ),
@@ -11504,7 +11504,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('  (CGST: ₹${_order.cgstAmount.toStringAsFixed(2)} | SGST: ₹${_order.sgstAmount.toStringAsFixed(2)})',
+                          Text('  (CGST: ${CurrencyService.format(_order.cgstAmount)} | SGST: ${CurrencyService.format(_order.sgstAmount)})',
                               style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5)),
                           const SizedBox.shrink(),
                         ],
@@ -11515,7 +11515,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('  (IGST: ₹${_order.igstAmount.toStringAsFixed(2)})',
+                          Text('  (IGST: ${CurrencyService.format(_order.igstAmount)})',
                               style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5)),
                           const SizedBox.shrink(),
                         ],
@@ -11527,7 +11527,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Other Charges:', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
-                          Text('₹${_order.chargeTotal.toStringAsFixed(2)}',
+                          Text('${CurrencyService.format(_order.chargeTotal)}',
                               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
                         ],
                       ),
@@ -11538,7 +11538,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Scheme Discount:', style: TextStyle(color: Color(0xFF16A34A), fontSize: 12, fontWeight: FontWeight.bold)),
-                          Text('-₹${_order.schemeDiscount.toStringAsFixed(2)}',
+                          Text('-${CurrencyService.format(_order.schemeDiscount)}',
                               style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12, fontWeight: FontWeight.bold)),
                         ],
                       ),
@@ -11549,7 +11549,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Manual Discount:', style: TextStyle(color: Color(0xFF16A34A), fontSize: 12, fontWeight: FontWeight.bold)),
-                          Text('-₹${_order.manualDiscountAmount.toStringAsFixed(2)}',
+                          Text('-${CurrencyService.format(_order.manualDiscountAmount)}',
                               style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12, fontWeight: FontWeight.bold)),
                         ],
                       ),
@@ -11560,7 +11560,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Round Off:', style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
-                          Text('₹${_order.roundOffAmount.toStringAsFixed(2)}',
+                          Text('${CurrencyService.format(_order.roundOffAmount)}',
                               style: const TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
                         ],
                       ),
@@ -11570,7 +11570,7 @@ class _BillDetailsDialogState extends State<_BillDetailsDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Total Net Amount:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                        Text('₹${_order.netAmount.toStringAsFixed(2)}',
+                        Text('${CurrencyService.format(_order.netAmount)}',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669))),
                       ],
                     ),

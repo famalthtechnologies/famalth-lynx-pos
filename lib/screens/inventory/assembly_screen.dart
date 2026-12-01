@@ -231,7 +231,7 @@ class _AssemblyScreenState extends State<AssemblyScreen> with SingleTickerProvid
                           title: Text('${usage.componentItemName}${usage.componentBrand.isNotEmpty ? ' (${usage.componentBrand})' : ''}'),
                           subtitle: Text(usage.componentItemCode),
                           trailing: Text(
-                            '${usage.qtyUsed.toStringAsFixed(2)} ${usage.componentUnit} @ ${CurrencyService.format(usage.rate)} = Rs. ${usage.totalCost.toStringAsFixed(2)}',
+                            '${usage.qtyUsed.toStringAsFixed(2)} ${usage.componentUnit} @ ${CurrencyService.format(usage.rate)} = ${CurrencyService.format(usage.totalCost)}',
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                         );

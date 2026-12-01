@@ -6,6 +6,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../core/printing/official_rate_list_printer.dart';
 import '../../models/inventory/item_model.dart';
+import '../../core/currency/currency_service.dart';
 
 class MobileItemMasterSheet extends StatefulWidget {
   final List<Item> items;
@@ -204,8 +205,8 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                     controller: priceCtrl,
                     keyboardType: TextInputType.number,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                    decoration: const InputDecoration(
-                      labelText: 'Retail Sale Rate (₹)',
+                    decoration: InputDecoration(
+                      labelText: 'Retail Sale Rate (${CurrencyService.code})',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -215,8 +216,8 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                     controller: mrpCtrl,
                     keyboardType: TextInputType.number,
                     style: const TextStyle(fontSize: 14),
-                    decoration: const InputDecoration(
-                      labelText: 'MRP (₹)',
+                    decoration: InputDecoration(
+                      labelText: 'MRP (${CurrencyService.code})',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -261,7 +262,7 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                                 Navigator.pop(modalCtx);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('Updated "${item.itemName}" price to ₹${newPrice.toStringAsFixed(2)}'),
+                                    content: Text('Updated "${item.itemName}" price to ${CurrencyService.format(newPrice)}'),
                                     backgroundColor: const Color(0xFF059669),
                                   ),
                                 );
@@ -386,8 +387,8 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                           controller: priceCtrl,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                          decoration: const InputDecoration(
-                            labelText: 'Sale Rate (₹) *',
+                          decoration: InputDecoration(
+                            labelText: 'Sale Rate (${CurrencyService.code}) *',
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -399,8 +400,8 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                           controller: mrpCtrl,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(fontSize: 14),
-                          decoration: const InputDecoration(
-                            labelText: 'MRP (₹)',
+                          decoration: InputDecoration(
+                            labelText: 'MRP (${CurrencyService.code})',
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -418,8 +419,8 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                           controller: costRateCtrl,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(fontSize: 13),
-                          decoration: const InputDecoration(
-                            labelText: 'Purchase / Cost Rate (₹)',
+                          decoration: InputDecoration(
+                            labelText: 'Purchase / Cost Rate (${CurrencyService.code})',
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -895,12 +896,12 @@ class _MobileItemMasterSheetState extends State<MobileItemMasterSheet> {
                                       Row(
                                         children: [
                                           Text(
-                                            'Rate: ₹${it.retailSalePrice.toStringAsFixed(2)}',
+                                            'Rate: ${CurrencyService.format(it.retailSalePrice)}',
                                             style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold, fontSize: 12),
                                           ),
                                           if (it.mrp > it.retailSalePrice) ...[
                                             const SizedBox(width: 6),
-                                            Text('MRP: ₹${it.mrp.toStringAsFixed(0)}',
+                                            Text('MRP: ${CurrencyService.format(it.mrp)}',
                                                 style: const TextStyle(color: textMuted, fontSize: 11, decoration: TextDecoration.lineThrough)),
                                           ],
                                           const SizedBox(width: 8),

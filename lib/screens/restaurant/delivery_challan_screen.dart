@@ -13,6 +13,7 @@ import '../../controllers/transport/transport_controller.dart';
 import '../../core/printing/pos_invoice_printer.dart';
 import '../../core/utils/geo_helper.dart';
 import '../inventory/salescreen.dart';
+import '../../core/currency/currency_service.dart';
 
 class DeliveryChallanScreen extends StatefulWidget {
   const DeliveryChallanScreen({super.key});
@@ -2244,7 +2245,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                   ),
                                   subtitle: Text(
-                                    'Code: ${item.itemCode ?? 'N/A'} • Unit: ${item.unit} • Rate: ₹${item.rate.toStringAsFixed(2)}',
+                                    'Code: ${item.itemCode ?? 'N/A'} • Unit: ${item.unit} • Rate: ${CurrencyService.format(item.rate)}',
                                     style: const TextStyle(fontSize: 11, color: Colors.grey),
                                   ),
                                   trailing: isSelected

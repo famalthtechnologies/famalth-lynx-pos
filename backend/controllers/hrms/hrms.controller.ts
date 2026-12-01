@@ -1,3 +1,4 @@
+import { loadCurrency, currencyFromSettings } from '../../utils/currency';
 'use strict';
 const { Op } = require('sequelize');
 const moment = require('moment');
@@ -807,6 +808,14 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     : 'As per Company Leave Policy';
   const workingHours = shift ? `${shift.start_time || '09:00'} to ${shift.end_time || '18:00'}` : '09:00 AM to 06:00 PM';
 
+  const currency = await loadCurrency(db, outletId);
+  // The email attachment uses standard PDF fonts, so use the ISO code for non-ASCII symbols.
+  const pdfCurrency = currencyFromSettings({
+    base_currency_code: currency.code,
+    base_currency_symbol: /^[\x20-\x7e]+$/.test(currency.symbol) ? currency.symbol : currency.code,
+    currency_symbol_position: currency.position,
+    currency_decimals: currency.decimals,
+  });
   const replaceVars = (txt: string) => {
     const vars: Record<string, string> = {
       '{{company_name}}': companyName,
@@ -822,8 +831,8 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
       '{{shift_name}}': shift?.name || 'General Shift',
       '{{working_hours}}': workingHours,
       '{{hire_date}}': emp.hire_date || '',
-      '{{base_salary}}': String(emp.base_salary || 0),
-      '{{annual_ctc}}': String(Math.round((Number(emp.base_salary || 0)) * 12)),
+      '{{base_salary}}': pdfCurrency.format(emp.base_salary),
+      '{{annual_ctc}}': pdfCurrency.format(Number(emp.base_salary || 0) * 12),
       '{{salary_group}}': payStruct?.name || 'Standard Pay Structure',
       '{{leaves}}': leaveSummary,
       '{{qualification}}': emp.qualification || '-',
@@ -837,7 +846,7 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
       '{{increment_rule}}': tpl?.increment_rule || 'Annual appraisal & performance-based salary increment reviewed every 12 months.',
       '{{global_company_policy}}': tpl?.global_company_policy || 'All employees must adhere to company code of conduct, attendance, and confidentiality policies.',
     };
-    let out = txt || '';
+    let out = (txt || '').replace(/(?:INR\s+|₹\s*)({{(?:base_salary|annual_ctc)}})(?:\/-)?/g, '$1');
     for (const [k, v] of Object.entries(vars)) {
       out = out.split(k).join(v);
     }
@@ -875,8 +884,7 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
         String(s || '')
           .replace(/—|–|•/g, '-')
           .replace(/[’‘]/g, "'")
-          .replace(/[“”]/g, '"')
-          .replace(/₹/g, 'INR ');
+          .replace(/[“”]/g, '"');
 
       // Classic Letterhead
       doc.font('Helvetica-Bold').fontSize(18).fillColor('#111827').text(cleanPdf(companyName.toUpperCase()));
@@ -1013,7 +1021,7 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
           <tr><td style="padding: 4px 0; color: #6B7280;">Designation & Dept:</td><td style="padding: 4px 0; font-weight: bold;">${desigTitle} (${deptTitle})</td></tr>
           <tr><td style="padding: 4px 0; color: #6B7280;">Assigned Office:</td><td style="padding: 4px 0; font-weight: bold;">${officeTitle}</td></tr>
           <tr><td style="padding: 4px 0; color: #6B7280;">Joining Date:</td><td style="padding: 4px 0; font-weight: bold;">${emp.hire_date || ''}</td></tr>
-          <tr><td style="padding: 4px 0; color: #6B7280;">Monthly Base / Annual CTC:</td><td style="padding: 4px 0; font-weight: bold;">INR ${monthlySal} / INR ${annualCtc}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Monthly Base / Annual CTC:</td><td style="padding: 4px 0; font-weight: bold;">${currency.format(monthlySal)} / ${currency.format(annualCtc)}</td></tr>
         </table>
       </div>
       <p style="color: #1F2937; font-size: 14px; line-height: 1.6; font-weight: 600;">
@@ -1060,7 +1068,7 @@ function defaultOfferLetterTemplateSeed(outletId: number) {
     company_signatory_title: '{{company_name}}',
     show_verified_stamp: true,
     page1_title: 'Appointment, Location & Compensation',
-    page1_body: `Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of INR {{base_salary}}/- and an annual Cost to Company (CTC) of INR {{annual_ctc}}/-. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.`,
+    page1_body: `Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of {{base_salary}} and an annual Cost to Company (CTC) of {{annual_ctc}}. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.`,
     page2_title: 'Training, Leave Policy & Joining Formalities',
     page2_body: `4. TRAINING & DEVELOPMENT\nYour onboarding includes {{training_policy}}. You are expected to complete all assigned operational, software, and compliance training modules diligently.\n\n5. LEAVE POLICY\nYour annual leave entitlement is structured as {{leaves}}, in accordance with prevailing HR policy. Any unapproved absences or leave taken beyond your available balance will be treated as Leave Without Pay (LWP).\n\n6. DOCUMENTS REQUIRED ON JOINING\nPlease bring self-attested copies along with originals for verification on your joining date: Government-issued Photo ID & Address Proof (Aadhaar Card and PAN Card), educational certificates and mark sheets, relieving letter and last 3 months salary slips from your previous employer (if applicable), four recent passport-size photographs, and bank account details for salary disbursement.`,
     page3_title: 'Notice Period, Resignation & Company Policies',
@@ -1089,7 +1097,7 @@ function defaultInternshipOfferLetterTemplateSeed(outletId: number) {
     company_signatory_title: '{{company_name}}',
     show_verified_stamp: true,
     page1_title: 'Internship / Training Appointment Summary',
-    page1_body: `Dear {{employee_name}},\n\nWe are pleased to offer you a Training / Internship position as {{designation}} in the {{department}} department at {{company_name}}.\n\n1. ROLE & SCHEDULE\nYour training will commence on {{hire_date}} at {{office_name}} ({{company_address}}), with scheduled working hours of {{working_hours}} under {{shift_name}}. Your qualification ({{qualification}}) and prior experience ({{experience_type}}, {{total_experience}}) have been recorded in our HR system.\n\n2. STIPEND & COMPENSATION\nYour compensation falls under Salary Group {{salary_group}} with a monthly stipend / base pay of INR {{base_salary}}/- (Annualized: INR {{annual_ctc}}/-). Detailed breakup is attached in Annexure A.`,
+    page1_body: `Dear {{employee_name}},\n\nWe are pleased to offer you a Training / Internship position as {{designation}} in the {{department}} department at {{company_name}}.\n\n1. ROLE & SCHEDULE\nYour training will commence on {{hire_date}} at {{office_name}} ({{company_address}}), with scheduled working hours of {{working_hours}} under {{shift_name}}. Your qualification ({{qualification}}) and prior experience ({{experience_type}}, {{total_experience}}) have been recorded in our HR system.\n\n2. STIPEND & COMPENSATION\nYour compensation falls under Salary Group {{salary_group}} with a monthly stipend / base pay of {{base_salary}} (Annualized: {{annual_ctc}}). Detailed breakup is attached in Annexure A.`,
     page2_title: 'Training Structure, Evaluation & Leaves',
     page2_body: `3. TRAINING DURATION & CONFIRMATION\nYour onboarding includes {{training_policy}} with an assessment period of {{probation_months}} months from {{hire_date}}. Confirmation to permanent payroll depends on punctuality, skill growth, and mentor feedback.\n\n4. LEAVE POLICY DURING TRAINING\nYour leave entitlement is {{leaves}}. Unplanned absences during training may extend the training duration by equivalent days.\n\n5. CONVERSION & INCREMENT\n{{increment_rule}}`,
     page3_title: 'Notice Period, Separation & Company Conduct',
@@ -3668,6 +3676,7 @@ exports.bulkRevise = async (req, res) => {
 
 exports.createBonusOrArrear = async (req: any, res: any) => {
   try {
+    const currency = await loadCurrency(req.propertyDb, req.user.outlet_id);
     const { hr_arrears, hr_employees } = req.propertyDb.models;
     const { employee_id, amount, reason, payment_month, type, payment_mode, payment_method } = req.body;
     if (!employee_id) return res.status(400).json({ success: false, message: 'Employee is required' });
@@ -3691,13 +3700,14 @@ exports.createBonusOrArrear = async (req: any, res: any) => {
       created_by: req.user?.id || 1
     });
 
-    return res.json({ success: true, data: arrear, message: `${type || 'Arrear/Bonus'} of ₹${amt.toFixed(2)} recorded successfully.` });
+    return res.json({ success: true, data: arrear, message: `${type || 'Arrear/Bonus'} of ${currency.format(amt)} recorded successfully.` });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
 
 exports.bulkBonus = async (req: any, res: any) => {
+  const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
   const transaction = await req.propertyDb.transaction();
   try {
     const { hr_employees, hr_arrears, expenses, expense_categories, cash_ledger } = req.propertyDb.models;
@@ -3796,7 +3806,7 @@ exports.bulkBonus = async (req: any, res: any) => {
     return res.json({ 
       success: true, 
       message: isInstant
-        ? `Instant Bonuses of ₹${totalBonusPaid.toFixed(2)} paid and debited from ledger for ${employees.length} employee(s).`
+        ? `Instant Bonuses of ${currency.format(totalBonusPaid)} paid and debited from ledger for ${employees.length} employee(s).`
         : `Bonuses created for ${employees.length} employee(s) and sent for approval.` 
     });
   } catch (err) {
@@ -4858,6 +4868,7 @@ exports.createPenalty = async (req: any, res: any) => {
 
     const emp = await hr_employees.findByPk(employee_id);
     const outletId = req.user?.outlet_id || emp?.outlet_id || 1;
+    const currency = await loadCurrency((req as any).propertyDb, outletId);
     const pDate = penalty_date || moment().format('YYYY-MM-DD');
     const period = pay_period || moment(pDate).format('YYYY-MM');
 
@@ -4873,7 +4884,7 @@ exports.createPenalty = async (req: any, res: any) => {
       created_by: req.user?.id || 1
     });
 
-    return res.json({ success: true, data: penalty, message: `Penalty of ₹${amt.toFixed(2)} recorded successfully and queued for salary deduction.` });
+    return res.json({ success: true, data: penalty, message: `Penalty of ${currency.format(amt)} recorded successfully and queued for salary deduction.` });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }

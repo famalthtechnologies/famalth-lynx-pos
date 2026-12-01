@@ -459,7 +459,7 @@ class _ItrFilingScreenState extends State<ItrFilingScreen> with SingleTickerProv
           _buildSectionHeader('Deemed Business Income Calculation Breakdown'),
           const SizedBox(height: 10),
           _buildTable(
-            headers: ['Receipt Channel', 'Applicable Rate', 'Total Turnover (₹)', 'Calculated Deemed Profit (₹)'],
+            headers: ['Receipt Channel', 'Applicable Rate', 'Total Turnover (${CurrencyService.code})', 'Calculated Deemed Profit (${CurrencyService.code})'],
             rows: [
               [
                 'Digital / Banking Receipts (Card, UPI, NetBanking, Cheque)',
@@ -576,7 +576,7 @@ class _ItrFilingScreenState extends State<ItrFilingScreen> with SingleTickerProv
           ),
           const SizedBox(height: 16),
           _buildTable(
-            headers: ['Installment Milestone', 'Statutory Due Date', 'Cumulative %', 'Cumulative Amount Due (₹)', 'Status'],
+            headers: ['Installment Milestone', 'Statutory Due Date', 'Cumulative %', 'Cumulative Amount Due (${CurrencyService.code})', 'Status'],
             rows: schedule.map((item) => [
               item['installment']?.toString() ?? '',
               item['due_date']?.toString() ?? '',
@@ -604,7 +604,7 @@ class _ItrFilingScreenState extends State<ItrFilingScreen> with SingleTickerProv
           ),
           const SizedBox(height: 16),
           _buildTable(
-            headers: ['Particulars', 'Source Ledger / Balance', 'Amount (₹)'],
+            headers: ['Particulars', 'Source Ledger / Balance', 'Amount (${CurrencyService.code})'],
             rows: [
               [
                 'Cash in Hand',

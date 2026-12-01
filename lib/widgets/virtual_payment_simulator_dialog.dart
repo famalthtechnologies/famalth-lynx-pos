@@ -497,7 +497,9 @@ class _VirtualPaymentSimulatorDialogState extends State<VirtualPaymentSimulatorD
                     child: TabBarView(
                       controller: _tabController,
                       children: [
-                        _buildUpiSimulator(),
+                        CurrencyService.code == 'INR'
+                            ? _buildUpiSimulator()
+                            : const Center(child: Text('UPI payments require an INR outlet.')),
                         _buildCardPosSimulator(),
                         _buildMpesaSimulator(),
                       ],

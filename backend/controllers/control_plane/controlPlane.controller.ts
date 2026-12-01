@@ -1,3 +1,4 @@
+import { currencyFromSettings } from '../../utils/currency';
 import { Request, Response } from 'express';
 import { Op, QueryTypes } from 'sequelize';
 import bcrypt from 'bcryptjs';
@@ -805,7 +806,9 @@ export class ControlPlaneController {
       broadcastQuotaUpdated(tenantId, license);
 
       // Notify client of payment receipt & license extension
-      MasterTenant.findByPk(tenantId).then(async (t: any) => {
+      const tenant = await MasterTenant.findByPk(tenantId).catch(() => null);
+      const currencyCode = tenant?.custom_metadata?.currency;
+      Promise.resolve(tenant).then(async (t: any) => {
         if (t) {
           const latestInv = await MasterInvoice.findOne({
             where: { tenant_id: tenantId },
@@ -824,7 +827,7 @@ export class ControlPlaneController {
 
       return res.json({
         success: true,
-        message: `Payment of ₹${amount || license.subscription_amount} approved. License auto-extended to ${new Date(license.valid_till).toLocaleDateString()}.`,
+        message: `Payment of ${currencyFromSettings({ base_currency_code: currencyCode }).format(amount || license.subscription_amount)} approved. License auto-extended to ${new Date(license.valid_till).toLocaleDateString()}.`,
         data: license,
       });
     } catch (err: any) {

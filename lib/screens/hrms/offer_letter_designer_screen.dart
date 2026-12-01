@@ -18,8 +18,7 @@ class OfferLetterPdfBuilder {
         .replaceAll('’', "'")
         .replaceAll('‘', "'")
         .replaceAll('“', '"')
-        .replaceAll('”', '"')
-        .replaceAll('₹', 'INR ');
+        .replaceAll('”', '"');
   }
   static String resolvePlaceholders(
     String templateText, {
@@ -49,7 +48,7 @@ class OfferLetterPdfBuilder {
     final probationMonths = '${template?['probation_months'] ?? 3}';
     final noticeDays = '${template?['notice_period_days'] ?? 30}';
     final monthlySalary = double.tryParse('${employee['base_salary'] ?? 0}') ?? 0.0;
-    final annualCtc = (monthlySalary * 12).toStringAsFixed(0);
+    final annualCtc = PosInvoicePrinter.formatMoney(monthlySalary * 12);
 
     final vars = <String, String>{
       '{{company_name}}': companyName,
@@ -65,7 +64,7 @@ class OfferLetterPdfBuilder {
       '{{shift_name}}': (shiftName ?? 'General Shift').toString(),
       '{{working_hours}}': (workingHours ?? '09:30 AM to 06:30 PM').toString(),
       '{{hire_date}}': (employee['hire_date'] ?? DateTime.now().toIso8601String().split('T')[0]).toString(),
-      '{{base_salary}}': monthlySalary.toStringAsFixed(0),
+      '{{base_salary}}': PosInvoicePrinter.formatMoney(monthlySalary),
       '{{annual_ctc}}': annualCtc,
       '{{salary_group}}': (salaryGroupName ?? 'Standard Pay Structure').toString(),
       '{{leaves}}': (leaveSummary ?? 'As per Company Leave Policy').toString(),
@@ -89,7 +88,10 @@ class OfferLetterPdfBuilder {
           .toString(),
     };
 
-    var out = templateText;
+    var out = templateText.replaceAllMapped(
+      RegExp(r'(?:INR\s+|₹\s*)({{(?:base_salary|annual_ctc)}})(?:/-)?'),
+      (match) => match.group(1)!,
+    );
     vars.forEach((k, v) {
       out = out.replaceAll(k, v);
     });
@@ -97,6 +99,43 @@ class OfferLetterPdfBuilder {
   }
 
   static Future<void> printMultiPageOfferLetter({
+    required Map<String, dynamic> template,
+    required Map<String, dynamic> propertyInfo,
+    required Map<String, dynamic> employee,
+    String? departmentName,
+    String? designationName,
+    String? officeName,
+    String? shiftName,
+    String? workingHours,
+    String? salaryGroupName,
+    String? leaveSummary,
+    String? customSingleBody,
+  }) {
+    return _printPdf(buildMultiPageOfferLetter(
+      template: template,
+      propertyInfo: propertyInfo,
+      employee: employee,
+      departmentName: departmentName,
+      designationName: designationName,
+      officeName: officeName,
+      shiftName: shiftName,
+      workingHours: workingHours,
+      salaryGroupName: salaryGroupName,
+      leaveSummary: leaveSummary,
+      customSingleBody: customSingleBody,
+    ));
+  }
+
+  static Future<void> _printPdf(Future<Uint8List> document) async {
+    final bytes = await document;
+    await Printing.layoutPdf(
+      format: PdfPageFormat.a4,
+      dynamicLayout: false,
+      onLayout: (_) => bytes,
+    );
+  }
+
+  static Future<Uint8List> buildMultiPageOfferLetter({
     required Map<String, dynamic> template,
     required Map<String, dynamic> propertyInfo,
     required Map<String, dynamic> employee,
@@ -286,11 +325,11 @@ class OfferLetterPdfBuilder {
           pw.Padding(padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5), child: pw.Text(label, style: style)),
           pw.Padding(
               padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              child: pw.Align(alignment: pw.Alignment.centerRight, child: pw.Text(mVal.toStringAsFixed(0), style: style))),
+              child: pw.Align(alignment: pw.Alignment.centerRight, child: pw.Text(PosInvoicePrinter.formatMoney(mVal), style: style))),
           pw.Padding(
               padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               child: pw.Align(
-                  alignment: pw.Alignment.centerRight, child: pw.Text((mVal * 12).toStringAsFixed(0), style: style))),
+                  alignment: pw.Alignment.centerRight, child: pw.Text(PosInvoicePrinter.formatMoney(mVal * 12), style: style))),
         ],
       );
     }
@@ -398,7 +437,7 @@ class OfferLetterPdfBuilder {
                 salaryRow('Conveyance / Transport Allowance (10%)', convM),
                 salaryRow('Special / Other Allowances (20%)', specM, shaded: true),
                 salaryRow('Gross Monthly / Annual Salary (A)', totalM, bold: true, shaded: true),
-                salaryRow('Total Cost to Company (CTC = ${totalA.toStringAsFixed(0)} / yr)', totalM, bold: true, shaded: true),
+                salaryRow('Total Cost to Company (CTC = ${PosInvoicePrinter.formatMoney(totalA)} / yr)', totalM, bold: true, shaded: true),
               ],
             ),
             pw.SizedBox(height: 5),
@@ -460,12 +499,17 @@ class OfferLetterPdfBuilder {
                         pw.Text(hrTitle, style: pw.TextStyle(fontSize: 8, color: textMuted)),
                       ],
                     ),
-                    if (showVerifiedStamp && stampBytes != null)
-                      pw.Image(pw.MemoryImage(stampBytes), height: 54, fit: pw.BoxFit.contain),
                     pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.end,
                       children: [
-                        pw.SizedBox(height: 28),
+                        if (showVerifiedStamp && stampBytes != null)
+                          pw.Container(
+                            width: 145,
+                            alignment: pw.Alignment.centerRight,
+                            child: pw.Image(pw.MemoryImage(stampBytes), height: 54, fit: pw.BoxFit.contain),
+                          )
+                        else
+                          pw.SizedBox(height: 28),
                         pw.Container(width: 145, height: 0.8, color: primaryBlue),
                         pw.SizedBox(height: 3),
                         pw.Text(compSigName, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: textDark)),
@@ -481,7 +525,7 @@ class OfferLetterPdfBuilder {
       ),
     );
 
-    await Printing.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save());
+    return pdf.save();
   }
 }
 
@@ -597,7 +641,7 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
       'show_verified_stamp': true,
       'page1_title': 'Appointment, Location & Compensation',
       'page1_body':
-          'Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of INR {{base_salary}}/- and an annual Cost to Company (CTC) of INR {{annual_ctc}}/-. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.',
+          'Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of {{base_salary}} and an annual Cost to Company (CTC) of {{annual_ctc}}. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.',
       'page2_title': 'Training, Leave Policy & Joining Formalities',
       'page2_body':
           '4. TRAINING & DEVELOPMENT\nYour onboarding includes {{training_policy}}. You are expected to complete all assigned operational, software, and compliance training modules diligently.\n\n5. LEAVE POLICY\nYour annual leave entitlement is structured as {{leaves}}, in accordance with prevailing HR policy. Any unapproved absences or leave taken beyond your available balance will be treated as Leave Without Pay (LWP).\n\n6. DOCUMENTS REQUIRED ON JOINING\nPlease bring self-attested copies along with originals for verification on your joining date: Government-issued Photo ID & Address Proof (Aadhaar Card and PAN Card), educational certificates and mark sheets, relieving letter and last 3 months salary slips from your previous employer (if applicable), four recent passport-size photographs, and bank account details for salary disbursement.',
@@ -841,10 +885,10 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
     return (dept: dept, desig: desig, office: office, shift: shift, hours: hours, salaryGrp: salaryGrp, leaves: leaves);
   }
 
-  Future<void> _openPrintPreview() async {
+  Future<Uint8List> _buildPreviewPdf() {
     final emp = _selectedPreviewEmployee();
     final meta = _previewMeta(emp);
-    await OfferLetterPdfBuilder.printMultiPageOfferLetter(
+    return OfferLetterPdfBuilder.buildMultiPageOfferLetter(
       template: _collectPayload(),
       propertyInfo: _propertyInfo,
       employee: emp,
@@ -858,7 +902,11 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
     );
   }
 
+  Future<void> _openPrintPreview([Future<Uint8List>? preview]) =>
+      OfferLetterPdfBuilder._printPdf(preview ?? _buildPreviewPdf());
+
   void _openLivePreviewDialog() {
+    final preview = _buildPreviewPdf();
     showDialog(
       context: context,
       builder: (dCtx) => Dialog(
@@ -882,7 +930,7 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
                     ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
-                      onPressed: _openPrintPreview,
+                      onPressed: () => _openPrintPreview(preview),
                       icon: const Icon(Icons.print, size: 16),
                       label: const Text('Print / Save PDF'),
                     ),
@@ -894,7 +942,7 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
                   ],
                 ),
               ),
-              Expanded(child: _buildLiveDocumentPreviewPane()),
+              Expanded(child: _buildLiveDocumentPreviewPane(preview)),
             ],
           ),
         ),
@@ -902,152 +950,13 @@ class _OfferLetterDesignerScreenState extends State<OfferLetterDesignerScreen> w
     );
   }
 
-  Widget _buildLiveDocumentPreviewPane() {
-    final emp = _selectedPreviewEmployee();
-    final meta = _previewMeta(emp);
-    final tpl = _collectPayload();
-    final companyName = (_propertyInfo['property_name'] ?? _propertyInfo['company_name'] ?? 'COMPANY NAME').toString();
-    final companyAddr = [
-      _propertyInfo['address'] ?? _propertyInfo['address_line1'],
-      _propertyInfo['city'],
-      _propertyInfo['state'],
-    ].where((e) => e != null && e.toString().trim().isNotEmpty).join(', ');
-    final monthly = double.tryParse('${emp['base_salary'] ?? 0}') ?? 0.0;
-
-    return Container(
-      color: const Color(0xFFE2E8F0),
-      child: ListView(
-        padding: const EdgeInsets.all(18),
-        children: [
-          for (int n = 1; n <= 4; n++)
-            if ((tpl['page${n}_body'] ?? '').toString().trim().isNotEmpty)
-              Container(
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4),
-                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, 2))],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (n == 1) ...[
-                      Text(companyName.toUpperCase(),
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
-                      if (companyAddr.isNotEmpty)
-                        Text(companyAddr, style: const TextStyle(fontSize: 11, color: Color(0xFF1E3A8A))),
-                      const Divider(thickness: 2, color: Color(0xFF0F2942)),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Ref No: ${emp['employee_code'] ?? 'EMP-001'}',
-                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                          Text('Date: ${emp['hire_date'] ?? ''}',
-                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF8FAFC),
-                          border: Border(left: BorderSide(color: Color(0xFF0F2942), width: 3.5)),
-                        ),
-                        child: Text(
-                          'Subject: Offer of Employment for the Position of ${meta.desig} (${meta.dept})',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A)),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    Text(
-                      (tpl['page${n}_title'] ?? 'Page $n').toString(),
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F2942)),
-                    ),
-                    const Divider(color: Color(0xFFE2E8F0)),
-                    Text(
-                      OfferLetterPdfBuilder.resolvePlaceholders(
-                        (tpl['page${n}_body'] ?? '').toString(),
-                        propertyInfo: _propertyInfo,
-                        employee: emp,
-                        template: tpl,
-                        departmentName: meta.dept,
-                        designationName: meta.desig,
-                        officeName: meta.office,
-                        shiftName: meta.shift,
-                        workingHours: meta.hours,
-                        salaryGroupName: meta.salaryGrp,
-                        leaveSummary: meta.leaves,
-                      ),
-                      style: const TextStyle(fontSize: 12, height: 1.55, color: Color(0xFF1E293B)),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Offer of Employment — Confidential',
-                            style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
-                        Text('Page $n of 5', style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-          // Annexure A Card
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(4),
-              boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, 2))],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Annexure A: Compensation Structure',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F2942))),
-                const SizedBox(height: 6),
-                Text('Candidate: ${emp['full_name']} | Designation: ${meta.desig} | Group: ${meta.salaryGrp}',
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1E3A8A))),
-                const SizedBox(height: 10),
-                Container(
-                  color: const Color(0xFF0F2942),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  child: const Row(
-                    children: [
-                      Expanded(flex: 3, child: Text('Salary Component', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
-                      Expanded(child: Text('Monthly', textAlign: TextAlign.right, style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
-                      Expanded(child: Text('Annual', textAlign: TextAlign.right, style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
-                    ],
-                  ),
-                ),
-                _previewSalaryLine('Basic Salary (50%)', monthly * 0.5),
-                _previewSalaryLine('HRA (20%)', monthly * 0.2, shaded: true),
-                _previewSalaryLine('Conveyance Allowance (10%)', monthly * 0.1),
-                _previewSalaryLine('Special Allowance (20%)', monthly * 0.2, shaded: true),
-                _previewSalaryLine('Total Cost to Company (CTC)', monthly, bold: true, shaded: true),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _previewSalaryLine(String label, double mVal, {bool bold = false, bool shaded = false}) {
-    final style = TextStyle(fontSize: 11, fontWeight: bold ? FontWeight.bold : FontWeight.normal);
-    return Container(
-      color: shaded ? const Color(0xFFF8FAFC) : Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      child: Row(
-        children: [
-          Expanded(flex: 3, child: Text(label, style: style)),
-          Expanded(child: Text(mVal.toStringAsFixed(0), textAlign: TextAlign.right, style: style)),
-          Expanded(child: Text((mVal * 12).toStringAsFixed(0), textAlign: TextAlign.right, style: style)),
-        ],
-      ),
+  Widget _buildLiveDocumentPreviewPane([Future<Uint8List>? preview]) {
+    return PdfPreview(
+      build: (_) => preview ?? _buildPreviewPdf(),
+      initialPageFormat: PdfPageFormat.a4,
+      canChangePageFormat: false,
+      canChangeOrientation: false,
+      useActions: false,
     );
   }
 

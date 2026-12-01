@@ -1135,7 +1135,7 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
                                           ),
                                           if (price > 0)
                                             Text(
-                                              '+ Rs. ${price.toStringAsFixed(2)} each',
+                                              '+ ${CurrencyService.format(price)} each',
                                               style: const TextStyle(fontSize: 11.5, color: Color(0xFF16A34A), fontWeight: FontWeight.w600),
                                             )
                                           else
@@ -1212,7 +1212,7 @@ class _KotBuilderScreenState extends State<KotBuilderScreen> {
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
                           child: Text(
-                            'Additional Modifier Charges: + Rs. ${extraPriceTotal.toStringAsFixed(2)}',
+                            'Additional Modifier Charges: + ${CurrencyService.format(extraPriceTotal)}',
                             style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF16A34A), fontSize: 13),
                           ),
                         ),

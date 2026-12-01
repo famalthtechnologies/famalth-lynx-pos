@@ -5,6 +5,7 @@ exports.validatePreAuditConditions = validatePreAuditConditions;
 exports.executeNightAudit = executeNightAudit;
 exports.getAuditHistory = getAuditHistory;
 exports.clearOpenKots = clearOpenKots;
+const currency_1 = require("../utils/currency");
 const sequelize_1 = require("sequelize");
 const { getOutletTimeZone, toOutletDateYmd } = require('../utils/timezoneHelper');
 /**
@@ -219,12 +220,13 @@ async function validatePreAuditConditions(propertyDb, outletId, businessDate) {
  * Dispatch EOD Audit Notification Alert
  */
 async function dispatchNightAuditAlert(propertyDb, outletId, auditRun, businessDate, netSales, cashVariance) {
+    const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
     try {
         const { queueMessage } = require('./whatsappQueue.service');
         if (queueMessage) {
             const alertText = `🌙 *Night Audit Report - ${businessDate}*\n\n` +
-                `📊 Net Sales: ₹${netSales.toFixed(2)}\n` +
-                `💵 Cash Variance: ₹${cashVariance.toFixed(2)}\n` +
+                `📊 Net Sales: ${currency.format(netSales)}\n` +
+                `💵 Cash Variance: ${currency.format(cashVariance)}\n` +
                 `✅ Audit Run #${auditRun.id} completed successfully.`;
             const sysSettings = await propertyDb.models.system_settings.findOne({ where: { outlet_id: outletId }, bypassOutletFilter: true });
             const adminPhone = sysSettings?.owner_phone || sysSettings?.admin_whatsapp;

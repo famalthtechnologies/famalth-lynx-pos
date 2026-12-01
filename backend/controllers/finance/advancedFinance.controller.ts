@@ -1,3 +1,4 @@
+import { loadCurrency } from '../../utils/currency';
 const { Op, Sequelize } = require('sequelize');
 const { getNextNumber } = require('../../services/numbering.service');
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
@@ -1754,6 +1755,7 @@ exports.updateAdvance = async (req, res) => {
 };
 
 exports.refundAdvance = async (req, res) => {
+    const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
     const t = await req.propertyDb.transaction();
 
     try {
@@ -1801,7 +1803,7 @@ exports.refundAdvance = async (req, res) => {
         });
 
         // Append refund details directly to the advance note!
-        const refundNote = `(Refunded Rs. ${amount.toFixed(2)})`;
+        const refundNote = `(Refunded ${currency.format(amount)})`;
         const updatedNote = advance.note 
             ? `${advance.note} ${refundNote}`.trim()
             : refundNote;
@@ -1909,6 +1911,7 @@ exports.applyAdvance = async (req, res) => {
 };
 
 exports.adjustBulkAdvance = async (req: any, res: any) => {
+    const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
     const t = await req.propertyDb.transaction();
 
     try {
@@ -2045,7 +2048,7 @@ exports.adjustBulkAdvance = async (req: any, res: any) => {
             for (const adv of leftoverAdvances) {
                 const curAvail = toAmount(adv.available_amount);
                 if (curAvail <= 0.009) continue;
-                const updatedNote = adv.note ? `${adv.note}; Refunded Rs. ${curAvail.toFixed(2)}` : `Refunded Rs. ${curAvail.toFixed(2)}`;
+                const updatedNote = adv.note ? `${adv.note}; Refunded ${currency.format(curAvail)}` : `Refunded ${currency.format(curAvail)}`;
                 await adv.update({
                     available_amount: 0,
                     note: updatedNote,
@@ -2064,7 +2067,7 @@ exports.adjustBulkAdvance = async (req: any, res: any) => {
                     payment_method: refundPaymentMode,
                     amount_in: 0,
                     amount_out: curAvail,
-                    notes: `Refunded advance balance of Rs. ${curAvail.toFixed(2)}`,
+                    notes: `Refunded advance balance of ${currency.format(curAvail)}`,
                     created_by: req.user.id,
                     transaction: t
                 });

@@ -1,8 +1,4 @@
 "use strict";
-/**
- * FAMALTH LYNX - Enterprise ERP MCP Tools (PO, KOT Table Order, Masters, Attendance)
- * Strictly scoped to authorized outletId / linked cluster.
- */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MCP_ERP_TOOL_DEFINITIONS = void 0;
 exports.toolCreatePurchaseOrder = toolCreatePurchaseOrder;
@@ -37,6 +33,11 @@ exports.toolCreateDamageEntry = toolCreateDamageEntry;
 exports.toolCreateVendorReturn = toolCreateVendorReturn;
 exports.toolListSupplierBills = toolListSupplierBills;
 exports.toolPaySupplierBill = toolPaySupplierBill;
+const currency_1 = require("../utils/currency");
+/**
+ * FAMALTH LYNX - Enterprise ERP MCP Tools (PO, KOT Table Order, Masters, Attendance)
+ * Strictly scoped to authorized outletId / linked cluster.
+ */
 const defaultDb = require('../db/models');
 function getActiveDb(db) {
     return db?.query ? db : (db?.sequelize || defaultDb.sequelize || defaultDb);
@@ -819,7 +820,7 @@ exports.MCP_ERP_TOOL_DEFINITIONS = [
                 grnNo: { type: 'string', description: 'GRN No (e.g. GRN55-2-26) to look up the bill' },
                 billNo: { type: 'string', description: 'Vendor Bill No (e.g. 4560) to look up the bill' },
                 supplierName: { type: 'string', description: 'Optional supplier name to disambiguate' },
-                payAmount: { type: 'number', description: 'Amount to pay (INR)' },
+                payAmount: { type: 'number', description: 'Amount to pay in the outlet currency' },
                 roundOff: { type: 'number', description: 'Round off adjustment (optional, defaults to 0)' },
                 creditAdjusted: { type: 'number', description: 'Supplier credit note amount to adjust (optional)' },
                 paymentMode: { type: 'string', description: 'Active payment method (e.g. CASH, UPI, BANK, CARD)' },
@@ -1511,6 +1512,7 @@ async function toolGetOutletProfile(db, scope, args) {
     const outlet = outletRows?.[0] || null;
     const [propRows] = await activeDb.query(`SELECT * FROM property_info WHERE outlet_id = $1 ORDER BY id ASC LIMIT 1`, { bind: [outletId] }).catch(() => [[]]);
     const prop = propRows?.[0] || {};
+    const currency = await (0, currency_1.loadCurrency)(activeDb, outletId);
     return {
         outletId,
         outletCode: outlet?.outlet_code || null,
@@ -1527,8 +1529,8 @@ async function toolGetOutletProfile(db, scope, args) {
         gstin: prop.gstin || prop.tax_id_number || null,
         phone: prop.mobile || prop.phone || outlet?.contact_phone || null,
         email: prop.email || outlet?.contact_email || null,
-        currencyCode: prop.currency_code || 'INR',
-        currencySymbol: prop.currency_symbol || '₹',
+        currencyCode: currency.code,
+        currencySymbol: currency.symbol,
         linkedOutlets: scope.linkedOutlets || [],
     };
 }
@@ -1825,6 +1827,7 @@ async function toolManageBankAndCapital(db, scope, args) {
 async function toolRecordFinanceEntry(db, scope, args) {
     const activeDb = getActiveDb(db);
     const outletId = resolveTargetOutlet(scope, args?.outletId);
+    const currency = await (0, currency_1.loadCurrency)(activeDb, outletId);
     const entryType = String(args?.entryType || '').toUpperCase();
     const amount = Number(args?.amount || 0);
     if (amount <= 0)
@@ -1842,14 +1845,14 @@ async function toolRecordFinanceEntry(db, scope, args) {
        VALUES ($1, $2, $3, $4, $5, TRUE, $6, 0, 0, $6, $7, $8, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING *`, { bind: [outletId, catId, args?.referenceNo || null, dateStr, method, amount, args?.notes || args?.partyName || 'Expense via AI', args?.status || 'Paid'] });
         await activeDb.query(`INSERT INTO cash_ledger (outlet_id, txn_date, transaction_type, reference_type, reference_id, reference_no, party_name, payment_method, amount_in, amount_out, notes, created_at)
        VALUES ($1, $2, 'EXPENSE_PAYMENT', 'EXPENSE', $3, $4, $5, $6, 0, $7, $8, CURRENT_TIMESTAMP)`, { bind: [outletId, dateStr, expRows[0].id, args?.referenceNo || null, args?.partyName || null, method, amount, args?.notes || 'Expense via AI'] });
-        return { status: 'CREATED', entryType, expense: expRows[0], message: `Expense of Rs. ${amount.toFixed(2)} recorded.` };
+        return { status: 'CREATED', entryType, expense: expRows[0], message: `Expense of ${currency.format(amount)} recorded.` };
     }
     const txnType = entryType === 'INCOME' ? 'INCOME_RECEIPT' : (entryType === 'WITHDRAWAL' ? 'WITHDRAWAL' : 'OPENING_BALANCE');
     const amtIn = entryType === 'WITHDRAWAL' ? 0 : amount;
     const amtOut = entryType === 'WITHDRAWAL' ? amount : 0;
     const [rows] = await activeDb.query(`INSERT INTO cash_ledger (outlet_id, txn_date, transaction_type, reference_no, party_name, payment_method, amount_in, amount_out, notes, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP) RETURNING *`, { bind: [outletId, dateStr, txnType, args?.referenceNo || null, args?.partyName || args?.categoryName || null, method, amtIn, amtOut, args?.notes || `${entryType} via AI`] });
-    return { status: 'CREATED', entryType, ledgerEntry: rows[0], message: `${entryType} of Rs. ${amount.toFixed(2)} recorded.` };
+    return { status: 'CREATED', entryType, ledgerEntry: rows[0], message: `${entryType} of ${currency.format(amount)} recorded.` };
 }
 async function toolGetPartyLedgers(db, scope, args) {
     const activeDb = getActiveDb(db);
@@ -2100,6 +2103,7 @@ async function toolManagePlugins(db, scope, args) {
 async function toolCreateSubscription(db, scope, args) {
     const activeDb = getActiveDb(db);
     const outletId = resolveTargetOutlet(scope, args?.outletId);
+    const currency = await (0, currency_1.loadCurrency)(activeDb, outletId);
     // 1. Resolve Customer
     let cust = null;
     if (args?.customerId) {
@@ -2184,7 +2188,7 @@ async function toolCreateSubscription(db, scope, args) {
             status: 'CREATED',
             subscription: sub,
             items: resolvedItems,
-            message: `Subscription #${sub.id} created for ${customerName || customerPhone} (${startDate} to ${endDate}, Total: Rs. ${totalPayment.toFixed(2)}).`,
+            message: `Subscription #${sub.id} created for ${customerName || customerPhone} (${startDate} to ${endDate}, Total: ${currency.format(totalPayment)}).`,
         };
     }
     catch (err) {
@@ -2536,8 +2540,10 @@ async function toolCreateMaterialRequisition(db, scope, args) {
         resolvedItems.push({
             item_id: item.id,
             code: item.item_code,
+            unit: item.unit,
             qty,
             rate: Number(row.rate ?? item.buy_rate ?? item.sale_rate ?? 0),
+            line_status: 'OPEN',
         });
     }
     const requestCtrl = require('../controllers/inventory/requestWorkflow.controller');
@@ -2550,7 +2556,7 @@ async function toolCreateMaterialRequisition(db, scope, args) {
     });
     return {
         status: 'CREATED',
-        requisition: result?.data || result,
+        requisition: { ...result.data, items: resolvedItems },
         message: `Material Requisition created for ${department} (Approval: PENDING).`,
     };
 }
@@ -2741,6 +2747,7 @@ async function toolListSupplierBills(db, scope, args) {
 async function toolPaySupplierBill(db, scope, args) {
     const activeDb = getActiveDb(db);
     const outletId = resolveTargetOutlet(scope, args?.outletId);
+    const currency = await (0, currency_1.loadCurrency)(activeDb, outletId);
     let bill = null;
     if (args?.billId) {
         const [rows] = await activeDb.query(`SELECT sb.*, gr.grn_no, sm.supplier_name
@@ -2794,7 +2801,7 @@ async function toolPaySupplierBill(db, scope, args) {
     const creditAdjusted = Number(args?.creditAdjusted || 0);
     const roundOff = Number(args?.roundOff || 0);
     if (payAmount < 0 || creditAdjusted < 0 || (payAmount === 0 && creditAdjusted === 0)) {
-        return { status: 'NEEDS_INPUT', missingField: 'payAmount', balance, message: `Please provide a valid payAmount (outstanding balance: ₹${balance}).` };
+        return { status: 'NEEDS_INPUT', missingField: 'payAmount', balance, message: `Please provide a valid payAmount (outstanding balance: ${currency.format(balance)}).` };
     }
     const paymentMode = String(args?.paymentMode || 'CASH').trim().toUpperCase();
     const [pmRows] = await activeDb.query(`SELECT name FROM payment_methods WHERE is_active = TRUE AND UPPER(TRIM(name)) = $1 LIMIT 1`, { bind: [paymentMode] });
@@ -2819,6 +2826,6 @@ async function toolPaySupplierBill(db, scope, args) {
         status: 'PAID',
         bill: { id: bill.id, bill_no: bill.bill_no, grn_no: bill.grn_no, supplier_name: bill.supplier_name },
         payment: result?.data || result,
-        message: `Payment of ₹${payAmount.toFixed(2)} via ${paymentMode} recorded for bill ${bill.bill_no}.`,
+        message: `Payment of ${currency.format(payAmount)} via ${paymentMode} recorded for bill ${bill.bill_no}.`,
     };
 }

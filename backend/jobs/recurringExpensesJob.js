@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.processRecurringExpenses = processRecurringExpenses;
 exports.startRecurringExpensesJob = startRecurringExpensesJob;
+const currency_1 = require("../utils/currency");
 const node_cron_1 = __importDefault(require("node-cron"));
 const sequelize_1 = require("sequelize");
 const { toOutletDateYmd } = require('../utils/timezoneHelper');
@@ -183,7 +184,8 @@ async function processRecurringExpenses(db) {
             remindDate.setDate(remindDate.getDate() - remindDays);
             const remindDateStr = remindDate.toISOString().split('T')[0];
             if (todayStr >= remindDateStr) {
-                const noteTitle = `💸 Recurring Expense: ${item.description || 'Bill'} (₹${item.amount})`;
+                const currency = await (0, currency_1.loadCurrency)(db, item.outlet_id);
+                const noteTitle = `💸 Recurring Expense: ${item.description || 'Bill'} (${currency.format(item.amount)})`;
                 const existingNotes = await db.query(`
           SELECT id FROM user_notes 
           WHERE outlet_id = :outlet_id 
@@ -205,7 +207,7 @@ async function processRecurringExpenses(db) {
                         replacements: {
                             outlet_id: item.outlet_id,
                             title: noteTitle,
-                            content: `Scheduled recurring expense of ₹${item.amount} due on ${item.next_generation_date}. Frequency: ${item.frequency}.`,
+                            content: `Scheduled recurring expense of ${currency.format(item.amount)} due on ${item.next_generation_date}. Frequency: ${item.frequency}.`,
                             reminder_date: item.next_generation_date
                         },
                         type: db.QueryTypes.INSERT

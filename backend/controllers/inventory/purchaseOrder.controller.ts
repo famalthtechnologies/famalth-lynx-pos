@@ -1,3 +1,4 @@
+import { loadCurrency } from '../../utils/currency';
 import { Request, Response } from 'express';
 const audit = require('../../services/audit.service');
 const { Op, Sequelize } = require('sequelize');
@@ -736,6 +737,7 @@ export const cancelPurchaseOrder = async (req: Request, res: Response) => {
 export const sendPoEmail = async (req: Request, res: Response) => {
     try {
         const outlet_id = (req as any).user?.outlet_id;
+        const currency = await loadCurrency((req as any).propertyDb, outlet_id);
         const { to_email, po_no, vendor_name, total_amount, items, pdf_base64, pdf_filename } = req.body;
 
         if (!to_email) {
@@ -767,9 +769,9 @@ export const sendPoEmail = async (req: Request, res: Response) => {
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd;">${i.item_name || i.itemName || 'Item'}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${i.qty}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">₹${Number(i.unit_rate || i.rate || 0).toFixed(2)}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${currency.format(Number(i.unit_rate || i.rate || 0))}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${i.tax || 0}%</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">₹${Number(i.total || 0).toFixed(2)}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${currency.format(Number(i.total || 0))}</td>
             </tr>
         `).join('');
 
@@ -792,7 +794,7 @@ export const sendPoEmail = async (req: Request, res: Response) => {
                         ${formattedItems}
                     </tbody>
                 </table>
-                <h3 style="margin-top: 20px;">Grand Total: ₹${Number(total_amount || 0).toFixed(2)}</h3>
+                <h3 style="margin-top: 20px;">Grand Total: ${currency.format(Number(total_amount || 0))}</h3>
                 <p style="margin-top: 30px; font-size: 12px; color: #777;">Sent via Store POS System</p>
             </div>
         `;
@@ -802,7 +804,7 @@ export const sendPoEmail = async (req: Request, res: Response) => {
             outlet_id,
             to: to_email,
             subject: `Purchase Order ${po_no || ''} - ${vendor_name || 'Store'}`,
-            text: `Purchase Order ${po_no} for ${vendor_name}. Total: ₹${Number(total_amount || 0).toFixed(2)}`,
+            text: `Purchase Order ${po_no} for ${vendor_name}. Total: ${currency.format(Number(total_amount || 0))}`,
             html: htmlContent,
             attachments
         });

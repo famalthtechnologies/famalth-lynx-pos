@@ -23,6 +23,7 @@ import '../../controllers/security/user_controller.dart';
 import '../auth/login_screen.dart';
 import '../auth/waiter_auth_screen.dart';
 import '../dashboard/retailer_console_screen.dart';
+import '../../core/currency/currency_service.dart';
 
 class CaptainDashboardScreen extends StatefulWidget {
   final int? initialTableId;
@@ -412,7 +413,7 @@ class _CaptainDashboardScreenState extends State<CaptainDashboardScreen>
                             ],
                           ),
                           Text(
-                            '₹ ${totalAmount.toStringAsFixed(2)}',
+                            '${CurrencyService.format(totalAmount)}',
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
                           ),
                         ],
@@ -3620,7 +3621,7 @@ class _CaptainDashboardScreenState extends State<CaptainDashboardScreen>
         if (modExtra <= 0 && modDetails.isNotEmpty) {
           for (final d in modDetails) {
             final str = d.toString().trim();
-            final priceMatch = RegExp(r'@(?:\s*[\$€₹£])?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
+            final priceMatch = RegExp(r'@(?:\s*(?:[\$€₹£]|' + RegExp.escape(CurrencyService.symbol) + r'))?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
             final qtyMatch = RegExp(r'(?:x|\(x)(\d+)').firstMatch(str);
             final mq = qtyMatch != null ? (int.tryParse(qtyMatch.group(1)!) ?? 1) : 1;
             if (priceMatch != null) {

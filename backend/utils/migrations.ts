@@ -5855,6 +5855,28 @@ COMMIT;
         ALTER TABLE hr_employees ADD COLUMN IF NOT EXISTS offer_letter_template_id INTEGER;
       `);
     }
+  },
+  {
+    version: 144,
+    description: 'Identify clinic therapy packages by source module',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE milk_subscriptions ADD COLUMN IF NOT EXISTS source_module VARCHAR(20);
+        UPDATE milk_subscriptions
+        SET source_module = CASE
+          WHEN subscription_type = 'MONTHLY_SERVICES'
+            AND service_unit_name = 'Sessions'
+            AND delivery_type = 'STORE'
+            AND daily_allowed_qty = 0
+            AND total_allowed_services > 0 THEN 'CLINIC'
+          ELSE 'RETAIL'
+        END
+        WHERE source_module IS NULL;
+        ALTER TABLE milk_subscriptions
+          ALTER COLUMN source_module SET DEFAULT 'RETAIL',
+          ALTER COLUMN source_module SET NOT NULL;
+      `);
+    }
   }
 ];
 

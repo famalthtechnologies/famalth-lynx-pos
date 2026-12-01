@@ -763,7 +763,7 @@ class _ClinicAcceptPayDialogState extends State<ClinicAcceptPayDialog> {
                         const SizedBox(height: 8),
                         Text(
                           isPackageSessionFree
-                              ? '✓ Session $_sessionNumber of $_totalSessions is covered under the patient package. Fee is €0.00.'
+                              ? '✓ Session $_sessionNumber of $_totalSessions is covered under the patient package. Fee is ${CurrencyService.format(0.00)}.'
                               : '⚠️ Session $_sessionNumber exceeds package quota ($_totalSessions free sessions). This visit will be billed standard.',
                           style: TextStyle(
                             fontSize: 11,

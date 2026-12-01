@@ -1048,7 +1048,7 @@ class _MobileGoodsReceivingSheetState extends State<MobileGoodsReceivingSheet> {
                             controller: _rateCtrl,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
-                              labelText: 'Cost Rate (₹) *',
+                              labelText: 'Cost Rate (${CurrencyService.code}) *',
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: borderSubtle)),

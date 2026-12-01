@@ -62,7 +62,7 @@ exports.getRequestReport = async (req: any, res: any) => {
                         {
                             model: req.propertyDb.models.item_master,
                             as: 'item_master',
-                            attributes: ['item_name', 'brand']
+                            attributes: ['item_name', 'brand', 'unit']
                         }
                     ]
                 }
@@ -84,6 +84,7 @@ exports.getRequestReport = async (req: any, res: any) => {
                 return {
                     item_name: i.item_master?.item_name || '',
                     brand: i.item_master?.brand || '',
+                    unit: i.item_master?.unit || '',
                     qty: Number(i.qty),
                     rate: Number(i.rate),
                     amount
@@ -93,6 +94,7 @@ exports.getRequestReport = async (req: any, res: any) => {
             return {
                 id: h.id,
                 request_no: h.request_no,
+                open_request_no: h.open_request_no,
                 request_date: h.request_date,
                 department: h.department,
                 status: h.status,

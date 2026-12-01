@@ -1,11 +1,12 @@
 "use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getCartRecommendations = getCartRecommendations;
+exports.getCustomerInsights = getCustomerInsights;
+const currency_1 = require("../utils/currency");
 /**
  * LYNX GROW - Recommendation & Customer Intelligence Service
  * Handles basket analysis, cross-sell/upsell recommendations, and customer buying insights.
  */
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.getCartRecommendations = getCartRecommendations;
-exports.getCustomerInsights = getCustomerInsights;
 async function getCartRecommendations(propertyDb, outletId = 0, itemIds = [], itemCodes = []) {
     if (!propertyDb)
         return [];
@@ -161,7 +162,8 @@ async function getCustomerInsights(propertyDb, outletId = 0, customerId = null, 
             replacements: { saleIds: saleIds.length > 0 ? saleIds : [-1] },
             type: propertyDb.QueryTypes.SELECT
         });
-        let suggestedOffer = 'Standard Loyalty Perk: Earn 1 Point per ₹100 spent';
+        const currency = await (0, currency_1.loadCurrency)(propertyDb, outletId);
+        let suggestedOffer = `Standard Loyalty Perk: Earn 1 Point per ${currency.format(100)} spent`;
         if (churnRisk === 'HIGH') {
             suggestedOffer = 'Re-engagement Special: 10% Off to welcome customer back!';
         }

@@ -1,3 +1,4 @@
+import '../../core/currency/currency_service.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
@@ -191,7 +192,7 @@ class _RunningOrdersScreenState extends State<RunningOrdersScreen> with SingleTi
         if (modExtra <= 0 && modDetails.isNotEmpty) {
           for (final d in modDetails) {
             final str = d.toString().trim();
-            final priceMatch = RegExp(r'@(?:\s*[\$€₹£])?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
+            final priceMatch = RegExp(r'@(?:\s*(?:[\$€₹£]|' + RegExp.escape(CurrencyService.symbol) + r'))?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
             final qtyMatch = RegExp(r'(?:x|\(x)(\d+)').firstMatch(str);
             final mq = qtyMatch != null ? (int.tryParse(qtyMatch.group(1)!) ?? 1) : 1;
             if (priceMatch != null) {

@@ -232,7 +232,9 @@ class _StockRequestScreenState extends State<StockRequestScreen> {
             .toList()
       };
 
-      await ctrl.createRequest(payload);
+      final savedRequestNo = await ctrl.createRequest(payload);
+      if (!mounted) return;
+      if (savedRequestNo != null) _requestNo.text = savedRequestNo;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Material Requisition Saved Successfully')),

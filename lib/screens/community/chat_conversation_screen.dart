@@ -1866,9 +1866,10 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                                                 controller: editCtrl,
                                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                                 autofocus: true,
-                                                decoration: const InputDecoration(
+                                                decoration: InputDecoration(
                                                   labelText: 'Custom Unit Rate (Tax Exclusive)',
-                                                  prefixText: '₹ ',
+                                                  prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                                                  suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                                                   border: OutlineInputBorder(),
                                                 ),
                                               ),

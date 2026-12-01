@@ -1,7 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.settlePatientCredit = exports.getPatientCreditStatus = exports.saveClinicalTestMaster = exports.getClinicalTestsMaster = exports.getClinicPatientHistory = exports.getPublicPatientSubscriptions = exports.getClinicSubscriptionLedger = exports.consumeClinicSubscriptionSession = exports.createClinicSubscription = exports.getClinicSubscriptions = exports.getClinicOperatingStatusPublic = exports.toggleClinicClosedToday = exports.getClinicOperatingStatus = exports.cancelAppointmentPublic = exports.getPatientHistoryPublic = exports.bookAppointmentPublic = exports.getPublicDoctors = exports.getPublicSpecialities = exports.getPublicDoctorCities = exports.verifyPatientEmailOtp = exports.requestPatientEmailOtp = exports.getClinicAnalytics = exports.acceptAndPayAppointment = exports.deleteClinicDoctor = exports.updateClinicDoctor = exports.createClinicDoctor = exports.getClinicDoctors = exports.completeAppointmentBilling = exports.getAvailableMedicines = exports.sendToBillingDraft = exports.savePrescription = exports.updateAppointmentStatus = exports.createAppointment = exports.getAppointments = void 0;
+const currency_1 = require("../../utils/currency");
 const sequelize_1 = require("sequelize");
+const CLINIC_SUBSCRIPTION_SOURCE = 'CLINIC';
 const getAppointments = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
@@ -151,6 +153,7 @@ const getAppointments = async (req, res) => {
                         where: {
                             outlet_id,
                             customer_phone: phone,
+                            source_module: CLINIC_SUBSCRIPTION_SOURCE,
                             status: 'ACTIVE'
                         },
                         order: [['id', 'DESC']]
@@ -406,6 +409,7 @@ exports.createAppointment = createAppointment;
 const updateAppointmentStatus = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id);
         const { id } = req.params;
         const { status, doctor_name, cancellation_reason, refund_amount, refund_mode, refund_fee } = req.body;
         const appointment = await req.propertyDb.models.clinic_appointments.findOne({
@@ -508,6 +512,7 @@ const updateAppointmentStatus = async (req, res) => {
                         where: {
                             outlet_id,
                             customer_phone: appointment.patient_phone,
+                            source_module: CLINIC_SUBSCRIPTION_SOURCE,
                             status: 'ACTIVE'
                         },
                         order: [['id', 'DESC']]
@@ -542,7 +547,7 @@ const updateAppointmentStatus = async (req, res) => {
                                 payment_method: 'PACKAGE',
                                 amount_in: 0,
                                 amount_out: perSessionRate,
-                                notes: `Doctor Attended • Therapy Session #${consumed} of ${totalAllowed} Consumed: ${sub.item_name} (Debited: €${perSessionRate.toFixed(2)})`
+                                notes: `Doctor Attended • Therapy Session #${consumed} of ${totalAllowed} Consumed: ${sub.item_name} (Debited: ${currency.format(perSessionRate)})`
                             });
                             if (req.propertyDb.models.customer_advances) {
                                 const adv = await req.propertyDb.models.customer_advances.findOne({
@@ -583,7 +588,7 @@ const updateAppointmentStatus = async (req, res) => {
         return res.json({
             success: true,
             message: status === 'CANCELLED'
-                ? `Appointment cancelled successfully${updates.refund_amount > 0 ? ` (Refunded €${Number(updates.refund_amount).toFixed(2)})` : ''}`
+                ? `Appointment cancelled successfully${updates.refund_amount > 0 ? ` (Refunded ${currency.format(Number(updates.refund_amount))})` : ''}`
                 : `Appointment marked as ${status}`,
             data: appointment
         });
@@ -1418,7 +1423,7 @@ const getClinicAnalytics = async (req, res) => {
         let totalSubscriptionRevenue = 0;
         try {
             if (req.propertyDb.models.milk_subscriptions) {
-                const subWhere = { outlet_id };
+                const subWhere = { outlet_id, source_module: CLINIC_SUBSCRIPTION_SOURCE };
                 if (from_date && to_date) {
                     subWhere.created_at = { [sequelize_1.Op.between]: [from_date + ' 00:00:00', to_date + ' 23:59:59'] };
                 }
@@ -1735,6 +1740,7 @@ const getPublicDoctors = async (req, res) => {
         for (const d of activeDoctorUsers) {
             const clinic = clinicByOutlet.get(d.outlet_id) || {};
             const st = settingsByOutlet.get(d.outlet_id);
+            const currency = (0, currency_1.currencyFromSettings)(st);
             const isGatewayEnabled = Boolean(st?.enable_payment_gateway);
             const docCity = d.doctor_city || clinic.city || 'Dehradun';
             // Filter by city if selected
@@ -1757,9 +1763,9 @@ const getPublicDoctors = async (req, res) => {
                     consultation_fee: Number(docItem.consultation_fee || 0),
                     phone: docItem.phone_no || docItem.mobile || '',
                     whatsapp: docItem.whatsapp_no || '',
-                    currency: st?.base_currency_symbol || '₹',
-                    currency_symbol: st?.base_currency_symbol || '₹',
-                    currency_code: st?.base_currency_code || 'INR',
+                    currency: currency.symbol,
+                    currency_symbol: currency.symbol,
+                    currency_code: currency.code, currency_symbol_position: currency.position, currency_decimals: currency.decimals,
                     available_days: days,
                     start_time: itemOpts.start_time || '09:00 AM',
                     end_time: itemOpts.end_time || '06:00 PM',
@@ -1781,9 +1787,9 @@ const getPublicDoctors = async (req, res) => {
                 registration_no: d.registration_no || '',
                 experience_years: d.experience_years || 8,
                 consultation_fee: Number(d.consultation_fee || 0),
-                currency: st?.base_currency_symbol || '₹',
-                currency_symbol: st?.base_currency_symbol || '₹',
-                currency_code: st?.base_currency_code || 'INR',
+                currency: currency.symbol,
+                currency_symbol: currency.symbol,
+                currency_code: currency.code, currency_symbol_position: currency.position, currency_decimals: currency.decimals,
                 is_verified_badge: true,
                 rating: 0, rating_count: 0,
                 doctor_bio: 'Specialist in ' + (d.speciality || 'general clinical medicine') + ' with dedicated patient care.',
@@ -2331,7 +2337,7 @@ const getClinicSubscriptions = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
         const { search, status, customer_phone } = req.query;
-        const where = { outlet_id };
+        const where = { outlet_id, source_module: CLINIC_SUBSCRIPTION_SOURCE };
         if (status && status !== 'ALL') {
             where.status = status;
         }
@@ -2428,6 +2434,7 @@ const createClinicSubscription = async (req, res) => {
             start_date: validStart,
             end_date: validEnd,
             subscription_type: 'MONTHLY_SERVICES',
+            source_module: CLINIC_SUBSCRIPTION_SOURCE,
             total_allowed_services: allowed,
             bonus_qty: bonus,
             services_consumed: 0,
@@ -2541,6 +2548,7 @@ const createClinicSubscription = async (req, res) => {
 };
 exports.createClinicSubscription = createClinicSubscription;
 const consumeClinicSubscriptionSession = async (req, res) => {
+    const currency = await (0, currency_1.loadCurrency)(req.propertyDb, req.user?.outlet_id);
     const t = await req.propertyDb.transaction();
     try {
         const outlet_id = req.user.outlet_id;
@@ -2548,7 +2556,7 @@ const consumeClinicSubscriptionSession = async (req, res) => {
         const { id } = req.params;
         const { appointment_id, notes, fee, payment_mode } = req.body;
         const sub = await req.propertyDb.models.milk_subscriptions.findOne({
-            where: { id, outlet_id },
+            where: { id, outlet_id, source_module: CLINIC_SUBSCRIPTION_SOURCE },
             transaction: t
         });
         if (!sub) {
@@ -2609,7 +2617,7 @@ const consumeClinicSubscriptionSession = async (req, res) => {
                 payment_method: 'PACKAGE',
                 amount_in: 0,
                 amount_out: perSessionRate,
-                notes: `Therapy Session #${consumed} of ${totalAllowed} Consumed: ${sub.item_name} (Debited: €${perSessionRate.toFixed(2)})`,
+                notes: `Therapy Session #${consumed} of ${totalAllowed} Consumed: ${sub.item_name} (Debited: ${currency.format(perSessionRate)})`,
                 created_by: user_id,
                 transaction: t
             });
@@ -2694,7 +2702,7 @@ const getClinicSubscriptionLedger = async (req, res) => {
         const outlet_id = req.user.outlet_id;
         const { id } = req.params;
         const sub = await req.propertyDb.models.milk_subscriptions.findOne({
-            where: { id, outlet_id }
+            where: { id, outlet_id, source_module: CLINIC_SUBSCRIPTION_SOURCE }
         });
         if (!sub) {
             return res.status(404).json({ success: false, message: 'Subscription not found' });
@@ -2760,20 +2768,7 @@ const getPublicPatientSubscriptions = async (req, res) => {
         if (!phone && !email) {
             return res.status(400).json({ success: false, message: 'Patient phone or email is required' });
         }
-        const where = {
-            [sequelize_1.Op.and]: [
-                {
-                    [sequelize_1.Op.or]: [
-                        { subscription_type: 'MONTHLY_SERVICES' },
-                        { service_unit_name: 'Sessions' },
-                        { delivery_type: 'STORE' }
-                    ]
-                },
-                {
-                    delivery_type: { [sequelize_1.Op.ne]: 'DELIVERY' }
-                }
-            ]
-        };
+        const where = { source_module: CLINIC_SUBSCRIPTION_SOURCE };
         if (phone)
             where.customer_phone = phone.trim();
         else if (email)
@@ -2784,11 +2779,6 @@ const getPublicPatientSubscriptions = async (req, res) => {
         });
         const data = [];
         for (const s of subs) {
-            const nameLower = (s.item_name || '').toLowerCase();
-            // Filter out retail grocery/milk items from clinic history
-            if (nameLower.includes('milk') || nameLower.includes('rice') || nameLower.includes('backpack') || nameLower.includes('oil') || nameLower.includes('ghee')) {
-                continue;
-            }
             const consumptions = await req.propertyDb.models.milk_subscription_consumptions.findAll({
                 where: { subscription_id: s.id },
                 order: [['txn_date', 'ASC']]

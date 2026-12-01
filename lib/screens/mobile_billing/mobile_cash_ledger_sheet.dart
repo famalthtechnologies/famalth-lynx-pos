@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
+import '../../core/currency/currency_service.dart';
 
 class MobileCashLedgerSheet extends StatefulWidget {
   final int initialTab; // 0: Ledger, 1: Expenses
@@ -411,9 +412,10 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                     controller: amountCtrl,
                     keyboardType: TextInputType.number,
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFDC2626)),
-                    decoration: const InputDecoration(
-                      labelText: 'Expense Amount (₹) *',
-                      prefixText: '₹ ',
+                    decoration: InputDecoration(
+                      labelText: 'Expense Amount (${CurrencyService.code}) *',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -626,7 +628,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                 Navigator.pop(modalCtx);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('Expense of ₹${amt.toStringAsFixed(2)} recorded successfully!'),
+                                    content: Text('Expense of ${CurrencyService.format(amt)} recorded successfully!'),
                                     backgroundColor: const Color(0xFF059669),
                                   ),
                                 );
@@ -790,12 +792,12 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Opening Balance: ₹${_openingBalance.toStringAsFixed(2)}',
+                  Text('Opening Balance: ${CurrencyService.format(_openingBalance)}',
                       style: const TextStyle(color: textMuted, fontSize: 12, fontWeight: FontWeight.w600)),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
-                    child: Text('Closing: ₹${_closingBalance.toStringAsFixed(2)}',
+                    child: Text('Closing: ${CurrencyService.format(_closingBalance)}',
                         style: const TextStyle(color: Color(0xFF2563EB), fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
                 ],
@@ -808,7 +810,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Cash In (+)', style: TextStyle(color: textMuted, fontSize: 11)),
-                        Text('₹${_totalCash.toStringAsFixed(2)}',
+                        Text('${CurrencyService.format(_totalCash)}',
                             style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold, fontSize: 15)),
                       ],
                     ),
@@ -818,7 +820,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Bank / UPI In (+)', style: TextStyle(color: textMuted, fontSize: 11)),
-                        Text('₹${_totalBank.toStringAsFixed(2)}',
+                        Text('${CurrencyService.format(_totalBank)}',
                             style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold, fontSize: 15)),
                       ],
                     ),
@@ -828,7 +830,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Total Out (-)', style: TextStyle(color: textMuted, fontSize: 11)),
-                        Text('₹${_totalOut.toStringAsFixed(2)}',
+                        Text('${CurrencyService.format(_totalOut)}',
                             style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold, fontSize: 15)),
                       ],
                     ),
@@ -842,7 +844,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(4)),
-                      child: Text('GST Collected: ₹${_totalGst.toStringAsFixed(2)}',
+                      child: Text('GST Collected: ${CurrencyService.format(_totalGst)}',
                           style: const TextStyle(color: Color(0xFF475569), fontSize: 11, fontWeight: FontWeight.bold)),
                     ),
                   ],
@@ -994,7 +996,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                                 color: const Color(0xFFF1F5F9),
                                                 borderRadius: BorderRadius.circular(4),
                                               ),
-                                              child: Text('GST: ₹${taxAmt.toStringAsFixed(0)}',
+                                              child: Text('GST: ${CurrencyService.format(taxAmt)}',
                                                   style: const TextStyle(color: Color(0xFF64748B), fontSize: 9, fontWeight: FontWeight.bold)),
                                             ),
                                           ],
@@ -1028,7 +1030,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
                                           Text(
-                                            '₹${dueAmt.toStringAsFixed(2)}',
+                                            '${CurrencyService.format(dueAmt)}',
                                             style: const TextStyle(
                                               color: Color(0xFFB45309),
                                               fontSize: 14,
@@ -1052,7 +1054,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
                                       Text(
-                                        '-₹${debitAmt.toStringAsFixed(2)}',
+                                        '-${CurrencyService.format(debitAmt)}',
                                         style: const TextStyle(
                                           color: Color(0xFFDC2626),
                                           fontSize: 14,
@@ -1061,7 +1063,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                       ),
                                       if (balance > 0.009)
                                         Text(
-                                          'Bal: ₹${balance.toStringAsFixed(2)}',
+                                          'Bal: ${CurrencyService.format(balance)}',
                                           style: const TextStyle(
                                             color: Color(0xFF64748B),
                                             fontSize: 10,
@@ -1074,7 +1076,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
                                       Text(
-                                        '+₹${creditAmt.toStringAsFixed(2)}',
+                                        '+${CurrencyService.format(creditAmt)}',
                                         style: const TextStyle(
                                           color: Color(0xFF059669),
                                           fontSize: 14,
@@ -1083,7 +1085,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                       ),
                                       if (balance > 0.009)
                                         Text(
-                                          'Bal: ₹${balance.toStringAsFixed(2)}',
+                                          'Bal: ${CurrencyService.format(balance)}',
                                           style: const TextStyle(
                                             color: Color(0xFF64748B),
                                             fontSize: 10,
@@ -1123,7 +1125,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                 children: [
                   const Text('Total Outflow / Expenses', style: TextStyle(color: textMuted, fontSize: 12)),
                   const SizedBox(height: 2),
-                  Text('₹${_totalExpenseAmount.toStringAsFixed(2)}',
+                  Text('${CurrencyService.format(_totalExpenseAmount)}',
                       style: const TextStyle(color: Color(0xFFDC2626), fontSize: 20, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -1241,7 +1243,7 @@ class _MobileCashLedgerSheetState extends State<MobileCashLedgerSheet> with Sing
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  '-₹${amt.toStringAsFixed(2)}',
+                                  '-${CurrencyService.format(amt)}',
                                   style: const TextStyle(color: Color(0xFFDC2626), fontSize: 14, fontWeight: FontWeight.bold),
                                 ),
                               ],

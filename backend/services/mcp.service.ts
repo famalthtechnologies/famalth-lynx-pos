@@ -1,3 +1,4 @@
+import { loadCurrency } from '../utils/currency';
 /**
  * FAMALTH LYNX - Model Context Protocol (MCP) & AI Gateway Service
  * 
@@ -345,6 +346,7 @@ export async function toolAnalyzeSales(db: any, outletContext: any = 1, args: an
     }
 
     const outletFilter = `AND outlet_id IN (${effectiveOutletIds.join(',')})`;
+    const currency = await loadCurrency(rawDb, effectiveOutletIds.length === 1 ? effectiveOutletIds[0] : scope.primaryOutletId);
 
     let dateCondition = `sale_date >= CURRENT_DATE`;
     let periodName = "Today";
@@ -452,20 +454,20 @@ export async function toolAnalyzeSales(db: any, outletContext: any = 1, args: an
         : `Linked Cluster [${effectiveOutletIds.map(id => `#${id}`).join(', ')}]`;
 
     const topItemSummary = topItems.length > 0
-        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ₹${i.revenue.toFixed(2)})`).join('\n')
+        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ${currency.format(i.revenue)})`).join('\n')
         : 'No line item details recorded for this period.';
 
     const paymentSummary = paymentBreakdown.length > 0
-        ? paymentBreakdown.map(p => `• ${p.mode}: ₹${p.amount.toFixed(2)} (${p.percent}%, ${p.count} bills)`).join('\n')
+        ? paymentBreakdown.map(p => `• ${p.mode}: ${currency.format(p.amount)} (${p.percent}%, ${p.count} bills)`).join('\n')
         : 'No payments recorded.';
 
     const narrative = `📊 SALES REPORT [${periodName.toUpperCase()} - ${scopeLabel}]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-• Total Revenue: ₹${totalRevenue.toFixed(2)}
+• Total Revenue: ${currency.format(totalRevenue)}
 • Total Orders: ${totalOrders}
-• Average Bill Value: ₹${avgOrderValue.toFixed(2)}
+• Average Bill Value: ${currency.format(avgOrderValue)}
 • Total Units Sold: ${totalUnits}
-• Total Discounts Given: ₹${totalDiscounts.toFixed(2)}
+• Total Discounts Given: ${currency.format(totalDiscounts)}
 • Scoped Outlets: ${scopeLabel}
 
 💳 PAYMENT BREAKDOWN:
@@ -684,8 +686,9 @@ export async function toolCreateOrderBill(db: any, outletContext: any = 1, args:
     }
 
     // Format clean ASCII receipt
+    const currency = await loadCurrency(rawDb, targetOutlet);
     const itemsTable = processedItems.map(it => {
-        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ₹${it.unitPrice.toFixed(2).padStart(7)} = ₹${it.lineTotal.toFixed(2).padStart(8)}`;
+        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ${currency.format(it.unitPrice)} = ${currency.format(it.lineTotal)}`;
     }).join('\n');
 
     const formattedReceipt = `🧾 ══════════════════════════════════════════
@@ -703,10 +706,10 @@ ITEM DESCRIPTION     QTY     RATE     TOTAL
 ──────────────────────────────────────────
 ${itemsTable}
 ──────────────────────────────────────────
-Subtotal (${totalQty} items)        : ₹${grossSubTotal.toFixed(2)}
-Discount Applied           : ₹${discountAmount.toFixed(2)}
+Subtotal (${totalQty} items)        : ${currency.format(grossSubTotal)}
+Discount Applied           : ${currency.format(discountAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GRAND TOTAL (NET PAYABLE)  : ₹${netAmount.toFixed(2)}
+GRAND TOTAL (NET PAYABLE)  : ${currency.format(netAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Notes: ${notes}
    Thank you for your business! Have a great day!
@@ -758,6 +761,7 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
     }
 
     let whereClause = `is_active = TRUE AND outlet_id IN (${targetIds.join(',')})`;
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
     const binds: any[] = [];
 
     if (filter === 'low_stock') {
@@ -828,10 +832,10 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
 • Total Active Catalog SKUs: ${totalItems}
 • Low Stock Alert (<= ${threshold} units): ${lowStockCount} items
 • Out of Stock (0 stock): ${outOfStockCount} items
-• Total Inventory Value: ₹${totalValuation.toFixed(2)}
+• Total Inventory Value: ${currency.format(totalValuation)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Showing ${mappedItems.length} items (Filter: ${filter}):
-${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ₹${i.sellingPrice}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
+${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ${currency.format(i.sellingPrice)}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
 
     return {
         scopedOutlets: targetIds,
@@ -904,8 +908,9 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
         availableStock: Number(r.opening_balance || 0)
     }));
 
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
     const textOutput = results.length > 0
-        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ₹${r.sellingPrice.toFixed(2)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
+        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ${currency.format(r.sellingPrice)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
         : `No products found matching '${query}' in authorized outlets [${targetIds.join(', ')}].`;
 
     return {

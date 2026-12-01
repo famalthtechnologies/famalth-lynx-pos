@@ -590,12 +590,12 @@ class _CreditAnalysisScreenState extends State<CreditAnalysisScreen> {
                                     scrollDirection: Axis.horizontal,
                                     child: DataTable(
                                       headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                                      columns: const [
+                                      columns: [
                                         DataColumn(label: Text('Customer Name')),
                                         DataColumn(label: Text('Phone Number')),
-                                        DataColumn(label: Text('Outstanding (INR)')),
-                                        DataColumn(label: Text('Advance (INR)')),
-                                        DataColumn(label: Text('Net Balance (INR)')),
+                                        DataColumn(label: Text('Outstanding (${CurrencyService.code})')),
+                                        DataColumn(label: Text('Advance (${CurrencyService.code})')),
+                                        DataColumn(label: Text('Net Balance (${CurrencyService.code})')),
                                       ],
                                       rows: [
                                         ...customers.map((row) {

@@ -120,6 +120,18 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
   bool _enablePaymentGateway = false;
   String _paymentGatewayProvider = 'SANDBOX';
   String _paymentGatewayApiKey = '';
+  String? _currencySymbol;
+  String? _currencyPosition;
+  int? _currencyDecimals;
+
+  String _formatCurrency(dynamic amount, [int? decimals]) =>
+      CurrencyService.formatFor(
+        amount,
+        symbol: _currencySymbol,
+        position: _currencyPosition,
+        decimals: decimals ?? _currencyDecimals,
+      );
+
   String _merchantUpiId = '';
   List<dynamic> _subscriptions = [];
   bool _isSubscriptionsLoading = false;
@@ -438,6 +450,9 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
           _enablePaymentGateway = data['enable_payment_gateway'] ?? false;
           _paymentGatewayProvider = data['payment_gateway_provider'] ?? 'SANDBOX';
           _paymentGatewayApiKey = data['payment_gateway_api_key'] ?? '';
+          _currencySymbol = data['currency_symbol']?.toString();
+          _currencyPosition = data['currency_symbol_position']?.toString();
+          _currencyDecimals = int.tryParse('${data['currency_decimals']}');
           _merchantUpiId = data['merchant_upi_id'] ?? '';
         });
       }
@@ -895,7 +910,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      CurrencyService.format(amount),
+                      _formatCurrency(amount),
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                         color: theme.colorScheme.onSurface,
@@ -1128,7 +1143,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      CurrencyService.format(amount),
+                      _formatCurrency(amount),
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                         color: theme.colorScheme.onSurface,
@@ -2212,7 +2227,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           subtitle: Text(
-                              'Rate: ${CurrencyService.format(double.tryParse(itemMap['rate']?.toString() ?? '0') ?? 0.0)} • Total: ${CurrencyService.format(double.tryParse(itemMap['amount']?.toString() ?? '0') ?? 0.0)}'),
+                              'Rate: ${_formatCurrency(double.tryParse(itemMap['rate']?.toString() ?? '0') ?? 0.0)} • Total: ${_formatCurrency(double.tryParse(itemMap['amount']?.toString() ?? '0') ?? 0.0)}'),
                           value: isChecked,
                           onChanged: (val) {
                             setDialogState(() {
@@ -2669,13 +2684,13 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     const SizedBox(height: 3),
                     if (isStillValid)
                       Text(
-                        'You save ${CurrencyService.format(disc)}',
+                        'You save ${_formatCurrency(disc)}',
                         style: TextStyle(
                             color: Colors.green.shade700, fontSize: 12),
                       )
                     else
                       Text(
-                        'Add ${CurrencyService.format(minPurchase - subTotal)} more to unlock this offer',
+                        'Add ${_formatCurrency(minPurchase - subTotal)} more to unlock this offer',
                         style:
                             const TextStyle(color: Colors.orange, fontSize: 12),
                       ),
@@ -2749,18 +2764,18 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             // Build human-readable offer description
             String offerText;
             if (discountType == 'FLAT') {
-              offerText = '${CurrencyService.format(discountVal)} OFF';
+              offerText = '${_formatCurrency(discountVal)} OFF';
             } else {
               offerText = '${discountVal.toStringAsFixed(0)}% OFF';
               if (maxDiscount > 0) {
-                offerText += ' (max ${CurrencyService.format(maxDiscount)})';
+                offerText += ' (max ${_formatCurrency(maxDiscount)})';
               }
             }
 
             String conditionText = '';
             if (minPurchase > 0) {
               conditionText =
-                  'on orders above ${CurrencyService.format(minPurchase)}';
+                  'on orders above ${_formatCurrency(minPurchase)}';
             }
 
             return Padding(
@@ -2771,7 +2786,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Add ${CurrencyService.format(minPurchase - subTotal)} more to use this coupon.',
+                          'Add ${_formatCurrency(minPurchase - subTotal)} more to use this coupon.',
                         ),
                         backgroundColor: Colors.orange.shade700,
                       ),
@@ -2869,7 +2884,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                               ),
                             if (!meetsMinPurchase && minPurchase > 0)
                               Text(
-                                'Add ${CurrencyService.format(minPurchase - subTotal)} more',
+                                'Add ${_formatCurrency(minPurchase - subTotal)} more',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: Colors.orange,
@@ -3301,7 +3316,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('Sub-total (Incl. $taxName)'),
-              Text(CurrencyService.format(displaySubTotal)),
+              Text(_formatCurrency(displaySubTotal)),
             ],
           ),
           if (displayCouponDiscount > 0)
@@ -3311,7 +3326,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 Text('Coupon Discount (${_appliedCoupon!['code']})',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
-                Text('-${CurrencyService.format(displayCouponDiscount)}',
+                Text('-${_formatCurrency(displayCouponDiscount)}',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
               ],
@@ -3323,7 +3338,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 const Text('Subscription Discount',
                     style: TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
-                Text('-${CurrencyService.format(displaySubscriptionDiscount)}',
+                Text('-${_formatCurrency(displaySubscriptionDiscount)}',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
               ],
@@ -3334,7 +3349,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               Text('Net Amount (Incl. $taxName)',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
-                CurrencyService.format(displaySubTotal - displayCouponDiscount - displaySubscriptionDiscount),
+                _formatCurrency(displaySubTotal - displayCouponDiscount - displaySubscriptionDiscount),
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ],
@@ -3344,7 +3359,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text('Delivery Charge'),
-                Text(CurrencyService.format(delivery)),
+                Text(_formatCurrency(delivery)),
               ],
             ),
             if (deliveryGst > 0)
@@ -3352,7 +3367,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('  • Delivery $taxName'),
-                  Text(CurrencyService.format(deliveryGst),
+                  Text(_formatCurrency(deliveryGst),
                       style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 ],
               ),
@@ -3362,7 +3377,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(cc['name']),
-                Text(CurrencyService.format(cc['amount'] ?? 0)),
+                Text(_formatCurrency(cc['amount'] ?? 0)),
               ],
             ),
             if (cc['gst_amount'] > 0)
@@ -3370,7 +3385,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('  • ${cc['name']} $taxName'),
-                  Text(CurrencyService.format(cc['gst_amount'] ?? 0),
+                  Text(_formatCurrency(cc['gst_amount'] ?? 0),
                       style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 ],
               ),
@@ -3379,7 +3394,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('Taxable Value (Items)'),
-              Text(CurrencyService.format(subTotal - couponDiscount - subscriptionDiscount)),
+              Text(_formatCurrency(subTotal - couponDiscount - subscriptionDiscount)),
             ],
           ),
           if (groupedItemTaxes.isNotEmpty) ...[
@@ -3388,7 +3403,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(t.label),
-                  Text(CurrencyService.format(t.taxAmount)),
+                  Text(_formatCurrency(t.taxAmount)),
                 ],
               ),
           ] else ...[
@@ -3396,7 +3411,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('$taxName (Items)'),
-                Text(CurrencyService.format(tax)),
+                Text(_formatCurrency(tax)),
               ],
             ),
           ],
@@ -3405,7 +3420,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('Sub-total'),
-              Text(CurrencyService.format(subTotal)),
+              Text(_formatCurrency(subTotal)),
             ],
           ),
           if (couponDiscount > 0)
@@ -3415,7 +3430,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 Text('Coupon Discount (${_appliedCoupon!['code']})',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
-                Text('-${CurrencyService.format(couponDiscount)}',
+                Text('-${_formatCurrency(couponDiscount)}',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
               ],
@@ -3427,7 +3442,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 const Text('Subscription Discount',
                     style: TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
-                Text('-${CurrencyService.format(subscriptionDiscount)}',
+                Text('-${_formatCurrency(subscriptionDiscount)}',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
               ],
@@ -3436,7 +3451,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('Taxable Value (Items)'),
-              Text(CurrencyService.format(subTotal - couponDiscount - subscriptionDiscount)),
+              Text(_formatCurrency(subTotal - couponDiscount - subscriptionDiscount)),
             ],
           ),
           if (groupedItemTaxes.isNotEmpty) ...[
@@ -3445,7 +3460,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(t.label),
-                  Text(CurrencyService.format(t.taxAmount)),
+                  Text(_formatCurrency(t.taxAmount)),
                 ],
               ),
           ] else ...[
@@ -3453,7 +3468,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('$taxName (Items)'),
-                Text(CurrencyService.format(tax)),
+                Text(_formatCurrency(tax)),
               ],
             ),
           ],
@@ -3462,7 +3477,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text('Delivery Charge'),
-                Text(CurrencyService.format(delivery)),
+                Text(_formatCurrency(delivery)),
               ],
             ),
             if (deliveryGst > 0)
@@ -3470,7 +3485,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('  • Delivery $taxName'),
-                  Text(CurrencyService.format(deliveryGst),
+                  Text(_formatCurrency(deliveryGst),
                       style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 ],
               ),
@@ -3480,7 +3495,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(cc['name']),
-                Text(CurrencyService.format(cc['amount'] ?? 0)),
+                Text(_formatCurrency(cc['amount'] ?? 0)),
               ],
             ),
             if (cc['gst_amount'] > 0)
@@ -3488,7 +3503,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('  • ${cc['name']} $taxName'),
-                  Text(CurrencyService.format(cc['gst_amount'] ?? 0),
+                  Text(_formatCurrency(cc['gst_amount'] ?? 0),
                       style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 ],
               ),
@@ -3500,7 +3515,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 const Text('Subscription Tax Adjustment',
                     style: TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
-                Text('-${CurrencyService.format(subscriptionTaxDiscount)}',
+                Text('-${_formatCurrency(subscriptionTaxDiscount)}',
                     style: const TextStyle(
                         color: Colors.green, fontWeight: FontWeight.bold)),
               ],
@@ -3515,7 +3530,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             Text(
-              CurrencyService.format(netTotal),
+              _formatCurrency(netTotal),
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 16,
@@ -3584,7 +3599,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                   Text(
                       'Delivery Address: ${_activeOrder!['customer_address']}'),
                   Text(
-                      'Net Amount: ${CurrencyService.format(double.tryParse(_activeOrder!['net_amount']?.toString() ?? '0') ?? 0.0)}'),
+                      'Net Amount: ${_formatCurrency(double.tryParse(_activeOrder!['net_amount']?.toString() ?? '0') ?? 0.0)}'),
                   Text('Payment Status: ${_activeOrder!['payment_status']}'),
                   const SizedBox(height: 20),
                   const Text('Live Delivery Progress',
@@ -4560,7 +4575,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                     children: [
                                                       if (hasPromo) ...[
                                                         Text(
-                                                          CurrencyService.format(displayOriginal!, displayOriginal % 1 == 0 ? 0 : 2),
+                                                          _formatCurrency(displayOriginal!, displayOriginal % 1 == 0 ? 0 : 2),
                                                           style: TextStyle(
                                                             color: Colors.grey.shade500,
                                                             decoration: TextDecoration.lineThrough,
@@ -4571,8 +4586,8 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                         const SizedBox(width: 4),
                                                         Text(
                                                           hasVariants
-                                                              ? '${CurrencyService.format(displaySelling, displaySelling % 1 == 0 ? 0 : 2)}+'
-                                                              : CurrencyService.format(displaySelling, displaySelling % 1 == 0 ? 0 : 2),
+                                                              ? '${_formatCurrency(displaySelling, displaySelling % 1 == 0 ? 0 : 2)}+'
+                                                              : _formatCurrency(displaySelling, displaySelling % 1 == 0 ? 0 : 2),
                                                           style: const TextStyle(
                                                             color: Color(0xFFD97706),
                                                             fontWeight: FontWeight.w900,
@@ -4582,8 +4597,8 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                       ] else ...[
                                                         Text(
                                                           hasVariants
-                                                              ? '${CurrencyService.format(displaySelling, displaySelling % 1 == 0 ? 0 : 2)}+'
-                                                              : CurrencyService.format(displaySelling, displaySelling % 1 == 0 ? 0 : 2),
+                                                              ? '${_formatCurrency(displaySelling, displaySelling % 1 == 0 ? 0 : 2)}+'
+                                                              : _formatCurrency(displaySelling, displaySelling % 1 == 0 ? 0 : 2),
                                                           style: TextStyle(
                                                             color: theme.colorScheme.primary,
                                                             fontWeight: FontWeight.bold,
@@ -4738,7 +4753,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              'Subscription Covered: max ${remainingQty.toStringAsFixed(0)} daily at ${CurrencyService.format(0)}',
+                              'Subscription Covered: max ${remainingQty.toStringAsFixed(0)} daily at ${_formatCurrency(0)}',
                               style: const TextStyle(
                                 color: Colors.green,
                                 fontSize: 10,
@@ -4749,7 +4764,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                       ],
                     ),
                     subtitle: Text(
-                        '${CurrencyService.format(price)} x ${qty.toStringAsFixed(0)}'),
+                        '${_formatCurrency(price)} x ${qty.toStringAsFixed(0)}'),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -5082,7 +5097,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                       style:
                           TextStyle(color: detailColor, fontSize: 12)),
                   Text(
-                      '• Refunded Amount: ${CurrencyService.format(paidAmt)} (Pending: ${CurrencyService.format(remainingPending)})',
+                      '• Refunded Amount: ${_formatCurrency(paidAmt)} (Pending: ${_formatCurrency(remainingPending)})',
                       style:
                           TextStyle(color: detailColor, fontSize: 12)),
                   if (remarks.isNotEmpty)
@@ -5138,7 +5153,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
       icon = Icons.keyboard_return_outlined;
       final isPaid = order['payment_status'] == 'PAID';
       text = isPaid
-          ? 'Refunded (${CurrencyService.format(netAmt)}) - $returnedItems'
+          ? 'Refunded (${_formatCurrency(netAmt)}) - $returnedItems'
           : 'Return Accepted - $returnedItems';
     } else if (returnStatus == 'EXCHANGED') {
       color = Colors.purple;
@@ -5437,7 +5452,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                    ),
                                                    const SizedBox(width: 16),
                                                    Text(
-                                                     CurrencyService.format(amt),
+                                                     _formatCurrency(amt),
                                                      style: TextStyle(
                                                          fontSize: 13,
                                                          color: Colors.grey.shade500,
@@ -5488,7 +5503,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                    ),
                                                    const SizedBox(width: 16),
                                                    Text(
-                                                     CurrencyService.format(amt),
+                                                     _formatCurrency(amt),
                                                      style: TextStyle(
                                                          fontSize: 13,
                                                          fontWeight: FontWeight.bold,
@@ -5531,7 +5546,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                    ),
                                                    const SizedBox(width: 16),
                                                    Text(
-                                                     CurrencyService.format(amt),
+                                                     _formatCurrency(amt),
                                                      style: TextStyle(
                                                          fontSize: 13,
                                                          fontWeight:
@@ -5556,7 +5571,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                   fontSize: 13),
                                             ),
                                             Text(
-                                              CurrencyService.format(netAmt),
+                                              _formatCurrency(netAmt),
                                               style: const TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   fontSize: 15),
@@ -5663,7 +5678,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                           ),
                                                         ),
                                                         Text(
-                                                          CurrencyService.format(diff.abs()),
+                                                          _formatCurrency(diff.abs()),
                                                           style: TextStyle(
                                                             fontSize: 13,
                                                             color: textColor,
@@ -5718,7 +5733,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                         ),
                                                       ),
                                                       Text(
-                                                        CurrencyService.format(netAmt),
+                                                        _formatCurrency(netAmt),
                                                         style: TextStyle(
                                                           fontSize: 13,
                                                           color: isRefunded ? Colors.blue.shade800 : Colors.amber.shade900,
@@ -6312,7 +6327,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                                                 ),
                                                 const SizedBox(width: 16),
                                                 Text(
-                                                  CurrencyService.format(amt),
+                                                  _formatCurrency(amt),
                                                   style: TextStyle(
                                                       fontSize: 13,
                                                       fontWeight:
@@ -6424,7 +6439,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               Expanded(
                 child: _buildMetricCard(
                   'Total Spend',
-                  '${CurrencyService.format(totalSpent)}',
+                  '${_formatCurrency(totalSpent)}',
                   Colors.indigo.shade800,
                   Icons.account_balance_wallet_outlined,
                 ),
@@ -6433,7 +6448,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
               Expanded(
                 child: _buildMetricCard(
                   'Total Savings',
-                  '${CurrencyService.format(totalSavings)}',
+                  '${_formatCurrency(totalSavings)}',
                   Colors.green.shade800,
                   Icons.savings_outlined,
                 ),
@@ -6695,7 +6710,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                       children: [
                         Text('Daily Limit: ${sub['daily_allowed_qty']} $unit',
                             style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-                        Text('Rate: ${CurrencyService.format(double.tryParse(sub['advance_rate']?.toString() ?? '0') ?? 0.0)}/unit',
+                        Text('Rate: ${_formatCurrency(double.tryParse(sub['advance_rate']?.toString() ?? '0') ?? 0.0)}/unit',
                             style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
                       ],
                     ),
@@ -6712,10 +6727,10 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                         children: [
                           Row(
                             children: [
-                              _subStat('Total Paid', CurrencyService.format(totalPaid),
+                              _subStat('Total Paid', _formatCurrency(totalPaid),
                                   Icons.payments_outlined, Colors.blue.shade700, theme),
                               const SizedBox(width: 8),
-                              _subStat('Consumed Amt', CurrencyService.format(consumedAmount),
+                              _subStat('Consumed Amt', _formatCurrency(consumedAmount),
                                   Icons.shopping_bag_outlined, Colors.orange.shade700, theme),
                             ],
                           ),
@@ -6934,7 +6949,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _ledgerStat('Total Paid', CurrencyService.format(double.tryParse(summary['prepaid_value']?.toString() ?? '0') ?? 0.0), Colors.blue.shade700),
+                    _ledgerStat('Total Paid', _formatCurrency(double.tryParse(summary['prepaid_value']?.toString() ?? '0') ?? 0.0), Colors.blue.shade700),
                     _ledgerStat('Consumed', '${(double.tryParse(summary['consumed_qty']?.toString() ?? '0') ?? 0.0).toStringAsFixed(1)} $unit', Colors.orange.shade700),
                     _ledgerStat('Remaining', '${(double.tryParse(sub['advance_remaining_qty']?.toString() ?? sub['today_remaining_qty']?.toString() ?? '0') ?? 0.0).toStringAsFixed(1)} $unit', Colors.green.shade700),
                   ],
@@ -6974,7 +6989,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                   Text('${qty.toStringAsFixed(1)} $unit', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  Text(CurrencyService.format(amt), style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                                  Text(_formatCurrency(amt), style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
                               ],
                             ),
                           );
@@ -7077,7 +7092,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
-                Text('Daily: ${dailyQty.toStringAsFixed(1)} $unit  |  Rate: ${CurrencyService.format(rate)}/unit',
+                Text('Daily: ${dailyQty.toStringAsFixed(1)} $unit  |  Rate: ${_formatCurrency(rate)}/unit',
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
                 const Divider(height: 20),
                 const Text('Duration:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
@@ -7134,16 +7149,16 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     Text('Total Qty: ${totalQty.toStringAsFixed(1)} $unit', style: const TextStyle(fontWeight: FontWeight.w600)),
                     Text('End Date: ${DateFormat('dd-MMM-yyyy').format(endDate)}', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
                     const SizedBox(height: 4),
-                    Text('Base Cost: ${CurrencyService.format(totalCost)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
-                    Text('${CountryTaxHelper.taxName()}: ${CurrencyService.format(totalGst)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
+                    Text('Base Cost: ${_formatCurrency(totalCost)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
+                    Text('${CountryTaxHelper.taxName()}: ${_formatCurrency(totalGst)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
                     if (isDeliveryFree) ...[
                       Text('Delivery: Free', style: TextStyle(color: Colors.green.shade700, fontSize: 12, fontWeight: FontWeight.bold)),
                     ] else if (totalDeliveryCharge > 0) ...[
-                      Text('Delivery: ${CurrencyService.format(totalDeliveryCharge)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
-                      Text('Delivery ${CountryTaxHelper.taxName()}: ${CurrencyService.format(totalDeliveryGst)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
+                      Text('Delivery: ${_formatCurrency(totalDeliveryCharge)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
+                      Text('Delivery ${CountryTaxHelper.taxName()}: ${_formatCurrency(totalDeliveryGst)}', style: TextStyle(color: Colors.grey.shade800, fontSize: 12)),
                     ],
                     const Divider(height: 8),
-                    Text('Net Amount Payable: ${CurrencyService.format(netPayable)}',
+                    Text('Net Amount Payable: ${_formatCurrency(netPayable)}',
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.green.shade800)),
                   ]),
                 ),
@@ -7258,6 +7273,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
       context: context,
       builder: (ctx) => _SubscribeDialog(
         outletCode: outletCode,
+        formatCurrency: _formatCurrency,
         catalogItems: List<Map<String, dynamic>>.from(_catalogItems),
         customerName: _loggedInCustomer?['name']?.toString() ?? '',
         customerPhone: _loggedInCustomer?['phone']?.toString() ?? '',
@@ -7330,7 +7346,6 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
 
   Future<Uint8List> _buildReceiptPdf(Map<String, dynamic> subscription) async {
     final pdf = await PosInvoicePrinter.createDocument();
-    final currency = CurrencyService.currencyFormat;
     final schemes = (subscription['selected_schemes'] as List? ?? subscription['schemes'] as List? ?? const [])
         .map((entry) => Map<String, dynamic>.from(entry))
         .toList();
@@ -7481,43 +7496,43 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
           divider(),
           kvLine(
             'Item Subtotal',
-            currency.format(itemTaxable),
+            _formatCurrency(itemTaxable),
             fontSize: 9,
           ),
           kvLine(
             'Item ${CountryTaxHelper.taxName()}',
-            currency.format(itemGst),
+            _formatCurrency(itemGst),
             fontSize: 9,
           ),
           if (totalDeliveryCharge > 0) ...[
             kvLine(
               'Delivery Charges',
-              currency.format(totalDeliveryCharge),
+              _formatCurrency(totalDeliveryCharge),
               fontSize: 9,
             ),
             if (totalDeliveryTax > 0)
               kvLine(
                 'Delivery ${CountryTaxHelper.taxName()}',
-                currency.format(totalDeliveryTax),
+                _formatCurrency(totalDeliveryTax),
                 fontSize: 9,
               ),
           ],
           divider(),
           kvLine(
             'TOTAL',
-            currency.format(totalAmount),
+            _formatCurrency(totalAmount),
             bold: true,
             fontSize: 11,
           ),
           kvLine(
             'PAID',
-            currency.format(paidAmount),
+            _formatCurrency(paidAmount),
             bold: true,
             fontSize: 11,
           ),
           kvLine(
             'OUTSTANDING',
-            currency.format(outstandingAmount),
+            _formatCurrency(outstandingAmount),
             bold: true,
             fontSize: 10,
           ),
@@ -7532,7 +7547,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
           if (paymentLines.isEmpty)
             kvLine(
               (subscription['payment_mode'] ?? 'CASH').toString().toUpperCase(),
-              currency.format(paidAmount > 0 ? paidAmount : totalAmount),
+              _formatCurrency(paidAmount > 0 ? paidAmount : totalAmount),
             )
           else
             ...paymentLines.map((row) {
@@ -7540,7 +7555,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                   double.tryParse(row['amount']?.toString() ?? '0') ?? 0;
               return kvLine(
                 (row['method'] ?? '').toString().toUpperCase(),
-                currency.format(amount),
+                _formatCurrency(amount),
               );
             }),
           if ((subscription['payment_notes'] ?? '')
@@ -7621,11 +7636,11 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                     ),
                   kvLine(
                     'Expected Off',
-                    currency.format(expectedOff),
+                    _formatCurrency(expectedOff),
                   ),
                   kvLine(
                     'Applied Off',
-                    currency.format(discountAmount),
+                    _formatCurrency(discountAmount),
                   ),
                   pw.SizedBox(height: 4),
                 ],
@@ -7674,7 +7689,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                 Text('Phone: ${receiptData['customer_phone'] ?? ''}'),
                 Text('Item: ${receiptData['item_name'] ?? ''}'),
                 Text('Daily Qty: ${receiptData['daily_allowed_qty'] ?? ''}'),
-                Text('Total: ${CurrencyService.format(double.tryParse(receiptData['total_payment_amount']?.toString() ?? '0') ?? 0.0)}'),
+                Text('Total: ${_formatCurrency(double.tryParse(receiptData['total_payment_amount']?.toString() ?? '0') ?? 0.0)}'),
                 const SizedBox(height: 12),
                 const Text(
                   'You can print or save this receipt.',
@@ -8241,7 +8256,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
                             ],
                           ),
                           Text(
-                            '${CurrencyService.format(price)}',
+                            '${_formatCurrency(price)}',
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.primary,
                               fontWeight: FontWeight.w900,
@@ -8618,6 +8633,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
 
 class _SubscribeDialog extends StatefulWidget {
   final String outletCode;
+  final String Function(dynamic amount, [int? decimals]) formatCurrency;
   final List<Map<String, dynamic>> catalogItems;
   final String customerName;
   final String customerPhone;
@@ -8625,6 +8641,7 @@ class _SubscribeDialog extends StatefulWidget {
 
   const _SubscribeDialog({
     required this.outletCode,
+    required this.formatCurrency,
     required this.catalogItems,
     required this.customerName,
     required this.customerPhone,
@@ -8805,7 +8822,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
                                       : (item['item_name']?.toString() ?? ''),
                                   style: const TextStyle(fontWeight: FontWeight.w500),
                                 ),
-                                subtitle: Text('${CurrencyService.format(double.tryParse((item['retail_sale_price'] ?? item['rate'])?.toString() ?? '0') ?? 0.0)}/unit'),
+                                subtitle: Text('${widget.formatCurrency(double.tryParse((item['retail_sale_price'] ?? item['rate'])?.toString() ?? '0') ?? 0.0)}/unit'),
                                 selected: isSelected,
                                 selectedColor: Colors.blue.shade700,
                                 selectedTileColor: Colors.blue.shade50,
@@ -8965,7 +8982,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
               children: [
                 const Text('Base Price:', style: TextStyle(color: Colors.grey)),
                 Text(
-                  '${CurrencyService.format(rate)} / $unitLabel',
+                  '${widget.formatCurrency(rate)} / $unitLabel',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
@@ -8987,7 +9004,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
               children: [
                 const Text('Total Base Cost:', style: TextStyle(color: Colors.grey)),
                 Text(
-                  '${CurrencyService.format(totalCost)}',
+                  '${widget.formatCurrency(totalCost)}',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
@@ -8998,7 +9015,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
               children: [
                 Text('Total ${CountryTaxHelper.taxName(settings?.billingCountry, settings?.billingTaxMode)}:', style: const TextStyle(color: Colors.grey)),
                 Text(
-                  '${CurrencyService.format(totalGst)}',
+                  '${widget.formatCurrency(totalGst)}',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
@@ -9011,8 +9028,8 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
                   Text(settings.subDeliveryChargeName, style: const TextStyle(color: Colors.grey)),
                   Text(
                     isDeliveryFree
-                        ? 'Free (Plan > ${CurrencyService.format(settings.subDeliveryFreeAbove)})'
-                        : CurrencyService.format(totalDeliveryCharge),
+                        ? 'Free (Plan > ${widget.formatCurrency(settings.subDeliveryFreeAbove)})'
+                        : widget.formatCurrency(totalDeliveryCharge),
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       color: isDeliveryFree ? Colors.green : Colors.black,
@@ -9027,7 +9044,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
                   children: [
                     Text('Delivery ${CountryTaxHelper.taxName(settings?.billingCountry, settings?.billingTaxMode)}:', style: const TextStyle(color: Colors.grey)),
                     Text(
-                      '${CurrencyService.format(totalDeliveryGst)}',
+                      '${widget.formatCurrency(totalDeliveryGst)}',
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ],
@@ -9040,7 +9057,7 @@ class _SubscribeDialogState extends State<_SubscribeDialog> {
               children: [
                 const Text('Net Amount Payable:', style: TextStyle(color: Colors.grey)),
                 Text(
-                  '${CurrencyService.format(netPayable)}',
+                  '${widget.formatCurrency(netPayable)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     color: Colors.green,

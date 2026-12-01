@@ -1,3 +1,4 @@
+import '../core/currency/currency_service.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/api/api_client.dart';
@@ -236,7 +237,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
                             children: [
                               const Text('Amount Due / Subscription Fee', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
                               const SizedBox(height: 2),
-                              Text('₹$_totalPaymentAmount (incl. GST)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0284C7))),
+                              Text('${CurrencyService.format(_totalPaymentAmount)} (incl. GST)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0284C7))),
                             ],
                           ),
                         ),
@@ -412,7 +413,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
       bannerTitle = 'CRITICAL LICENSE WARNING: Only $_daysLeft days left until lockdown! (Valid till ${_formatDate(_validTill)})';
     } else if (showPaymentBanner) {
       bgColor = const Color(0xFFD97706);
-      bannerTitle = 'Subscription Renewal Due: ₹$_totalPaymentAmount payable on ${_formatDate(_nextPaymentDate)}. Tax invoice generated.';
+      bannerTitle = 'Subscription Renewal Due: ${CurrencyService.format(_totalPaymentAmount)} payable on ${_formatDate(_nextPaymentDate)}. Tax invoice generated.';
     } else {
       bgColor = const Color(0xFFD97706);
       bannerTitle = 'License Notice: Your subscription expires in $_daysLeft days (${_formatDate(_validTill)}). Contact your RM.';

@@ -47,8 +47,9 @@ class RequestController extends ChangeNotifier {
     return double.parse(res['qty'].toString());
   }
 
-  Future<void> createRequest(Map<String, dynamic> payload) async {
-    await ApiClient.post('/api/inventory/requests', payload);
+  Future<String?> createRequest(Map<String, dynamic> payload) async {
+    final res = await ApiClient.post('/api/inventory/requests', payload);
+    return res['data']?['request_no']?.toString();
   }
 
   Future<List<dynamic>> list() async {

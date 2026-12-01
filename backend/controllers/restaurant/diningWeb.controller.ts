@@ -810,7 +810,7 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
   <!-- FLOATING BOTTOM CART BAR -->
   <div class="floating-cart-bar" id="floating-cart-bar" onclick="openCartDrawer()">
     <div>
-      <div class="cart-left-count" id="cart-item-count">0 ITEMS • ₹0.00</div>
+      <div class="cart-left-count" id="cart-item-count">0 ITEMS</div>
       <div class="cart-left-sub">Extra charges / taxes may apply</div>
     </div>
     <div class="cart-right-label">
@@ -837,11 +837,11 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
         <div style="margin-top:14px;background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;">
           <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
             <span>Subtotal</span>
-            <span id="bill-subtotal">₹0.00</span>
+            <span id="bill-subtotal">—</span>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;color:var(--text-main);padding-top:6px;border-top:1px dashed var(--border);">
             <span>Estimated Total</span>
-            <span id="bill-grand-total">₹0.00</span>
+            <span id="bill-grand-total">—</span>
           </div>
         </div>
 
@@ -930,7 +930,9 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
 
     let restaurant = {};
     let table = {};
-    let currencySymbol = "₹";
+    let currencySymbol = "";
+    let currencyPosition = "BEFORE";
+    let currencyDecimals = 2;
     let catalogItems = [];
     let categories = [];
     let activeOrders = [];
@@ -956,9 +958,14 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
     }
 
     // Format currency amount cleanly
-    function fmtPrice(amount) {
+    function fmtPrice(amount, html = true) {
       const num = Number(amount || 0);
-      return currencySymbol + num.toFixed(2);
+      const digits = num.toFixed(currencyDecimals);
+      const symbol = html ? currencySymbol.replace(/[&<>"']/g, function(ch) {
+        return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
+      }) : currencySymbol;
+      const space = currencySymbol.length > 1 ? ' ' : '';
+      return currencyPosition === 'AFTER' ? digits + space + symbol : symbol + space + digits;
     }
 
     // Initialize data
@@ -989,10 +996,10 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
         activeOrders = json.data.active_orders || [];
 
         // Determine Global Currency
-        currencySymbol = restaurant.currency_symbol || restaurant.currency || '₹';
-        if (currencySymbol === 'KSh' && restaurant.tax_mode === 'CGST_SGST') {
-          currencySymbol = '₹';
-        }
+        currencySymbol = restaurant.currency_symbol || restaurant.currency || '';
+        currencyPosition = restaurant.currency_symbol_position;
+        const precision = Number(restaurant.currency_decimals);
+        currencyDecimals = Number.isInteger(precision) && precision >= 0 && precision <= 20 ? precision : 2;
 
         // Header info
         document.getElementById('restaurant-name').innerText = restaurant.property_name || restaurant.outlet_name || 'Grand Restaurant';
@@ -1117,7 +1124,7 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
       });
 
       if (totalQty > 0 && currentMainTab === 0) {
-        document.getElementById('cart-item-count').innerText = totalQty + (totalQty === 1 ? ' ITEM • ' : ' ITEMS • ') + fmtPrice(totalPrice);
+        document.getElementById('cart-item-count').innerText = totalQty + (totalQty === 1 ? ' ITEM • ' : ' ITEMS • ') + fmtPrice(totalPrice, false);
         bar.classList.add('visible');
       } else {
         bar.classList.remove('visible');
@@ -1138,8 +1145,8 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
 
       if (entries.length === 0) {
         container.innerHTML = '<div style="text-align:center;padding:24px;color:var(--text-muted);font-weight:700;">Your cart is empty. Add some delicious dishes!</div>';
-        document.getElementById('bill-subtotal').innerText = fmtPrice(0);
-        document.getElementById('bill-grand-total').innerText = fmtPrice(0);
+        document.getElementById('bill-subtotal').innerText = fmtPrice(0, false);
+        document.getElementById('bill-grand-total').innerText = fmtPrice(0, false);
         return;
       }
 
@@ -1167,8 +1174,8 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
         );
       }).join('');
 
-      document.getElementById('bill-subtotal').innerText = fmtPrice(subtotal);
-      document.getElementById('bill-grand-total').innerText = fmtPrice(subtotal);
+      document.getElementById('bill-subtotal').innerText = fmtPrice(subtotal, false);
+      document.getElementById('bill-grand-total').innerText = fmtPrice(subtotal, false);
     }
 
     // Submit Order to Kitchen (KOT)
@@ -1339,7 +1346,7 @@ export const renderDiningWebPortal = (req: Request, res: Response) => {
         );
       }).join('');
 
-      const upiId = restaurant.merchant_upi_id || '';
+      const upiId = restaurant.currency_code === 'INR' ? (restaurant.merchant_upi_id || '') : '';
       const upiUrl = upiId ? 'upi://pay?pa=' + encodeURIComponent(upiId) + '&pn=' + encodeURIComponent(restaurant.property_name || 'Restaurant') + '&am=' + totalBill.toFixed(2) + '&cu=INR' : '';
       const qrImg = upiUrl ? 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' + encodeURIComponent(upiUrl) : '';
 
