@@ -63,6 +63,8 @@ router.post('/mcp/tools/create-order-bill', mcpController.toolCreateOrderBill);
 router.post('/mcp/tools/inventory-status', mcpController.toolInventoryStatus);
 router.post('/mcp/tools/stock-balance-report', mcpController.toolStockBalanceReport);
 router.get('/mcp/tools/stock-balance-report', mcpController.toolStockBalanceReport);
+router.post('/mcp/tools/monthly-stock-closing-report', mcpController.toolMonthlyStockClosingReport);
+router.get('/mcp/tools/monthly-stock-closing-report', mcpController.toolMonthlyStockClosingReport);
 router.post('/mcp/tools/search-products', mcpController.toolSearchProducts);
 
 module.exports = router;

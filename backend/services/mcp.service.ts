@@ -219,6 +219,36 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         }
     },
     {
+        name: 'get_monthly_stock_closing_report',
+        description: 'Queries the Monthly Stock Closing Report (monthly_stock_closings table) — auto-closing any pending completed months first. Returns opening_qty, total_in, total_out, closing_qty (including negative balances), and closing_value per item for a given monthKey or the latest closed month.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                monthKey: {
+                    type: 'string',
+                    description: "Optional month in YYYY-MM format (e.g. '2026-11'). Omit for the latest closed month, or pass 'ALL' for all closed months."
+                },
+                filter: {
+                    type: 'string',
+                    enum: ['all', 'negative', 'zero', 'positive'],
+                    description: "Optional closing_qty filter: 'all' (default), 'negative' (< 0), 'zero' (== 0), or 'positive' (> 0)"
+                },
+                search: {
+                    type: 'string',
+                    description: 'Optional search by item code, item name, or brand'
+                },
+                limit: {
+                    type: 'number',
+                    description: 'Maximum rows to return (default 200, max 1000)'
+                },
+                outletId: {
+                    type: 'number',
+                    description: 'Filter by specific linked outlet ID'
+                }
+            }
+        }
+    },
+    {
         name: 'get_stock_balance_report',
         description: 'Full Stock Balance Report matching the ERP Stock Balance UI: returns opening balance, total qty in, total qty out, live current stock (including negative balances), reorder level, buy rate, selling price, and stock valuation per item.',
         inputSchema: {
@@ -240,6 +270,36 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 brand: {
                     type: 'string',
                     description: 'Optional filter by brand'
+                },
+                limit: {
+                    type: 'number',
+                    description: 'Maximum rows to return (default 200, max 1000)'
+                },
+                outletId: {
+                    type: 'number',
+                    description: 'Filter by specific linked outlet ID'
+                }
+            }
+        }
+    },
+    {
+        name: 'get_monthly_stock_closing_report',
+        description: 'Queries the Monthly Stock Closing Report (monthly_stock_closings table) — auto-closing any pending completed months first. Returns opening_qty, total_in, total_out, closing_qty (including negative balances), and closing_value per item for a given monthKey or the latest closed month.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                monthKey: {
+                    type: 'string',
+                    description: "Optional month in YYYY-MM format (e.g. '2026-11'). Omit for the latest closed month, or pass 'ALL' for all closed months."
+                },
+                filter: {
+                    type: 'string',
+                    enum: ['all', 'negative', 'zero', 'positive'],
+                    description: "Optional closing_qty filter: 'all' (default), 'negative' (< 0), 'zero' (== 0), or 'positive' (> 0)"
+                },
+                search: {
+                    type: 'string',
+                    description: 'Optional search by item code, item name, or brand'
                 },
                 limit: {
                     type: 'number',
@@ -942,15 +1002,43 @@ export async function toolGetStockBalanceReport(db: any, outletContext: any = 1,
         extraWhere += ` AND im.brand ILIKE $${binds.length}`;
     }
 
+    const hasClosingTable = await rawDb?.query(`SELECT to_regclass('public.monthly_stock_closings') AS tbl`).then((r: any) => Boolean(r?.[0]?.[0]?.tbl)).catch(() => false);
+    if (hasClosingTable) {
+        try {
+            const { closeCompletedMonthsForOutlet } = require('../jobs/monthlyStockClosingJob');
+            for (const oid of targetIds) {
+                await closeCompletedMonthsForOutlet(rawDb, Number(oid)).catch(() => {});
+            }
+        } catch (_) {}
+    }
+
+    const now = new Date();
+    const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+
+    // Anchor live stock on latest monthly_stock_closings (if available) + current month stock_ledger movements
+    const stockExpr = hasClosingTable
+        ? `(CASE WHEN lm.month_key IS NOT NULL THEN COALESCE(lm.closing_qty, 0) + COALESCE(SUM(CASE WHEN sl.created_at >= '${currentMonthStart}' THEN (sl.qty_in - sl.qty_out) ELSE 0 END), 0) ELSE COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0) END)`
+        : `(COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0))`;
+
+    const closingJoin = hasClosingTable
+        ? `LEFT JOIN LATERAL (
+            SELECT msc.month_key, msc.closing_qty
+            FROM monthly_stock_closings msc
+            WHERE msc.outlet_id = im.outlet_id AND msc.item_code = im.item_code
+            ORDER BY msc.month_key DESC
+            LIMIT 1
+        ) lm ON TRUE`
+        : '';
+
     let havingClause = '';
     if (filter === 'negative') {
-        havingClause = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) < 0`;
+        havingClause = ` HAVING ${stockExpr} < 0`;
     } else if (filter === 'out_of_stock') {
-        havingClause = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= 0`;
+        havingClause = ` HAVING ${stockExpr} <= 0`;
     } else if (filter === 'low_stock') {
-        havingClause = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) > 0 AND (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= COALESCE(im.min_level, 10)`;
+        havingClause = ` HAVING ${stockExpr} > 0 AND ${stockExpr} <= COALESCE(im.min_level, 10)`;
     } else if (filter === 'in_stock') {
-        havingClause = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) > 0`;
+        havingClause = ` HAVING ${stockExpr} > 0`;
     }
 
     const reportSql = `
@@ -966,11 +1054,13 @@ export async function toolGetStockBalanceReport(db: any, outletContext: any = 1,
             COALESCE(im.min_level, 0) AS reorder_level,
             COALESCE(im.rate, 0) AS rate,
             COALESCE(im.retail_sale_price, 0) AS selling_price,
+            ${hasClosingTable ? 'lm.month_key AS last_closed_month, lm.closing_qty AS last_closing_qty,' : 'NULL AS last_closed_month, NULL AS last_closing_qty,'}
             COALESCE(im.opening_balance, 0) AS opening_balance,
             COALESCE(SUM(sl.qty_in), 0) AS qty_in,
             COALESCE(SUM(sl.qty_out), 0) AS qty_out,
-            (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+            ${stockExpr} AS current_stock
         FROM item_master im
+        ${closingJoin}
         LEFT JOIN stock_ledger sl
             ON sl.item_code = im.item_code
            AND sl.outlet_id = im.outlet_id
@@ -979,7 +1069,7 @@ export async function toolGetStockBalanceReport(db: any, outletContext: any = 1,
         GROUP BY
             im.id, im.outlet_id, im.item_code, im.barcode, im.item_name,
             im.brand, im.item_group, im.unit, im.min_level,
-            im.rate, im.retail_sale_price, im.opening_balance
+            im.rate, im.retail_sale_price, im.opening_balance${hasClosingTable ? ', lm.month_key, lm.closing_qty' : ''}
         ${havingClause}
         ORDER BY current_stock ASC, im.item_name ASC
         LIMIT ${limit}
@@ -992,11 +1082,12 @@ export async function toolGetStockBalanceReport(db: any, outletContext: any = 1,
                 COALESCE(im.min_level, 10) AS reorder_level,
                 COALESCE(im.rate, 0) AS rate,
                 COALESCE(im.retail_sale_price, 0) AS selling_price,
-                (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+                ${stockExpr} AS current_stock
             FROM item_master im
+            ${closingJoin}
             LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
             WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})
-            GROUP BY im.id, im.min_level, im.rate, im.retail_sale_price, im.opening_balance
+            GROUP BY im.id, im.min_level, im.rate, im.retail_sale_price, im.opening_balance${hasClosingTable ? ', lm.month_key, lm.closing_qty' : ''}
         )
         SELECT
             COUNT(*) AS total_items,
@@ -1041,6 +1132,8 @@ export async function toolGetStockBalanceReport(db: any, outletContext: any = 1,
             rate,
             sellingPrice: Number(r.selling_price ?? 0),
             openingBalance: Number(r.opening_balance ?? 0),
+            lastClosedMonth: r.last_closed_month || null,
+            lastClosingQty: r.last_closing_qty !== null && r.last_closing_qty !== undefined ? Number(r.last_closing_qty) : null,
             qtyIn: Number(r.qty_in ?? 0),
             qtyOut: Number(r.qty_out ?? 0),
             currentStock: cur,
@@ -1074,6 +1167,141 @@ ${items.slice(0, 15).map(i => `• [${i.status}] ${i.name} (${i.code}${i.brand ?
         count: items.length,
         items,
         narrative
+    };
+}
+
+export async function toolGetMonthlyStockClosingReport(db: any, outletContext: any = 1, args: any = {}) {
+    const rawDb = resolveDb(db);
+    const scope = normalizeOutletScope(outletContext);
+    const filter = String(args.filter || 'all').toLowerCase();
+    const limit = Math.min(Math.max(Number(args.limit || 200), 1), 1000);
+    const search = (args.search || '').trim();
+    const requestedMonth = String(args.monthKey || '').trim();
+
+    let targetIds = scope.allowedOutletIds;
+    if (args.outletId !== undefined && args.outletId !== null && args.outletId !== '') {
+        const reqId = Number(args.outletId);
+        if (!scope.allowedOutletIds.includes(reqId)) {
+            throw new Error(`Security Access Denied: Outlet #${reqId} is outside your authorized cluster [${scope.allowedOutletIds.join(', ')}].`);
+        }
+        targetIds = [reqId];
+    }
+
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
+    if (rawDb) {
+        try {
+            const { closeCompletedMonthsForOutlet } = require('../jobs/monthlyStockClosingJob');
+            for (const oid of targetIds) {
+                await closeCompletedMonthsForOutlet(rawDb, Number(oid)).catch(() => {});
+            }
+        } catch (_) {}
+    }
+
+    let availableMonths: string[] = [];
+    if (rawDb) {
+        try {
+            const mRes = await rawDb.query(
+                `SELECT DISTINCT month_key FROM monthly_stock_closings WHERE outlet_id IN (${targetIds.join(',')}) ORDER BY month_key DESC`
+            );
+            availableMonths = (mRes[0] || []).map((m: any) => String(m.month_key));
+        } catch (_) {}
+    }
+
+    const effectiveMonth = requestedMonth
+        ? requestedMonth
+        : (availableMonths.length > 0 ? availableMonths[0] : '');
+
+    const binds: any[] = [];
+    let whereSql = `msc.outlet_id IN (${targetIds.join(',')})`;
+    if (effectiveMonth && effectiveMonth.toUpperCase() !== 'ALL') {
+        binds.push(effectiveMonth);
+        whereSql += ` AND msc.month_key = $${binds.length}`;
+    }
+    if (search) {
+        binds.push(`%${search}%`);
+        whereSql += ` AND (msc.item_code ILIKE $${binds.length} OR im.item_name ILIKE $${binds.length} OR im.brand ILIKE $${binds.length})`;
+    }
+    if (filter === 'negative') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) < 0`;
+    } else if (filter === 'zero') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) = 0`;
+    } else if (filter === 'positive') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) > 0`;
+    }
+
+    const sql = `
+        SELECT
+            msc.id,
+            msc.outlet_id,
+            msc.item_code AS code,
+            COALESCE(im.item_name, msc.item_code) AS name,
+            COALESCE(im.brand, '') AS brand,
+            COALESCE(im.unit, 'PCS') AS unit,
+            COALESCE(im.item_group, 'General') AS category,
+            msc.month_key,
+            COALESCE(msc.opening_qty, 0) AS opening_qty,
+            COALESCE(msc.total_in, 0) AS total_in,
+            COALESCE(msc.total_out, 0) AS total_out,
+            COALESCE(msc.closing_qty, 0) AS closing_qty,
+            COALESCE(msc.closing_value, 0) AS closing_value,
+            msc.closed_at
+        FROM monthly_stock_closings msc
+        LEFT JOIN item_master im
+            ON im.item_code = msc.item_code
+           AND im.outlet_id = msc.outlet_id
+        WHERE ${whereSql}
+        ORDER BY msc.closing_qty ASC, msc.month_key DESC, COALESCE(im.item_name, msc.item_code) ASC
+        LIMIT ${limit}
+    `;
+
+    let rows: any[] = [];
+    if (rawDb) {
+        try {
+            const res = await rawDb.query(sql, { bind: binds });
+            rows = res[0] || [];
+        } catch (err: any) {
+            console.error('[MCP MONTHLY CLOSING REPORT ERROR]:', err.message);
+        }
+    }
+
+    const items = rows.map((r: any) => {
+        const closingQty = Number(r.closing_qty ?? 0);
+        return {
+            id: r.id,
+            outletId: r.outlet_id,
+            monthKey: r.month_key,
+            code: r.code,
+            name: r.name,
+            brand: r.brand,
+            category: r.category,
+            unit: r.unit,
+            openingQty: Number(r.opening_qty ?? 0),
+            totalIn: Number(r.total_in ?? 0),
+            totalOut: Number(r.total_out ?? 0),
+            closingQty,
+            closingValue: Number(r.closing_value ?? 0),
+            status: closingQty < 0 ? 'NEGATIVE_STOCK' : (closingQty === 0 ? 'ZERO_STOCK' : 'IN_STOCK'),
+            closedAt: r.closed_at
+        };
+    });
+
+    const negativeCount = items.filter(i => i.closingQty < 0).length;
+    const totalValue = items.reduce((s, i) => s + i.closingValue, 0);
+
+    return {
+        scopedOutlets: targetIds,
+        monthKey: effectiveMonth || 'NONE',
+        availableMonths,
+        filter,
+        summary: {
+            totalRows: items.length,
+            negativeCount,
+            totalClosingValue: Number(totalValue.toFixed(2))
+        },
+        items,
+        narrative: `📅 MONTHLY STOCK CLOSING REPORT (Month: ${effectiveMonth || 'N/A'}, Outlets: ${targetIds.map(i => `#${i}`).join(', ')})
+• Rows: ${items.length} | Negative Closing Items: ${negativeCount} | Total Closing Value: ${currency.format(totalValue)}
+${items.slice(0, 15).map(i => `• [${i.monthKey}] ${i.name} (${i.code}) — Opening: ${i.openingQty}, In: ${i.totalIn}, Out: ${i.totalOut}, Closing: ${i.closingQty} ${i.unit}`).join('\n')}`
     };
 }
 
@@ -1320,6 +1548,8 @@ export async function executeTool(db: any, outletContext: any = 1, toolName: str
             return await toolGetInventoryStatus(db, outletContext, args);
         case 'get_stock_balance_report':
             return await toolGetStockBalanceReport(db, outletContext, args);
+        case 'get_monthly_stock_closing_report':
+            return await toolGetMonthlyStockClosingReport(db, outletContext, args);
         case 'search_products':
             return await toolSearchProducts(db, outletContext, args);
         case 'get_order_details':
@@ -1789,6 +2019,7 @@ module.exports = {
     toolCreateOrderBill,
     toolGetInventoryStatus,
     toolGetStockBalanceReport,
+    toolGetMonthlyStockClosingReport,
     toolSearchProducts,
     toolGetOrderDetails,
     toolGetCustomerInsights,

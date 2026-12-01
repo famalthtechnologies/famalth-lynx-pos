@@ -338,6 +338,17 @@ export const toolStockBalanceReport = async (req: any, res: any) => {
     }
 };
 
+export const toolMonthlyStockClosingReport = async (req: any, res: any) => {
+    try {
+        const db = getDb(req);
+        const outletContext = await resolveMcpOutletContext(db, req);
+        const result = await mcpService.toolGetMonthlyStockClosingReport(db, outletContext, req.body || req.query || {});
+        return res.json({ success: true, data: result });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
 export const toolSearchProducts = async (req: any, res: any) => {
     try {
         const db = getDb(req);
@@ -418,6 +429,7 @@ module.exports = {
     toolCreateOrderBill,
     toolInventoryStatus,
     toolStockBalanceReport,
+    toolMonthlyStockClosingReport,
     toolSearchProducts,
     getChatGptSpec,
     getGeminiSpec,
