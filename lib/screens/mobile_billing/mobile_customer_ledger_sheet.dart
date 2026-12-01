@@ -1357,8 +1357,17 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                           // 4) Customer advance / extra payment -> GREEN (ADVANCE RECEIVED, not labelled CREDIT)
                           final isSubscription = vType.contains('SUBSCRIPTION') || mode == 'SUBSCRIPTION';
                           final isAdvanceOrPayment = debit <= 0.009 && credit > 0.009;
-                          final double remainingDue = math.max(0.0, debit - credit);
-                          final isUnpaidDue = !isSubscription && !isAdvanceOrPayment && remainingDue > 0.009;
+                          final double? backendBalDue = t['balance_due'] != null
+                              ? double.tryParse(t['balance_due'].toString())
+                              : null;
+                          final double advAdjusted = double.tryParse((t['advance_adjusted'] ?? 0).toString()) ?? 0.0;
+                          final bool backendSettled = t['is_settled'] == true;
+                          final double remainingDue = backendSettled
+                              ? 0.0
+                              : (backendBalDue != null
+                                  ? math.max(0.0, backendBalDue)
+                                  : math.max(0.0, debit - credit));
+                          final isUnpaidDue = !isSubscription && !isAdvanceOrPayment && !backendSettled && remainingDue > 0.009;
                           final isFullyPaidSale = !isSubscription && !isAdvanceOrPayment && !isUnpaidDue;
                           final double availAdv = double.tryParse((widget.customer['total_advance'] ?? 0).toString()) ?? (_closingBalance < -0.009 ? _closingBalance.abs() : 0.0);
 
@@ -1376,7 +1385,7 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                                   ? 'DUE'
                                   : (isAdvanceOrPayment
                                       ? (vType.contains('REPAY') ? 'REPAYMENT' : 'ADVANCE RECEIVED')
-                                      : 'PAID'));
+                                      : (advAdjusted > 0.009 ? 'ADJUSTED' : 'PAID')));
 
                           return Row(
                             children: [

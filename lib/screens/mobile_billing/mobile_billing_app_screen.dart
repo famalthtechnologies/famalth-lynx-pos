@@ -5295,7 +5295,7 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
             children: [
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF0FDF4),
                     borderRadius: BorderRadius.circular(10),
@@ -5315,7 +5315,13 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Text('Present', style: TextStyle(fontSize: 10, color: Color(0xFF15803D), fontWeight: FontWeight.bold)),
+                          const Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text('Present', maxLines: 1, style: TextStyle(fontSize: 10, color: Color(0xFF15803D), fontWeight: FontWeight.bold)),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -5327,10 +5333,10 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFEF2F2),
                     borderRadius: BorderRadius.circular(10),
@@ -5350,7 +5356,13 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Text('Absent', style: TextStyle(fontSize: 10, color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                          const Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text('Absent', maxLines: 1, style: TextStyle(fontSize: 10, color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -5362,10 +5374,10 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(10),
@@ -5385,7 +5397,13 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Text('Total Staff', style: TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.bold)),
+                          const Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text('Total Staff', maxLines: 1, style: TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.bold)),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -5398,10 +5416,10 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                 ),
               ),
               if (onLeave > 0) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFF7ED),
                       borderRadius: BorderRadius.circular(10),
@@ -5421,7 +5439,13 @@ class _MobileBillingAppScreenState extends State<MobileBillingAppScreen> {
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Text('Leave', style: TextStyle(fontSize: 10, color: Color(0xFFC2410C), fontWeight: FontWeight.bold)),
+                            const Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text('Leave', maxLines: 1, style: TextStyle(fontSize: 10, color: Color(0xFFC2410C), fontWeight: FontWeight.bold)),
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 4),

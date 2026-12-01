@@ -3024,6 +3024,8 @@ exports.getCustomerLedger = async (req, res) => {
                     ? (sale.payment_mode === 'CREDIT' ? 'PAID' : (sale.payment_mode || 'PAID'))
                     : (sale.payment_mode || 'CREDIT'));
 
+            const actualBalanceDue = Math.max(0, isCreditSale ? (balDue > 0.009 && repaymentTotal <= 0.009 ? netAmount : Math.min(balDue, Math.max(0, netAmount - repaymentTotal))) : balDue);
+
             rawTransactions.push({
                 date: sale.sale_date,
                 sort_time: sale.created_at || sale.sale_date,
@@ -3035,6 +3037,9 @@ exports.getCustomerLedger = async (req, res) => {
                 payment_mode: effectivePaymentMode,
                 debit: netAmount,
                 credit: sameDateCredit,
+                balance_due: actualBalanceDue,
+                advance_adjusted: totalAdvanceAdjusted,
+                is_settled: isSettled || actualBalanceDue <= 0.01,
                 notes: noteText
             });
 
