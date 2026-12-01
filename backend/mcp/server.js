@@ -54,7 +54,7 @@ async function forwardToHttpServer(jsonRpcMessage) {
             const req = client.request(parsedUrl, {
                 method: 'POST',
                 headers,
-                timeout: 10000
+                timeout: 30000
             }, (res) => {
                 let data = '';
                 res.on('data', chunk => { data += chunk; });
@@ -98,6 +98,12 @@ async function handleMessage(messageStr) {
     }
 
     try {
+        // JSON-RPC 2.0 Notifications (no id) must not receive a response
+        if (request.id === undefined || (request.method && String(request.method).startsWith('notifications/'))) {
+            try { await forwardToHttpServer(request); } catch (_) {}
+            return;
+        }
+
         // Attempt HTTP proxy first if backend is running
         let response = null;
         try {

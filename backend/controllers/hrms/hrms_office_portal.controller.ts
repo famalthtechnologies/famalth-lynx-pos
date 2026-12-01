@@ -278,6 +278,12 @@ exports.deleteOffice = async (req, res) => {
 exports.employeeLogin = async (req: any, res: any) => {
   try {
     const db = req.propertyDb || require('../../db/models/index');
+    try {
+      const hrmsCtrl = require('./hrms.controller');
+      if (typeof hrmsCtrl.processDueResignationTerminations === 'function') {
+        await hrmsCtrl.processDueResignationTerminations(db);
+      }
+    } catch (_) {}
     const { hr_employees, hr_offices, hr_shifts, hr_designations, outlets } = db.models;
     const rawUsername = req.body.username || req.body.login || req.body.email || req.body.employee_code || '';
     const rawPassword = req.body.password || req.body.new_password || '';
@@ -629,6 +635,18 @@ exports.employeeGeotaggedPunch = async (req: any, res: any) => {
 
     if (!employee) {
       return res.status(404).json({ success: false, message: 'Employee record not found for your account or outlet.' });
+    }
+
+    try {
+      const hrmsCtrl = require('./hrms.controller');
+      if (typeof hrmsCtrl.processDueResignationTerminations === 'function') {
+        await hrmsCtrl.processDueResignationTerminations(req.propertyDb, employee.outlet_id);
+        await employee.reload();
+      }
+    } catch (_) {}
+
+    if (String(employee.status || '').toLowerCase() === 'terminated') {
+      return res.status(403).json({ success: false, message: 'Your employment has been terminated. Attendance punch is disabled.' });
     }
 
     // ==========================================
@@ -1051,6 +1069,22 @@ exports.getMyEmployeeProfile = async (req, res) => {
       });
     }
 
+    // Resignation Requests
+    let myResignations: any[] = [];
+    try {
+      const hrmsCtrl = require('./hrms.controller');
+      if (typeof hrmsCtrl.processDueResignationTerminations === 'function') {
+        await hrmsCtrl.processDueResignationTerminations(req.propertyDb, employee.outlet_id);
+        await employee.reload();
+      }
+    } catch (_) {}
+    if (req.propertyDb.models.hr_resignations) {
+      myResignations = await req.propertyDb.models.hr_resignations.findAll({
+        where: { employee_id: employee.id },
+        order: [['id', 'DESC']]
+      }).catch(() => []);
+    }
+
     // Salary Slips / Payroll history
     let mySalarySlips: any[] = [];
     if (hr_payroll_details && hr_payroll_runs) {
@@ -1131,6 +1165,7 @@ exports.getMyEmployeeProfile = async (req, res) => {
       pay_structure: payStructure,
       leave_balances: leaveSummary,
       my_leaves: myLeaves,
+      my_resignations: myResignations,
       loans: myLoans,
       salary_revisions: myRevisions,
       salary_slips: mySalarySlips,
@@ -1399,6 +1434,181 @@ exports.getHrmsDashboardOverview = async (req, res) => {
     });
   } catch (err) {
     console.error('getHrmsDashboardOverview error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.employeeRequestResignation = async (req: any, res: any) => {
+  try {
+    const db = req.propertyDb || require('../../db/models/index');
+    const { hr_resignations, hr_employees, property_info, email_configurations } = db.models;
+    const employee = await resolveEmployee(req, db.models);
+    if (!employee) {
+      return res.status(404).json({ success: false, message: 'Employee record not found.' });
+    }
+    if (String(employee.status || '').toLowerCase() === 'terminated') {
+      return res.status(400).json({ success: false, message: 'Employee is already terminated.' });
+    }
+
+    const emailTitle = (req.body.email_title || req.body.title || '').toString().trim();
+    const emailBody = (req.body.email_body || req.body.body || '').toString().trim();
+    const preferredLastDate = req.body.preferred_last_date ? String(req.body.preferred_last_date).trim() : null;
+
+    if (!emailTitle || !emailBody) {
+      return res.status(400).json({ success: false, message: 'Email Title and Email Body are required for resignation request.' });
+    }
+
+    try {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS hr_resignations (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          employee_id INTEGER NOT NULL,
+          email_title VARCHAR(255) NOT NULL,
+          email_body TEXT NOT NULL,
+          preferred_last_date DATE,
+          status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+          approved_termination_date DATE,
+          hr_remarks TEXT,
+          approved_by INTEGER,
+          approved_at TIMESTAMP WITH TIME ZONE,
+          cancelled_by INTEGER,
+          cancelled_at TIMESTAMP WITH TIME ZONE,
+          cancel_reason TEXT,
+          auto_terminated_at TIMESTAMP WITH TIME ZONE,
+          created_by INTEGER,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+      `);
+    } catch (_) {}
+
+    if (hr_resignations) {
+      const existing = await hr_resignations.findOne({
+        where: {
+          employee_id: employee.id,
+          status: { [Op.in]: ['PENDING', 'APPROVED'] }
+        }
+      }).catch(() => null);
+      if (existing) {
+        return res.status(400).json({
+          success: false,
+          message: `You already have an active (${existing.status}) resignation request.`
+        });
+      }
+    }
+
+    const record = hr_resignations
+      ? await hr_resignations.create({
+          outlet_id: employee.outlet_id,
+          employee_id: employee.id,
+          email_title: emailTitle,
+          email_body: emailBody,
+          preferred_last_date: preferredLastDate || null,
+          status: 'PENDING',
+          created_by: req.user?.id || employee.id
+        })
+      : null;
+
+    // Resolve HR / Outlet email to send resignation email
+    let hrEmail = '';
+    let companyName = 'HR Department';
+    if (property_info) {
+      const prop = await property_info.findOne({ where: { outlet_id: employee.outlet_id } }).catch(() => null);
+      if (prop) {
+        hrEmail = (prop.email || '').toString().trim();
+        companyName = prop.property_name || companyName;
+      }
+    }
+    if (!hrEmail && email_configurations) {
+      const cfg = await email_configurations.findOne({ where: { outlet_id: employee.outlet_id } }).catch(() => null);
+      if (cfg) {
+        hrEmail = (cfg.from_email || cfg.smtp_user || '').toString().trim();
+      }
+    }
+
+    let emailSent = false;
+    if (hrEmail) {
+      try {
+        const escapedBody = emailBody
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br/>');
+        const html = `
+          <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 10px; background: #ffffff;">
+            <div style="border-bottom: 2px solid #DC2626; padding-bottom: 10px; margin-bottom: 16px;">
+              <h2 style="margin: 0; color: #991B1B; font-size: 18px;">${emailTitle}</h2>
+              <p style="margin: 4px 0 0 0; color: #64748B; font-size: 12.5px;">Resignation Request from ${employee.full_name} (${employee.employee_code})</p>
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #334155;">
+              <strong>Employee:</strong> ${employee.full_name} (${employee.employee_code})<br/>
+              <strong>Department:</strong> ${employee.department || 'General'}<br/>
+              ${preferredLastDate ? `<strong>Preferred Last Working Date:</strong> ${preferredLastDate}<br/>` : ''}
+              ${employee.contact_email ? `<strong>Employee Email:</strong> ${employee.contact_email}` : ''}
+            </div>
+            <div style="color: #1E293B; font-size: 14px; line-height: 1.65;">
+              ${escapedBody}
+            </div>
+            <div style="margin-top: 20px; padding-top: 12px; border-top: 1px solid #E2E8F0; color: #64748B; font-size: 12px;">
+              Submitted via Employee Portal — ${companyName}
+            </div>
+          </div>
+        `;
+        emailSent = await sendMail({
+          db,
+          outlet_id: employee.outlet_id,
+          to: hrEmail,
+          fromName: employee.full_name,
+          subject: emailTitle,
+          html
+        });
+      } catch (_) {}
+    }
+
+    return res.json({
+      success: true,
+      email_sent: emailSent,
+      data: record,
+      message: emailSent
+        ? 'Resignation request submitted and emailed to HR.'
+        : 'Resignation request submitted (awaiting HR approval).'
+    });
+  } catch (err: any) {
+    console.error('employeeRequestResignation error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.employeeCancelResignation = async (req: any, res: any) => {
+  try {
+    const db = req.propertyDb || require('../../db/models/index');
+    const { hr_resignations } = db.models;
+    const employee = await resolveEmployee(req, db.models);
+    if (!employee) return res.status(404).json({ success: false, message: 'Employee not found.' });
+
+    const resig = hr_resignations ? await hr_resignations.findByPk(req.params.id) : null;
+    if (!resig || Number(resig.employee_id) !== Number(employee.id)) {
+      return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+    }
+
+    const st = String(resig.status || '').toUpperCase();
+    if (!['PENDING', 'APPROVED'].includes(st)) {
+      return res.status(400).json({ success: false, message: `Cannot cancel resignation in status ${resig.status}.` });
+    }
+    if (resig.auto_terminated_at || String(employee.status || '').toLowerCase() === 'terminated') {
+      return res.status(400).json({ success: false, message: 'Cannot cancel: termination has already taken effect.' });
+    }
+
+    await resig.update({
+      status: 'CANCELLED',
+      cancelled_by: employee.id,
+      cancelled_at: new Date(),
+      cancel_reason: (req.body?.cancel_reason || 'Cancelled by employee before termination').toString()
+    });
+
+    return res.json({ success: true, data: resig, message: 'Resignation request cancelled successfully.' });
+  } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };

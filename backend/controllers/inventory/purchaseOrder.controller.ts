@@ -257,8 +257,13 @@ export const getPurchaseOrderDetails = async (req: Request, res: Response) => {
 
 export const getPurchaseOrderApprovals = async (req: Request, res: Response) => {
     try {
-        const { from_date, to_date, status } = req.query as any;
+        const { from_date, to_date, status, my_only } = req.query as any;
         const where: any = { outlet_id: (req as any).user.outlet_id };
+        if (String(my_only || '').toLowerCase() === 'true' || String((req as any).user?.role || '').toUpperCase() !== 'ADMIN') {
+            if ((req as any).user?.id) {
+                where.created_by = (req as any).user.id;
+            }
+        }
         if (from_date && to_date) {
             where.po_date = { [Op.between]: [from_date, to_date] };
         }

@@ -394,6 +394,7 @@ exports.deleteDepartment = async (req: any, res: any) => {
 
 exports.getEmployees = async (req, res) => {
   try {
+    await processDueResignationTerminations(req.propertyDb, req.user?.outlet_id).catch(() => {});
     const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances, hr_offices, hr_departments } = req.propertyDb.models;
     const { status, designation_id, office_id, department_id } = req.query;
     
@@ -4911,6 +4912,244 @@ exports.deletePenalty = async (req: any, res: any) => {
     if (!penalty) return res.status(404).json({ success: false, message: 'Penalty not found' });
     await penalty.destroy();
     return res.json({ success: true, message: 'Penalty removed successfully' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ==========================================
+// RESIGNATION REQUESTS & AUTO-TERMINATION
+// ==========================================
+async function ensureResignationTable(db: any) {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS hr_resignations (
+        id SERIAL PRIMARY KEY,
+        outlet_id INTEGER NOT NULL,
+        employee_id INTEGER NOT NULL,
+        email_title VARCHAR(255) NOT NULL,
+        email_body TEXT NOT NULL,
+        preferred_last_date DATE,
+        status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+        approved_termination_date DATE,
+        hr_remarks TEXT,
+        approved_by INTEGER,
+        approved_at TIMESTAMP WITH TIME ZONE,
+        cancelled_by INTEGER,
+        cancelled_at TIMESTAMP WITH TIME ZONE,
+        cancel_reason TEXT,
+        auto_terminated_at TIMESTAMP WITH TIME ZONE,
+        created_by INTEGER,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+    `);
+  } catch (_) {}
+}
+
+async function processDueResignationTerminations(db: any, outletId?: any): Promise<number> {
+  if (!db || !db.models || !db.models.hr_resignations || !db.models.hr_employees) return 0;
+  await ensureResignationTable(db);
+  const today = moment().format('YYYY-MM-DD');
+  const where: any = {
+    status: 'APPROVED',
+    auto_terminated_at: null,
+    approved_termination_date: { [Op.lte]: today }
+  };
+  if (outletId) where.outlet_id = outletId;
+
+  const dueList = await db.models.hr_resignations.findAll({ where }).catch(() => []);
+  let count = 0;
+  for (const resig of dueList) {
+    const emp = await db.models.hr_employees.findByPk(resig.employee_id).catch(() => null);
+    const termDate = resig.approved_termination_date || today;
+    if (emp && String(emp.status || '').toLowerCase() !== 'terminated') {
+      await emp.update({
+        status: 'Terminated',
+        terminated_date: termDate,
+        termination_reason: `Resignation Approved: ${resig.email_title || 'Employee Resignation'}`
+      });
+      if (db.models.hr_attendance) {
+        await db.models.hr_attendance.destroy({
+          where: {
+            employee_id: emp.id,
+            punch_date: { [Op.gte]: termDate }
+          }
+        }).catch(() => {});
+      }
+      count++;
+    }
+    await resig.update({
+      status: 'COMPLETED',
+      auto_terminated_at: new Date()
+    });
+  }
+  return count;
+}
+
+exports.processDueResignationTerminations = processDueResignationTerminations;
+
+exports.getResignations = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    await processDueResignationTerminations(req.propertyDb, req.user?.outlet_id);
+    const { hr_resignations, hr_employees } = req.propertyDb.models;
+    if (!hr_resignations) return res.json({ success: true, data: [] });
+
+    const where: any = {};
+    if (req.user?.outlet_id) where.outlet_id = req.user.outlet_id;
+    const rows = await hr_resignations.findAll({
+      where,
+      order: [['id', 'DESC']]
+    });
+
+    const empIds = Array.from(new Set(rows.map((r: any) => r.employee_id).filter(Boolean)));
+    const emps = empIds.length > 0 && hr_employees
+      ? await hr_employees.findAll({
+          where: { id: empIds },
+          attributes: ['id', 'full_name', 'employee_code', 'department', 'contact_email', 'status', 'terminated_date']
+        })
+      : [];
+    const empMap = new Map<number, any>();
+    for (const e of emps) empMap.set(e.id, e.toJSON ? e.toJSON() : e);
+
+    const enriched = rows.map((r: any) => {
+      const plain = r.toJSON ? r.toJSON() : r;
+      return { ...plain, employee: empMap.get(plain.employee_id) || null };
+    });
+
+    return res.json({ success: true, data: enriched });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.approveResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations, hr_employees, property_info } = req.propertyDb.models;
+    const { id } = req.params;
+    const { termination_date, hr_remarks } = req.body || {};
+
+    if (!termination_date || !moment(termination_date, 'YYYY-MM-DD', true).isValid()) {
+      return res.status(400).json({ success: false, message: 'Valid termination_date (YYYY-MM-DD) is required to approve resignation.' });
+    }
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+    if (String(resig.status).toUpperCase() !== 'PENDING') {
+      return res.status(400).json({ success: false, message: `Cannot approve: resignation is already ${resig.status}.` });
+    }
+
+    await resig.update({
+      status: 'APPROVED',
+      approved_termination_date: termination_date,
+      hr_remarks: hr_remarks || null,
+      approved_by: req.user?.id || 1,
+      approved_at: new Date()
+    });
+
+    // Immediately auto-terminate if termination_date <= today
+    await processDueResignationTerminations(req.propertyDb, resig.outlet_id);
+    await resig.reload();
+
+    // Notify employee via outlet email if configured
+    const emp = hr_employees ? await hr_employees.findByPk(resig.employee_id).catch(() => null) : null;
+    if (emp?.contact_email && String(emp.contact_email).trim() !== '') {
+      try {
+        const { sendMail } = require('../../services/email.service');
+        const propInfo = property_info
+          ? await property_info.findOne({ where: { outlet_id: resig.outlet_id } }).catch(() => null)
+          : null;
+        const companyName = propInfo?.property_name || 'Human Resources';
+        await sendMail({
+          db: req.propertyDb,
+          outlet_id: resig.outlet_id,
+          to: emp.contact_email,
+          fromName: companyName,
+          subject: `Resignation Approved - Last Working / Termination Date: ${termination_date} | ${companyName}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 10px;">
+              <h2 style="margin: 0 0 12px 0; color: #1E3A8A;">Resignation Request Approved</h2>
+              <p>Dear <strong>${emp.full_name}</strong> (${emp.employee_code}),</p>
+              <p>Your resignation request (<em>${resig.email_title}</em>) has been approved by HR.</p>
+              <p><strong>Scheduled Termination / Last Working Date:</strong> ${termination_date}</p>
+              ${hr_remarks ? `<p><strong>HR Remarks:</strong> ${hr_remarks}</p>` : ''}
+              <p style="color: #475569; font-size: 12.5px; margin-top: 20px;"><strong>HR Department - ${companyName}</strong></p>
+            </div>
+          `
+        });
+      } catch (_) {}
+    }
+
+    return res.json({
+      success: true,
+      data: resig,
+      message: resig.status === 'COMPLETED'
+        ? `Resignation approved and employee auto-terminated effective ${termination_date}.`
+        : `Resignation approved. Employee will be auto-terminated on ${termination_date}.`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.rejectResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations } = req.propertyDb.models;
+    const { id } = req.params;
+    const { hr_remarks } = req.body || {};
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+    if (String(resig.status).toUpperCase() !== 'PENDING') {
+      return res.status(400).json({ success: false, message: `Cannot reject: resignation is already ${resig.status}.` });
+    }
+
+    await resig.update({
+      status: 'REJECTED',
+      hr_remarks: hr_remarks || null
+    });
+
+    return res.json({ success: true, data: resig, message: 'Resignation request rejected.' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.cancelResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations, hr_employees } = req.propertyDb.models;
+    const { id } = req.params;
+    const { cancel_reason } = req.body || {};
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+
+    const currentStatus = String(resig.status || '').toUpperCase();
+    if (!['PENDING', 'APPROVED'].includes(currentStatus)) {
+      return res.status(400).json({ success: false, message: `Cannot cancel resignation in status ${resig.status}.` });
+    }
+
+    // Check if employee is already terminated
+    const emp = hr_employees ? await hr_employees.findByPk(resig.employee_id).catch(() => null) : null;
+    if (resig.auto_terminated_at || (emp && String(emp.status || '').toLowerCase() === 'terminated')) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot cancel: employee has already been terminated (${resig.approved_termination_date || emp?.terminated_date || ''}).`
+      });
+    }
+
+    await resig.update({
+      status: 'CANCELLED',
+      cancelled_by: req.user?.id || null,
+      cancelled_at: new Date(),
+      cancel_reason: cancel_reason || 'Cancelled before termination date'
+    });
+
+    return res.json({ success: true, data: resig, message: 'Resignation request cancelled successfully.' });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }

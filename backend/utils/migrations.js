@@ -5858,6 +5858,34 @@ COMMIT;
           ALTER COLUMN source_module SET NOT NULL;
       `);
         }
+    },
+    {
+        version: 145,
+        description: 'Create hr_resignations table for employee app resignation requests and auto-termination',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS hr_resignations (
+          id SERIAL PRIMARY KEY,
+          outlet_id INTEGER NOT NULL,
+          employee_id INTEGER NOT NULL,
+          email_title VARCHAR(255) NOT NULL,
+          email_body TEXT NOT NULL,
+          preferred_last_date DATE,
+          status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+          approved_termination_date DATE,
+          hr_remarks TEXT,
+          approved_by INTEGER,
+          approved_at TIMESTAMP WITH TIME ZONE,
+          cancelled_by INTEGER,
+          cancelled_at TIMESTAMP WITH TIME ZONE,
+          cancel_reason TEXT,
+          auto_terminated_at TIMESTAMP WITH TIME ZONE,
+          created_by INTEGER,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

@@ -760,39 +760,56 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
         targetIds = [reqId];
     }
 
-    let whereClause = `is_active = TRUE AND outlet_id IN (${targetIds.join(',')})`;
     const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
+    let searchFilter = '';
     const binds: any[] = [];
-
-    if (filter === 'low_stock') {
-        binds.push(threshold);
-        whereClause += ` AND COALESCE(opening_balance, 0) <= $${binds.length} AND COALESCE(opening_balance, 0) > 0`;
-    } else if (filter === 'out_of_stock') {
-        whereClause += ` AND COALESCE(opening_balance, 0) <= 0`;
-    }
-
     if (search) {
         binds.push(`%${search}%`);
-        whereClause += ` AND (item_name ILIKE $${binds.length} OR item_code ILIKE $${binds.length} OR barcode ILIKE $${binds.length})`;
+        searchFilter = ` AND (im.item_name ILIKE $${binds.length} OR im.item_code ILIKE $${binds.length} OR im.barcode ILIKE $${binds.length})`;
+    }
+
+    let stockHaving = '';
+    if (filter === 'low_stock') {
+        binds.push(threshold);
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= $${binds.length} AND (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) > 0`;
+    } else if (filter === 'out_of_stock') {
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= 0`;
+    } else if (filter === 'negative') {
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) < 0`;
     }
 
     const itemsSql = `
-        SELECT id, item_code, item_name, barcode, item_group, sub_category, unit, rate, opening_balance, outlet_id
-        FROM item_master
-        WHERE ${whereClause}
-        ORDER BY opening_balance ASC, item_name ASC
+        SELECT
+            im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.outlet_id,
+            (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+        FROM item_master im
+        LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+        WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})${searchFilter}
+        GROUP BY im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.opening_balance, im.outlet_id
+        ${stockHaving}
+        ORDER BY current_stock ASC, im.item_name ASC
         LIMIT ${limit}
     `;
 
-    // Overview statistics for authorized outlets only
+    // Overview statistics for authorized outlets only using live stock_ledger balance
     const statsSql = `
-        SELECT 
+        WITH live_stock AS (
+            SELECT
+                im.id,
+                im.rate,
+                (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+            FROM item_master im
+            LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+            WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})
+            GROUP BY im.id, im.rate, im.opening_balance
+        )
+        SELECT
             COUNT(*) as total_items,
-            COUNT(*) FILTER (WHERE COALESCE(opening_balance, 0) <= ${threshold} AND COALESCE(opening_balance, 0) > 0) as low_stock_count,
-            COUNT(*) FILTER (WHERE COALESCE(opening_balance, 0) <= 0) as out_of_stock_count,
-            COALESCE(SUM(COALESCE(opening_balance, 0) * COALESCE(rate, 0)), 0) as total_valuation
-        FROM item_master
-        WHERE is_active = TRUE AND outlet_id IN (${targetIds.join(',')})
+            COUNT(*) FILTER (WHERE current_stock <= ${threshold} AND current_stock > 0) as low_stock_count,
+            COUNT(*) FILTER (WHERE current_stock <= 0) as out_of_stock_count,
+            COUNT(*) FILTER (WHERE current_stock < 0) as negative_stock_count,
+            COALESCE(SUM(current_stock * COALESCE(rate, 0)), 0) as total_valuation
+        FROM live_stock
     `;
 
     let items: any[] = [];
@@ -812,26 +829,30 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
     const totalItems = Number(stats.total_items || items.length);
     const lowStockCount = Number(stats.low_stock_count || 0);
     const outOfStockCount = Number(stats.out_of_stock_count || 0);
+    const negativeStockCount = Number(stats.negative_stock_count || 0);
     const totalValuation = Number(stats.total_valuation || 0);
 
-    const mappedItems = items.map((it: any) => ({
-        id: it.id,
-        outletId: it.outlet_id,
-        code: it.item_code,
-        name: it.item_name,
-        barcode: it.barcode || '',
-        category: it.item_group || it.sub_category || 'General',
-        unit: it.unit || 'PCS',
-        sellingPrice: Number(it.rate || 0),
-        currentStock: Number(it.opening_balance || 0),
-        status: Number(it.opening_balance || 0) <= 0 ? 'OUT_OF_STOCK' : (Number(it.opening_balance || 0) <= threshold ? 'LOW_STOCK' : 'IN_STOCK')
-    }));
+    const mappedItems = items.map((it: any) => {
+        const curStock = Number(it.current_stock ?? 0);
+        return {
+            id: it.id,
+            outletId: it.outlet_id,
+            code: it.item_code,
+            name: it.item_name,
+            barcode: it.barcode || '',
+            category: it.item_group || it.sub_category || 'General',
+            unit: it.unit || 'PCS',
+            sellingPrice: Number(it.rate || 0),
+            currentStock: curStock,
+            status: curStock < 0 ? 'NEGATIVE_STOCK' : (curStock === 0 ? 'OUT_OF_STOCK' : (curStock <= threshold ? 'LOW_STOCK' : 'IN_STOCK'))
+        };
+    });
 
     const summaryText = `📦 INVENTORY HEALTH SNAPSHOT (Outlets: ${targetIds.map(i => `#${i}`).join(', ')})
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 • Total Active Catalog SKUs: ${totalItems}
 • Low Stock Alert (<= ${threshold} units): ${lowStockCount} items
-• Out of Stock (0 stock): ${outOfStockCount} items
+• Out of Stock (<= 0 stock): ${outOfStockCount} items (${negativeStockCount} negative)
 • Total Inventory Value: ${currency.format(totalValuation)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Showing ${mappedItems.length} items (Filter: ${filter}):
@@ -843,6 +864,7 @@ ${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.
             totalItems,
             lowStockCount,
             outOfStockCount,
+            negativeStockCount,
             totalValuation
         },
         count: mappedItems.length,
@@ -875,14 +897,18 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
     }
 
     const searchSql = `
-        SELECT id, item_code, item_name, barcode, item_group, sub_category, unit, rate, opening_balance, outlet_id
-        FROM item_master
-        WHERE is_active = TRUE
-          AND outlet_id IN (${targetIds.join(',')})
-          AND (item_name ILIKE $1 OR item_code ILIKE $1 OR barcode ILIKE $1 OR item_group ILIKE $1)
+        SELECT
+            im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.outlet_id,
+            (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS available_stock
+        FROM item_master im
+        LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+        WHERE im.is_active = TRUE
+          AND im.outlet_id IN (${targetIds.join(',')})
+          AND (im.item_name ILIKE $1 OR im.item_code ILIKE $1 OR im.barcode ILIKE $1 OR im.item_group ILIKE $1)
+        GROUP BY im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.opening_balance, im.outlet_id
         ORDER BY 
-          CASE WHEN item_name ILIKE $1 THEN 1 ELSE 2 END,
-          item_name ASC
+          CASE WHEN im.item_name ILIKE $1 THEN 1 ELSE 2 END,
+          im.item_name ASC
         LIMIT ${limit}
     `;
 
@@ -905,7 +931,7 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
         category: r.item_group || r.sub_category || 'General',
         unit: r.unit || 'PCS',
         sellingPrice: Number(r.rate || 0),
-        availableStock: Number(r.opening_balance || 0)
+        availableStock: Number(r.available_stock ?? 0)
     }));
 
     const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
@@ -1178,6 +1204,11 @@ export async function handleJsonRpc(db: any, outletContext: any = 1, request: an
     }
 
     const scope = normalizeOutletScope(outletContext);
+
+    // JSON-RPC 2.0 Notifications (e.g. notifications/initialized) must not receive an error response
+    if (method && String(method).startsWith('notifications/')) {
+        return null;
+    }
 
     switch (method) {
         case 'initialize':

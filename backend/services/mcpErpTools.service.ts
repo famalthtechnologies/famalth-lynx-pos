@@ -1042,6 +1042,8 @@ export async function toolApprovePurchaseOrder(db: any, scope: any, args: any) {
         .map((it: any) => `<tr><td>${it.item_name} (${it.item_code})</td><td>${it.qty} ${it.unit || ''}</td><td>${it.rate}</td><td>${it.total_after_tax}</td></tr>`)
         .join('');
       await sendMail({
+        db: activeDb,
+        outlet_id: outletId,
         to: targetEmail,
         subject: `Approved Purchase Order ${po.po_no}`,
         html: `<h3>Purchase Order ${po.po_no} Approved</h3>
@@ -1050,7 +1052,6 @@ export async function toolApprovePurchaseOrder(db: any, scope: any, args: any) {
                  <tr><th>Item</th><th>Qty</th><th>Rate</th><th>Total</th></tr>
                  ${linesHtml}
                </table>`,
-        outletId,
       });
       emailStatus = `SENT_TO_${targetEmail}`;
     } catch (mailErr: any) {

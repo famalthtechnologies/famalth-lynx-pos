@@ -30,6 +30,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
   
   List<Map<String, dynamic>> _leaveRequests = [];
   List<Map<String, dynamic>> _loanRequests = [];
+  List<Map<String, dynamic>> _resignationRequests = [];
   List<Map<String, dynamic>> _attendancePunches = [];
   List<Map<String, dynamic>> _employeesList = [];
   List<Map<String, dynamic>> _shiftsList = [];
@@ -78,17 +79,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
         safeGet('/api/hrms/holidays'),
         safeGet(ApiEndpoints.hrmsLeaveTypes),
         safeGet(ApiEndpoints.hrmsOffices),
+        safeGet(ApiEndpoints.hrmsResignations),
       ]);
 
       setState(() {
-        _employeesList     = List<Map<String, dynamic>>.from(results[0]['data'] ?? []);
-        _attendancePunches = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
-        _leaveRequests     = List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
-        _loanRequests      = List<Map<String, dynamic>>.from(results[3]['data'] ?? []);
-        _shiftsList        = List<Map<String, dynamic>>.from(results[4]['data'] ?? []);
-        _holidaysList      = List<Map<String, dynamic>>.from(results[5]['data'] ?? []);
-        _leaveTypesList    = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
-        _offices           = List<Map<String, dynamic>>.from(results[7]['data'] ?? []);
+        _employeesList       = List<Map<String, dynamic>>.from(results[0]['data'] ?? []);
+        _attendancePunches   = List<Map<String, dynamic>>.from(results[1]['data'] ?? []);
+        _leaveRequests       = List<Map<String, dynamic>>.from(results[2]['data'] ?? []);
+        _loanRequests        = List<Map<String, dynamic>>.from(results[3]['data'] ?? []);
+        _shiftsList          = List<Map<String, dynamic>>.from(results[4]['data'] ?? []);
+        _holidaysList        = List<Map<String, dynamic>>.from(results[5]['data'] ?? []);
+        _leaveTypesList      = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
+        _offices             = List<Map<String, dynamic>>.from(results[7]['data'] ?? []);
+        _resignationRequests = List<Map<String, dynamic>>.from(results[8]['data'] ?? []);
       });
     } catch (_) {}
     finally { setState(() => _isLoading = false); }
@@ -171,6 +174,123 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
       }
     } catch (_) {}
     finally { _loadData(); }
+  }
+
+  Future<void> _approveResignationDialog(Map<String, dynamic> r) async {
+    DateTime selectedDate = DateTime.now().add(const Duration(days: 30));
+    if (r['preferred_last_date'] != null) {
+      final parsed = DateTime.tryParse(r['preferred_last_date'].toString());
+      if (parsed != null) selectedDate = parsed;
+    }
+    final remarksCtrl = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Approve Resignation & Set Termination Date', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Employee will be automatically terminated from the system on the selected date.', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.event, size: 16),
+                label: Text('Termination Date: ${DateFormat('yyyy-MM-dd').format(selectedDate)}'),
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: selectedDate,
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (picked != null) setDlgState(() => selectedDate = picked);
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: remarksCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'HR Remarks (Optional)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dlgCtx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(dlgCtx, true),
+              child: const Text('Approve'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    setState(() => _isLoading = true);
+    try {
+      final res = await ApiClient.put('${ApiEndpoints.hrmsResignations}/${r['id']}/approve', {
+        'termination_date': DateFormat('yyyy-MM-dd').format(selectedDate),
+        'hr_remarks': remarksCtrl.text.trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text((res['message'] ?? 'Resignation approved').toString()),
+            backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      }
+    } finally {
+      _loadData();
+    }
+  }
+
+  Future<void> _rejectResignation(int id) async {
+    setState(() => _isLoading = true);
+    try {
+      final res = await ApiClient.put('${ApiEndpoints.hrmsResignations}/$id/reject', {});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text((res['message'] ?? 'Resignation rejected').toString()), behavior: SnackBarBehavior.floating),
+        );
+      }
+    } catch (_) {}
+    finally { _loadData(); }
+  }
+
+  Future<void> _cancelResignation(int id) async {
+    setState(() => _isLoading = true);
+    try {
+      final res = await ApiClient.put('${ApiEndpoints.hrmsResignations}/$id/cancel', {
+        'cancel_reason': 'Cancelled by HR before termination date',
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text((res['message'] ?? 'Approved resignation cancelled').toString()),
+            backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      }
+    } finally {
+      _loadData();
+    }
   }
 
   Future<void> _handleLoanAction(int id, String status) async {
@@ -867,9 +987,159 @@ class _AttendanceScreenState extends State<AttendanceScreen> with SingleTickerPr
       return st != 'pending' && st != 'pending approval' && st != 'pending_approval';
     }).toList();
 
+    final pendingResignations = _resignationRequests.where((r) {
+      final st = (r['status'] ?? '').toString().toUpperCase();
+      return st == 'PENDING' || st == 'APPROVED';
+    }).toList();
+    final historyResignations = _resignationRequests.where((r) {
+      final st = (r['status'] ?? '').toString().toUpperCase();
+      return st != 'PENDING' && st != 'APPROVED';
+    }).toList();
+
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
+        _sectionHeader('Resignation Requests & Scheduled Terminations (${pendingResignations.length})'),
+        if (pendingResignations.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            child: Text('No pending or scheduled resignation requests.', style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic, fontSize: 13)),
+          )
+        else
+          ...pendingResignations.map((r) {
+            final emp = r['employee'] as Map<String, dynamic>?;
+            final empName = emp?['full_name'] ?? _lookupEmployeeName(r['employee_id']);
+            final empCode = emp?['employee_code'] ?? '';
+            final st = (r['status'] ?? 'PENDING').toString().toUpperCase();
+            final termDate = r['approved_termination_date']?.toString() ?? '';
+            final isApproved = st == 'APPROVED';
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: isApproved ? const Color(0xFFFCA5A5) : const Color(0xFFE5E7EB)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$empName${empCode.toString().isNotEmpty ? ' ($empCode)' : ''}',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: isApproved ? const Color(0xFFDCFCE7) : const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          isApproved ? 'APPROVED (AUTO-TERMINATION)' : 'PENDING',
+                          style: TextStyle(
+                            color: isApproved ? const Color(0xFF15803D) : const Color(0xFFD97706),
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text('Title: ${r['email_title'] ?? ''}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 3),
+                  Text('${r['email_body'] ?? ''}', style: const TextStyle(fontSize: 12, color: Color(0xFF4B5563))),
+                  if (r['preferred_last_date'] != null) ...[
+                    const SizedBox(height: 4),
+                    Text('Preferred Last Date: ${r['preferred_last_date']}', style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280))),
+                  ],
+                  if (isApproved && termDate.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text('Scheduled Termination Date: $termDate', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (!isApproved) ...[
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          onPressed: () => _rejectResignation(r['id'] as int),
+                          child: const Text('Reject', style: TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFECFDF5),
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          onPressed: () => _approveResignationDialog(r),
+                          child: const Text('Approve & Set Termination Date', style: TextStyle(color: Color(0xFF059669), fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ] else ...[
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          onPressed: () => _cancelResignation(r['id'] as int),
+                          child: const Text('Cancel Approved Request', style: TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+        if (historyResignations.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _sectionHeader('Resignation History (${historyResignations.length})'),
+          ...historyResignations.take(10).map((r) {
+            final emp = r['employee'] as Map<String, dynamic>?;
+            final empName = emp?['full_name'] ?? _lookupEmployeeName(r['employee_id']);
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(empName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        Text('${r['email_title'] ?? ''}${r['approved_termination_date'] != null ? ' • Term: ${r['approved_termination_date']}' : ''}',
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280))),
+                      ],
+                    ),
+                  ),
+                  Text((r['status'] ?? '').toString().toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                ],
+              ),
+            );
+          }),
+        ],
+        const SizedBox(height: 16),
         _sectionHeader('Leave Requests needing Approval (${pendingLeaves.length})'),
         if (pendingLeaves.isEmpty)
           const Padding(

@@ -205,6 +205,9 @@ class ApiEndpoints {
   static const hrmsEmployeeResetPassword = '/api/hrms/employee-auth/forgot-password/reset';
   static const hrmsEmployeeRequestLoan = '/api/hrms/employee/request-loan';
   static const hrmsEmployeeRequestRaise = '/api/hrms/employee/request-salary-raise';
+  static const hrmsEmployeeRequestResignation = '/api/hrms/employee/request-resignation';
+  static const hrmsEmployeeResignations = '/api/hrms/employee/resignations';
+  static const hrmsResignations = '/api/hrms/resignations';
   static const hrmsEmployees = '/api/hrms/employees';
   static const hrmsAttendance = '/api/hrms/attendance';
   static const hrmsLeaves = '/api/hrms/leaves';
