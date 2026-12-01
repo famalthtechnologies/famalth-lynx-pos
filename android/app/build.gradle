@@ -96,12 +96,12 @@ android {
         employee {
             dimension "default"
             applicationId "com.retailpos.employee"
-            resValue "string", "app_name", "Staff Attendance"
+            resValue "string", "app_name", "Attendance"
         }
         driver {
             dimension "default"
             applicationId "com.retailpos.driver"
-            resValue "string", "app_name", "Truck Driver"
+            resValue "string", "app_name", "Driver"
         }
     }
 
