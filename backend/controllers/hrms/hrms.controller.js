@@ -2020,11 +2020,22 @@ exports.payLoan = async (req, res) => {
     }
 };
 // ==================== PAYROLL ====================
+function payrollCents(value) {
+    return Number.isFinite(value)
+        ? Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100)
+        : 0;
+}
+function payrollAmount(value) {
+    return payrollCents(value) / 100;
+}
 exports.previewPayroll = async (req, res) => {
     try {
         const { hr_employees, hr_shifts, hr_attendance_punches, hr_sales_commissions, hr_loans, hr_cashier_handovers, outlet_settings, hr_holidays, hr_arrears } = req.propertyDb.models;
         const { pay_period } = req.body;
-        const start = moment(pay_period, 'YYYY-MM').startOf('month');
+        const start = moment(pay_period, 'YYYY-MM', true).startOf('month');
+        if (!start.isValid()) {
+            return res.status(400).json({ success: false, message: 'Pay period must be in YYYY-MM format.' });
+        }
         const end = moment(pay_period, 'YYYY-MM').endOf('month');
         const total_days = end.date();
         const settingsRecord = await outlet_settings.findOne({ where: { outlet_id: req.user.outlet_id } });
@@ -2095,7 +2106,7 @@ exports.previewPayroll = async (req, res) => {
                     calcEnd = empTermDate;
                 }
             }
-            if (calcStart.isAfter(monthEnd) || calcEnd.isBefore(monthStart)) {
+            if (calcStart.isAfter(calcEnd)) {
                 continue;
             }
             const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
@@ -2103,6 +2114,8 @@ exports.previewPayroll = async (req, res) => {
             let weekly_offs_count = 0, holidays_count = 0;
             let total_working_hours = 0, total_overtime_hours = 0, total_late_mins = 0;
             let total_less_hours = 0;
+            let offDayHours = 0;
+            let earnedCompOffs = 0;
             let empWorkingHoursPerDay = workingHoursPerDay;
             const empShift = emp.shift || {};
             if (empShift.start_time && empShift.end_time) {
@@ -2115,7 +2128,8 @@ exports.previewPayroll = async (req, res) => {
                     empWorkingHoursPerDay = shiftDurationMins / 60;
                 }
             }
-            for (let d = moment(calcStart); d.isSameOrBefore(calcEnd); d.add(1, 'days')) {
+            let monthlyWorkingDays = 0;
+            for (let d = moment(monthStart); d.isSameOrBefore(monthEnd); d.add(1, 'days')) {
                 const dateStr = d.format('YYYY-MM-DD');
                 const punch = punches.find(p => p.punch_date === dateStr);
                 const punchStatusLower = (punch?.status || '').toString().trim().toLowerCase();
@@ -2143,18 +2157,20 @@ exports.previewPayroll = async (req, res) => {
                         isWeeklyOff = true;
                     }
                 }
-                if (isHoliday) {
-                    holidays_count++;
-                    if (punch) {
-                        const hw = parseFloat(punch.hours_worked) || 0.0;
-                        total_overtime_hours += hw;
-                    }
-                }
-                else if (isWeeklyOff) {
-                    weekly_offs_count++;
-                    if (punch) {
-                        const hw = parseFloat(punch.hours_worked) || 0.0;
-                        total_overtime_hours += hw;
+                if (!isHoliday && !isWeeklyOff)
+                    monthlyWorkingDays++;
+                if (d.isBefore(calcStart, 'day') || d.isAfter(calcEnd, 'day'))
+                    continue;
+                if (isHoliday || isWeeklyOff) {
+                    if (isHoliday)
+                        holidays_count++;
+                    else
+                        weekly_offs_count++;
+                    const hoursWorked = parseFloat(punch?.hours_worked) || 0;
+                    if (hoursWorked > 0) {
+                        offDayHours += hoursWorked;
+                        if (holidayWorkPolicy === 'Comp Off')
+                            earnedCompOffs++;
                     }
                 }
                 else {
@@ -2162,15 +2178,17 @@ exports.previewPayroll = async (req, res) => {
                     if (punch) {
                         total_working_hours += parseFloat(punch.hours_worked) || 0;
                         total_late_mins += parseInt(punch.lateness_mins) || 0;
-                        if (punch.status === 'Present')
+                        const isPresent = punchStatusLower === 'present';
+                        const isHalfDayStatus = punchStatusLower === 'half-day' || punchStatusLower === 'half day';
+                        if (isPresent)
                             present++;
-                        else if (punch.status === 'Half-Day' || punch.status === 'Half Day')
+                        else if (isHalfDayStatus)
                             half_day++;
-                        else if (punch.status === 'Absent')
+                        else if (punchStatusLower === 'absent')
                             absent++;
-                        else if (punch.status === 'Leave' || punch.status === 'On-Leave')
+                        else if (['leave', 'on-leave', 'on leave', 'paid leave'].includes(punchStatusLower))
                             on_leave++;
-                        else if (punch.status === 'Unpaid Leave')
+                        else if (punchStatusLower === 'unpaid leave')
                             unpaid_leave++;
                         const hw = parseFloat(punch.hours_worked) || 0.0;
                         let ot = 0.0;
@@ -2181,9 +2199,8 @@ exports.previewPayroll = async (req, res) => {
                             ot = hw - empWorkingHoursPerDay;
                         }
                         total_overtime_hours += ot;
-                        const isHalfDayStatus = punch.status === 'Half-Day' || punch.status === 'Half Day';
                         const expectedDayHours = isHalfDayStatus ? (empWorkingHoursPerDay * 0.5) : empWorkingHoursPerDay;
-                        if (hw < expectedDayHours && (punch.status === 'Present' || isHalfDayStatus)) {
+                        if (hw < expectedDayHours && (isPresent || isHalfDayStatus)) {
                             total_less_hours += (expectedDayHours - hw);
                         }
                     }
@@ -2203,38 +2220,24 @@ exports.previewPayroll = async (req, res) => {
                     }
                 }
             }
-            // ── Payroll Calculation ─────────────────────────────────────────────────────
-            // Enterprise standard: Full monthly salary minus deductions for absent days.
-            // Divisor = total working days in active period (excludes weekly offs & holidays).
-            // Per-day rate = base_salary / divisor.
-            // Paid days = present + (0.5 × half_day) + on_leave (approved paid leave).
-            // Absent deduction = absent_days × per_day_rate (no pay for missed working days).
             const absentDays = absent + (0.5 * half_day);
-            const totalDaysInMonth = monthEnd.diff(monthStart, 'days') + 1;
-            let divisor = totalDaysInMonth;
+            const paidWorkingDays = present + (0.5 * half_day) + on_leave;
+            let divisor = total_days;
+            let salaryDays = paidWorkingDays + weekly_offs_count + holidays_count;
             if (calculationMethod === 'Fixed Days') {
-                divisor = fixedWorkingDays || 26;
+                divisor = Math.max(1, fixedWorkingDays);
+                // Start with a full fixed-month salary, then remove missed scheduled time.
+                salaryDays = divisor - Math.max(0, monthlyWorkingDays - paidWorkingDays);
             }
             else if (calculationMethod === 'Working Days') {
-                divisor = Math.max(1, totalDaysInMonth - weekly_offs_count - holidays_count);
+                divisor = Math.max(1, monthlyWorkingDays);
+                salaryDays = paidWorkingDays;
             }
-            const hasVerifiedActivity = (present + (0.5 * half_day) + on_leave) > 0;
-            const salary_days = calculationMethod === 'Working Days'
-                ? (present + (0.5 * half_day) + on_leave)
-                : (hasVerifiedActivity ? (present + (0.5 * half_day) + on_leave + weekly_offs_count + holidays_count) : 0);
-            const prorated_salary_days = Math.min(divisor, salary_days);
+            const prorated_salary_days = paidWorkingDays > 0 ? Math.max(0, Math.min(divisor, salaryDays)) : 0;
             const base = parseFloat(emp.base_salary) || 0;
-            // Per-day salary rate based on full month divisor
             const perDayRate = base / divisor;
-            // Salary = (paid_days / divisor) × monthly_base
-            let prorated_salary = parseFloat((perDayRate * prorated_salary_days).toFixed(2));
-            // If employee has zero verified attendance and no approved leaves → zero salary
-            // Used as a flag to skip commissions/bonuses for completely absent employees
+            const prorated_salary = payrollAmount(perDayRate * prorated_salary_days);
             const salaryOverrideZero = prorated_salary_days === 0;
-            if (salaryOverrideZero) {
-                absent = divisor; // all working days marked absent for display
-                prorated_salary = 0;
-            }
             let commissions = 0;
             if (hr_sales_commissions) {
                 const comms = await hr_sales_commissions.findAll({
@@ -2354,17 +2357,20 @@ exports.previewPayroll = async (req, res) => {
                 }
             }
             const hourlyRate = base / divisor / empWorkingHoursPerDay;
-            const overtimePay = salaryOverrideZero ? 0 : parseFloat((total_overtime_hours * hourlyRate * (holidayOvertimeMultiplier || 1.5)).toFixed(2));
-            const less_hours_debit = salaryOverrideZero ? 0 : parseFloat((total_less_hours * hourlyRate).toFixed(2));
+            if (holidayWorkPolicy === 'Paid Overtime')
+                total_overtime_hours += offDayHours;
+            const overtimePay = payrollAmount(total_overtime_hours * hourlyRate * holidayOvertimeMultiplier);
+            const less_hours_debit = salaryOverrideZero ? 0 : payrollAmount(total_less_hours * hourlyRate);
             const payStructure = emp.payStructure || {};
-            const components = payStructure.components || [];
+            const components = (payStructure.components || []).filter(c => c.is_active !== false);
             let basic = prorated_salary;
-            const basicComp = components.find(c => c.name.toLowerCase().includes('basic'));
+            const basicComp = components.find(c => c.nature === 'Earning' && /\bbasic\b/i.test(c.name));
             if (basicComp) {
                 const type = basicComp.type;
                 const formula = basicComp.formula || '';
                 if (type === 'Percentage') {
-                    const pct = parseFloat(formula.replace(/%/g, '').trim()) || 50.0;
+                    const configuredPct = parseFloat(formula.replace(/%/g, '').trim());
+                    const pct = Number.isFinite(configuredPct) ? configuredPct : 50;
                     basic = prorated_salary * (pct / 100.0);
                 }
                 else if (type === 'Formula') {
@@ -2375,25 +2381,28 @@ exports.previewPayroll = async (req, res) => {
                     basic = salaryOverrideZero ? 0 : (fixedAmt > 0 ? parseFloat(((fixedAmt / divisor) * prorated_salary_days).toFixed(2)) : prorated_salary * 0.5);
                 }
             }
-            let extraEarnings = 0;
-            let extraDeductions = 0;
+            basic = salaryOverrideZero ? 0 : payrollAmount(basic);
+            let extraEarningsCents = 0;
+            let extraDeductionsCents = 0;
             const breakdown = { payment_status: 'Unpaid', payment_method: 'Cash' };
+            const salaryComponents = [];
             const fixedEarningsComps = [];
             const fixedDeductionsComps = [];
             for (const comp of components) {
-                if (basicComp && comp.id === basicComp.id) {
-                    breakdown[comp.name] = parseFloat(basic.toFixed(2));
+                if (comp === basicComp) {
+                    breakdown[comp.name] = basic;
                     continue;
                 }
                 if (comp.type === 'Fixed') {
                     const fixedAmt = parseFloat(String(comp.formula || '').replace(/[^0-9.]/g, '')) || 0.0;
                     if (fixedAmt > 0) {
-                        const val = salaryOverrideZero ? 0 : parseFloat(fixedAmt.toFixed(2));
+                        const val = salaryOverrideZero ? 0 : payrollAmount(fixedAmt);
                         breakdown[comp.name] = val;
+                        salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
                         if (comp.nature === 'Earning')
-                            extraEarnings += val;
+                            extraEarningsCents += payrollCents(val);
                         else if (comp.nature === 'Deduction')
-                            extraDeductions += val;
+                            extraDeductionsCents += payrollCents(val);
                     }
                     else {
                         if (comp.nature === 'Earning')
@@ -2406,35 +2415,45 @@ exports.previewPayroll = async (req, res) => {
                 let val = 0;
                 if (!salaryOverrideZero) {
                     if (comp.type === 'Percentage') {
-                        const pct = parseFloat(comp.formula.replace(/%/g, '').trim()) || 0.0;
+                        const pct = parseFloat(String(comp.formula || '').replace(/%/g, '').trim()) || 0.0;
                         val = basic * (pct / 100.0);
                     }
                     else if (comp.type === 'Formula') {
                         val = evalFormula(comp.formula, prorated_salary, basic);
                     }
                 }
-                val = parseFloat(val.toFixed(2));
+                val = payrollAmount(val);
                 breakdown[comp.name] = val;
+                salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
                 if (comp.nature === 'Earning') {
-                    extraEarnings += val;
+                    extraEarningsCents += payrollCents(val);
                 }
                 else if (comp.nature === 'Deduction') {
-                    extraDeductions += val;
+                    extraDeductionsCents += payrollCents(val);
                 }
             }
             if (fixedEarningsComps.length > 0) {
-                const allocatedEarningsSoFar = basic + extraEarnings;
-                const remainingProrated = Math.max(0, prorated_salary - allocatedEarningsSoFar);
-                const valPerComp = parseFloat((remainingProrated / fixedEarningsComps.length).toFixed(2));
-                for (const comp of fixedEarningsComps) {
-                    const val = salaryOverrideZero ? 0 : valPerComp;
+                fixedEarningsComps.sort((a, b) => Number(a.id) - Number(b.id));
+                const remainingCents = Math.max(0, payrollCents(prorated_salary) - payrollCents(basic) - extraEarningsCents);
+                const centsPerComponent = Math.floor(remainingCents / fixedEarningsComps.length);
+                const remainder = remainingCents % fixedEarningsComps.length;
+                for (const [index, comp] of fixedEarningsComps.entries()) {
+                    const cents = centsPerComponent + (index < remainder ? 1 : 0);
+                    const val = cents / 100;
                     breakdown[comp.name] = val;
-                    extraEarnings += val;
+                    salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
+                    extraEarningsCents += cents;
                 }
             }
             for (const comp of fixedDeductionsComps) {
                 breakdown[comp.name] = 0.00;
+                salaryComponents.push({ name: comp.name, nature: comp.nature, amount: 0 });
             }
+            commissions = payrollAmount(commissions);
+            loan_deduction = payrollAmount(loan_deduction);
+            penalties = payrollAmount(penalties);
+            empArrears = payrollAmount(empArrears);
+            empBonuses = payrollAmount(empBonuses);
             if (less_hours_debit > 0) {
                 breakdown['Shortage Hours Deduction'] = less_hours_debit;
             }
@@ -2450,34 +2469,34 @@ exports.previewPayroll = async (req, res) => {
             if (empBonuses > 0) {
                 breakdown['Bonus'] = empBonuses;
             }
-            const absent_deduction_amount = salaryOverrideZero ? 0 : ((base / divisor) * absentDays);
+            const requiredHours = payrollAmount((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay);
             breakdown.attendance_analytics = {
+                salary_days: prorated_salary_days,
                 total_working_hours,
                 total_overtime_hours,
                 total_late_mins,
                 total_less_hours,
                 weekdays_count: weekly_offs_count,
                 holidays_count,
-                required_hours: Math.round((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay),
+                required_hours: requiredHours,
                 completed_hours: parseFloat(total_working_hours.toFixed(2)),
                 overtime_addition_amount: overtimePay,
+                earned_comp_offs: earnedCompOffs,
                 late_deduction_amount: 0.00,
-                absent_deduction_amount: parseFloat(absent_deduction_amount.toFixed(2)),
+                absent_deduction_amount: payrollAmount(perDayRate * absentDays),
                 less_hours_debit_amount: less_hours_debit,
                 unpaid_leave_count: unpaid_leave,
-                unpaid_leave_deduction_amount: parseFloat(((base / divisor) * unpaid_leave).toFixed(2))
+                unpaid_leave_deduction_amount: payrollAmount(perDayRate * unpaid_leave)
             };
-            const unpaid_leave_deduction_amount = parseFloat(((base / divisor) * unpaid_leave).toFixed(2));
-            let gross_earnings = 0;
-            if (components.length > 0) {
-                gross_earnings = basic + extraEarnings;
-            }
-            else {
-                gross_earnings = prorated_salary;
-            }
-            const gross = gross_earnings + commissions + overtimePay + empBonuses + empArrears;
-            const total_deductions = loan_deduction + penalties + extraDeductions + less_hours_debit;
-            const net = gross - total_deductions;
+            breakdown.payroll_calculation = {
+                basic_earning: basic,
+                salary_components: salaryComponents,
+                penalty_deduction: penalties
+            };
+            const grossCents = payrollCents(basic) + extraEarningsCents +
+                payrollCents(commissions) + payrollCents(overtimePay) + payrollCents(empBonuses) + payrollCents(empArrears);
+            const deductionCents = payrollCents(loan_deduction) + payrollCents(penalties) +
+                extraDeductionsCents + payrollCents(less_hours_debit);
             results.push({
                 employee_id: emp.id,
                 employee_name: emp.full_name,
@@ -2485,18 +2504,18 @@ exports.previewPayroll = async (req, res) => {
                 base_salary: base,
                 total_days, present, half_day, absent, on_leave,
                 unpaid_leave,
-                unpaid_leave_deduction_amount,
+                unpaid_leave_deduction_amount: breakdown.attendance_analytics.unpaid_leave_deduction_amount,
                 salary_days: prorated_salary_days,
                 prorated_salary,
                 commissions, bonuses: empBonuses, arrears: empArrears,
                 overtime_pay: overtimePay,
-                earned_comp_offs: 0,
-                gross_pay: gross,
+                earned_comp_offs: earnedCompOffs,
+                gross_pay: grossCents / 100,
                 loan_deduction,
                 penalty_deduction: penalties,
-                statutory_deductions: extraDeductions,
-                total_deductions: total_deductions,
-                net_pay: net,
+                statutory_deductions: extraDeductionsCents / 100,
+                total_deductions: deductionCents / 100,
+                net_pay: (grossCents - deductionCents) / 100,
                 components_breakdown: breakdown,
                 total_working_hours,
                 total_overtime_hours,
@@ -2504,11 +2523,11 @@ exports.previewPayroll = async (req, res) => {
                 total_less_hours,
                 weekdays_count: weekly_offs_count,
                 holidays_count,
-                required_hours: Math.round((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay),
+                required_hours: requiredHours,
                 completed_hours: parseFloat(total_working_hours.toFixed(2)),
                 overtime_addition_amount: overtimePay,
                 late_deduction_amount: 0.00,
-                absent_deduction_amount: parseFloat(absent_deduction_amount.toFixed(2)),
+                absent_deduction_amount: breakdown.attendance_analytics.absent_deduction_amount,
                 less_hours_debit_amount: less_hours_debit,
                 unpaid_leave_count: unpaid_leave
             });
@@ -2544,9 +2563,9 @@ exports.runPayroll = async (req, res) => {
         if (!previewData || !previewData.success)
             throw new Error('Preview failed');
         const details = previewData.data;
-        const totalGross = details.reduce((sum, d) => sum + d.gross_pay, 0);
-        const totalDeductions = details.reduce((sum, d) => sum + d.total_deductions, 0);
-        const totalNet = details.reduce((sum, d) => sum + d.net_pay, 0);
+        const totalGross = details.reduce((sum, d) => sum + payrollCents(d.gross_pay), 0) / 100;
+        const totalDeductions = details.reduce((sum, d) => sum + payrollCents(d.total_deductions), 0) / 100;
+        const totalNet = details.reduce((sum, d) => sum + payrollCents(d.net_pay), 0) / 100;
         const run = await hr_payroll_runs.create({
             pay_period,
             run_date: moment().format('YYYY-MM-DD'),
@@ -2659,15 +2678,15 @@ exports.runPayroll = async (req, res) => {
                         outlet_id: req.user.outlet_id
                     });
                 }
-                const currentYear = moment().year();
+                const payPeriodYear = Number(pay_period.slice(0, 4));
                 let balance = await hr_leave_balances.findOne({
-                    where: { employee_id: d.employee_id, leave_type_id: leaveType.id, year: currentYear }
+                    where: { employee_id: d.employee_id, leave_type_id: leaveType.id, year: payPeriodYear }
                 });
                 if (!balance) {
                     await hr_leave_balances.create({
                         employee_id: d.employee_id,
                         leave_type_id: leaveType.id,
-                        year: currentYear,
+                        year: payPeriodYear,
                         allocated_quota: d.earned_comp_offs,
                         used_quota: 0.0,
                         outlet_id: req.user.outlet_id
@@ -3333,6 +3352,7 @@ exports.savePayrollSettings = async (req, res) => {
             });
         }
         const settingsObj = record.settings || {};
+        const existingSchedule = settingsObj.pay_schedule || {};
         settingsObj.pay_schedule = {
             calculation_method: calculation_method || 'Actual Days',
             fixed_working_days: parseInt(fixed_working_days) || 26,
@@ -3341,8 +3361,8 @@ exports.savePayrollSettings = async (req, res) => {
             pay_date_value: parseInt(pay_date_value) || 1,
             first_month: first_month || '',
             first_date: first_date || null,
-            holiday_work_policy: holiday_work_policy || 'Normal Pay',
-            holiday_overtime_multiplier: parseFloat(holiday_overtime_multiplier) || 1.5
+            holiday_work_policy: holiday_work_policy || existingSchedule.holiday_work_policy || 'Normal Pay',
+            holiday_overtime_multiplier: parseFloat(holiday_overtime_multiplier ?? existingSchedule.holiday_overtime_multiplier) || 1.5
         };
         await record.update({ settings: settingsObj });
         return res.json({ success: true, data: settingsObj.pay_schedule });
