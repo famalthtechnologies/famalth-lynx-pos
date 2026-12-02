@@ -57,6 +57,42 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   }
 
   List<Map<String, dynamic>> _registeredCustomers = [];
+  Map<String, double> _stockByCode = {};
+  bool _allowNegativeStock = false;
+
+  double _availableStockFor(Item it) {
+    final code = it.itemCode.trim();
+    if (_stockByCode.containsKey(code)) {
+      return _stockByCode[code]!;
+    }
+    return it.openingBalance;
+  }
+
+  Future<void> _loadStockAndSettings() async {
+    try {
+      final results = await Future.wait([
+        ApiClient.get(ApiEndpoints.stockBalance, silent: true).catchError((_) => {'success': false}),
+        ApiClient.get(ApiEndpoints.settings, silent: true).catchError((_) => {'success': false}),
+      ]);
+      final stockRes = results[0];
+      if (stockRes['success'] == true && stockRes['data'] is List) {
+        final Map<String, double> map = {};
+        for (final row in (stockRes['data'] as List)) {
+          final code = (row['code'] ?? row['item_code'] ?? '').toString().trim();
+          final qty = double.tryParse((row['qty'] ?? row['current_stock'] ?? 0).toString()) ?? 0.0;
+          if (code.isNotEmpty) map[code] = qty;
+        }
+        _stockByCode = map;
+      }
+      final setRes = results[1];
+      final setData = setRes['data'] ?? setRes;
+      if (setData is Map) {
+        final rawAllow = setData['allow_negative_stock'] ?? setData['allowNegativeStock'];
+        _allowNegativeStock = rawAllow == true || rawAllow == 1 || rawAllow?.toString() == 'true';
+      }
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
 
   Future<void> _loadData() async {
     final restCtrl = Provider.of<RestaurantController>(context, listen: false);
@@ -69,6 +105,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
       transportCtrl.loadActiveTrips(),
       _itemController.load(),
       _loadRegisteredCustomers(),
+      _loadStockAndSettings(),
     ]);
     if (mounted) {
       setState(() => _isInit = true);
@@ -2178,9 +2215,10 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
               if (searchQuery.isEmpty) return true;
               final q = searchQuery.toLowerCase();
               final name = it.itemName.toLowerCase();
-              final code = (it.itemCode ?? '').toLowerCase();
-              final barcode = (it.barcode ?? '').toLowerCase();
-              return name.contains(q) || code.contains(q) || barcode.contains(q);
+              final code = it.itemCode.toLowerCase();
+              final barcode = it.barcode.toLowerCase();
+              final brand = it.brand.toLowerCase();
+              return name.contains(q) || code.contains(q) || barcode.contains(q) || brand.contains(q);
             }).toList();
 
             return AlertDialog(
@@ -2224,29 +2262,44 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                 final item = filteredItems[i];
                                 final isSelected = selectedQtys.containsKey(item.id);
                                 final qty = selectedQtys[item.id] ?? 1.0;
+                                final availStock = _availableStockFor(item);
+                                final outOfStock = !_allowNegativeStock && availStock <= 0;
+                                final brandText = item.brand.trim();
+                                final stockFmt = availStock == availStock.roundToDouble()
+                                    ? availStock.toInt().toString()
+                                    : availStock.toStringAsFixed(2);
 
                                 return ListTile(
                                   dense: true,
                                   leading: Checkbox(
                                     value: isSelected,
                                     activeColor: const Color(0xFF008060),
-                                    onChanged: (val) {
-                                      setPickerState(() {
-                                        if (val == true) {
-                                          selectedQtys[item.id] = 1.0;
-                                        } else {
-                                          selectedQtys.remove(item.id);
-                                        }
-                                      });
-                                    },
+                                    onChanged: outOfStock
+                                        ? null
+                                        : (val) {
+                                            setPickerState(() {
+                                              if (val == true) {
+                                                selectedQtys[item.id] = (!_allowNegativeStock && availStock < 1) ? availStock : 1.0;
+                                              } else {
+                                                selectedQtys.remove(item.id);
+                                              }
+                                            });
+                                          },
                                   ),
                                   title: Text(
-                                    item.itemName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    brandText.isNotEmpty ? '${item.itemName} ($brandText)' : item.itemName,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: outOfStock ? Colors.grey : null,
+                                    ),
                                   ),
                                   subtitle: Text(
-                                    'Code: ${item.itemCode ?? 'N/A'} • Unit: ${item.unit} • Rate: ${CurrencyService.format(item.rate)}',
-                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                    'Code: ${item.itemCode} • ${brandText.isNotEmpty ? 'Brand: $brandText • ' : ''}Unit: ${item.unit} • Rate: ${CurrencyService.format(item.rate)} • Stock: $stockFmt',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: availStock <= 0 ? Colors.red.shade600 : Colors.grey,
+                                    ),
                                   ),
                                   trailing: isSelected
                                       ? SizedBox(
@@ -2287,6 +2340,15 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                                   onChanged: (val) {
                                                     final parsed = double.tryParse(val.trim());
                                                     if (parsed != null && parsed > 0) {
+                                                      if (!_allowNegativeStock && parsed > availStock) {
+                                                        ScaffoldMessenger.of(context).showSnackBar(
+                                                          SnackBar(
+                                                            content: Text('Only $stockFmt ${item.unit} available for ${item.itemName}'),
+                                                            backgroundColor: Colors.red.shade700,
+                                                            duration: const Duration(seconds: 2),
+                                                          ),
+                                                        );
+                                                      }
                                                       selectedQtys[item.id] = parsed;
                                                     }
                                                   },
@@ -2301,6 +2363,16 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                                 icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF008060)),
                                                 onPressed: () {
+                                                  if (!_allowNegativeStock && qty + 1 > availStock) {
+                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text('Cannot exceed available stock ($stockFmt ${item.unit}) for ${item.itemName}'),
+                                                        backgroundColor: Colors.red.shade700,
+                                                        duration: const Duration(seconds: 2),
+                                                      ),
+                                                    );
+                                                    return;
+                                                  }
                                                   setPickerState(() {
                                                     final next = qty + 1;
                                                     selectedQtys[item.id] = next;
@@ -2311,18 +2383,28 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                             ],
                                           ),
                                         )
-                                      : OutlinedButton(
-                                          style: OutlinedButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                            side: const BorderSide(color: Color(0xFF008060)),
-                                          ),
-                                          onPressed: () {
-                                            setPickerState(() {
-                                              selectedQtys[item.id] = 1.0;
-                                            });
-                                          },
-                                          child: const Text('+ Add', style: TextStyle(color: Color(0xFF008060), fontSize: 12)),
-                                        ),
+                                      : (outOfStock
+                                          ? Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: Colors.red.shade50,
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: Colors.red.shade200),
+                                              ),
+                                              child: Text('Out of Stock', style: TextStyle(color: Colors.red.shade700, fontSize: 11, fontWeight: FontWeight.bold)),
+                                            )
+                                          : OutlinedButton(
+                                              style: OutlinedButton.styleFrom(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                side: const BorderSide(color: Color(0xFF008060)),
+                                              ),
+                                              onPressed: () {
+                                                setPickerState(() {
+                                                  selectedQtys[item.id] = (!_allowNegativeStock && availStock < 1) ? availStock : 1.0;
+                                                });
+                                              },
+                                              child: const Text('+ Add', style: TextStyle(color: Color(0xFF008060), fontSize: 12)),
+                                            )),
                                 );
                               },
                             ),
@@ -2340,12 +2422,28 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                   onPressed: selectedQtys.isEmpty
                       ? null
                       : () {
+                          if (!_allowNegativeStock) {
+                            for (final entry in selectedQtys.entries) {
+                              final it = catalogItems.firstWhere((element) => element.id == entry.key);
+                              final avail = _availableStockFor(it);
+                              if (entry.value > avail + 0.0001) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Cannot add ${it.itemName}: Requested ${entry.value} exceeds available stock ($avail).'),
+                                    backgroundColor: Colors.red.shade700,
+                                  ),
+                                );
+                                return;
+                              }
+                            }
+                          }
                           final List<Map<String, dynamic>> result = [];
                           selectedQtys.forEach((itemId, qty) {
                             final it = catalogItems.firstWhere((element) => element.id == itemId);
                             result.add({
                               'item_id': it.id,
                               'item_name': it.itemName,
+                              'brand': it.brand,
                               'unit': it.unit,
                               'qty': qty,
                             });
@@ -2369,6 +2467,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
   // =========================================================================
   void _openIssueChallanDialog(BuildContext mainContext) {
     _loadRegisteredCustomers();
+    _loadStockAndSettings();
     final customerNameCtrl = TextEditingController();
     final customerPhoneCtrl = TextEditingController();
     final destinationCtrl = TextEditingController();
@@ -2759,6 +2858,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                       lineItems.add({
                                         'item_id': first.id,
                                         'item_name': first.itemName,
+                                        'brand': first.brand,
                                         'unit': first.unit,
                                         'qty': 1.0,
                                       });
@@ -2811,9 +2911,10 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                         border: OutlineInputBorder(),
                                       ),
                                       items: catalogItems.map((catItem) {
+                                        final b = catItem.brand.trim();
                                         return DropdownMenuItem<int>(
                                           value: catItem.id,
-                                          child: Text('${catItem.itemCode} - ${catItem.itemName} (${catItem.unit})'),
+                                          child: Text('${catItem.itemCode} - ${catItem.itemName}${b.isNotEmpty ? ' [$b]' : ''} (${catItem.unit})'),
                                         );
                                       }).toList(),
                                       onChanged: (val) {
@@ -2822,6 +2923,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                                           setDialogState(() {
                                             row['item_id'] = found.id;
                                             row['item_name'] = found.itemName;
+                                            row['brand'] = found.brand;
                                             row['unit'] = found.unit;
                                           });
                                         }
@@ -2880,6 +2982,35 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                         const SnackBar(content: Text('Please add at least 1 item to dispatch')),
                       );
                       return;
+                    }
+
+                    if (!_allowNegativeStock) {
+                      final Map<int, double> requestedByItem = {};
+                      for (final row in lineItems) {
+                        final id = row['item_id'] as int?;
+                        final q = double.tryParse(row['qty']?.toString() ?? '0') ?? 0.0;
+                        if (id != null) {
+                          requestedByItem[id] = (requestedByItem[id] ?? 0.0) + q;
+                        }
+                      }
+                      for (final entry in requestedByItem.entries) {
+                        final match = catalogItems.where((it) => it.id == entry.key);
+                        if (match.isNotEmpty) {
+                          final it = match.first;
+                          final avail = _availableStockFor(it);
+                          if (entry.value > avail + 0.0001) {
+                            ScaffoldMessenger.of(mainContext).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Insufficient stock for ${it.itemName}: Available $avail ${it.unit}, Requested ${entry.value} ${it.unit}. Negative stock is disabled.',
+                                ),
+                                backgroundColor: Colors.red.shade700,
+                              ),
+                            );
+                            return;
+                          }
+                        }
+                      }
                     }
 
                     // Resolve selected vehicle and driver objects if chosen
@@ -3164,6 +3295,7 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                       _pdfCell('#', bold: true, alignment: pw.Alignment.center),
                       _pdfCell('Item Code', bold: true),
                       _pdfCell('Item Description', bold: true),
+                      _pdfCell('Brand', bold: true),
                       _pdfCell('Unit', bold: true, alignment: pw.Alignment.center),
                       _pdfCell('Quantity Dispatched', bold: true, alignment: pw.Alignment.centerRight),
                     ],
@@ -3171,11 +3303,20 @@ class _DeliveryChallanScreenState extends State<DeliveryChallanScreen> with Sing
                   ...List.generate(itemsList.length, (idx) {
                     final row = itemsList[idx];
                     final qtyVal = double.tryParse(row['qty']?.toString() ?? '0') ?? 0.0;
+                    String brandText = (row['brand'] ?? '').toString().trim();
+                    if (brandText.isEmpty) {
+                      final catMatch = _itemController.list.where((it) =>
+                          it.id == row['item_id'] || it.itemCode == row['item_code']);
+                      if (catMatch.isNotEmpty) {
+                        brandText = catMatch.first.brand.trim();
+                      }
+                    }
                     return pw.TableRow(
                       children: [
                         _pdfCell('${idx + 1}', alignment: pw.Alignment.center),
                         _pdfCell(row['item_code'] ?? 'N/A'),
                         _pdfCell(row['item_name'] ?? 'Item'),
+                        _pdfCell(brandText.isNotEmpty ? brandText : '-'),
                         _pdfCell(row['unit'] ?? 'PCS', alignment: pw.Alignment.center),
                         _pdfCell(qtyVal.toStringAsFixed(2), alignment: pw.Alignment.centerRight, bold: true),
                       ],

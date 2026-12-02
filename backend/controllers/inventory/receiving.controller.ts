@@ -526,15 +526,18 @@ export const updateReceivingItem = async (req: Request, res: Response) => {
                 }, { transaction: t });
             } else {
                 // LESS RECEIVED → STOCK OUT (REVERSAL)
-                await (req as any).propertyDb.models.stock_ledger.create({
+                const { insertLedger } = require('../../services/stockLedger.service');
+                await insertLedger({
+                    db: (req as any).propertyDb,
                     outlet_id: item.outlet_id,
                     item_code: item.item_code,
                     txn_date: new Date(),
                     txn_type: 'GRN_REVERSE',
                     ref_no: `GRN-UPD-${item.grn_id}`,
-                    qty_in: 0,
-                    qty_out: Math.abs(diffQty)
-                }, { transaction: t });
+                    qty_out: Math.abs(diffQty),
+                    transaction: t,
+                    allow_negative: false
+                });
             }
         }
 
@@ -892,15 +895,18 @@ export const deleteReceivingItem = async (req: Request, res: Response) => {
         const outletId = (req as any).user?.outlet_id || item.outlet_id;
 
         // REVERSE STOCK
-        await (req as any).propertyDb.models.stock_ledger.create({
+        const { insertLedger } = require('../../services/stockLedger.service');
+        await insertLedger({
+            db: (req as any).propertyDb,
             outlet_id: outletId,
             item_code: item.item_code,
             txn_date: new Date(),
             txn_type: 'GRN_DELETE',
             ref_no: `GRN-DEL-${item.grn_id}`,
-            qty_in: 0,
-            qty_out: item.qty
-        }, { transaction: t });
+            qty_out: item.qty,
+            transaction: t,
+            allow_negative: false
+        });
 
         await item.destroy({ transaction: t });
 
@@ -987,16 +993,19 @@ export const cancelReceiving = async (req: Request, res: Response) => {
             return res.status(404).json({ success: false });
         }
 
+        const { insertLedger } = require('../../services/stockLedger.service');
         for (const item of grn.goods_receipt_items) {
-            await (req as any).propertyDb.models.stock_ledger.create({
+            await insertLedger({
+                db: (req as any).propertyDb,
                 outlet_id: grn.outlet_id,
                 item_code: item.item_code,
                 txn_date: new Date(),
                 txn_type: 'GRN_CANCEL',
                 ref_no: grn.grn_no,
-                qty_in: 0,
-                qty_out: item.qty
-            }, { transaction: t });
+                qty_out: item.qty,
+                transaction: t,
+                allow_negative: false
+            });
         }
 
         await grn.update({ status: 'CANCELLED' }, { transaction: t });

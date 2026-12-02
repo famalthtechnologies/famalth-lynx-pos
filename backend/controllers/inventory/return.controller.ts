@@ -198,16 +198,18 @@ exports.updateReturnItem = async (req: any, res: any) => {
                 }, { transaction: t });
             } else {
                 // LESS RETURN → STOCK OUT (REVERSAL)
-                await req.propertyDb.models.stock_ledger.create({
+                const { insertLedger } = require('../../services/stockLedger.service');
+                await insertLedger({
+                    db: req.propertyDb,
                     outlet_id: req.user.outlet_id,
-                    item_id: item.item_id,
                     item_code: item.item_code,
                     txn_date: new Date(),
                     txn_type: 'RETURN_REVERSE',
                     ref_no: `RET-UPD-${item.return_id}`,
-                    qty_in: 0,
-                    qty_out: Math.abs(diffQty)
-                }, { transaction: t });
+                    qty_out: Math.abs(diffQty),
+                    transaction: t,
+                    allow_negative: false
+                });
             }
         }
 
@@ -243,16 +245,18 @@ exports.deleteReturnItem = async (req: any, res: any) => {
         }
 
         // 🔄 REVERSE STOCK
-        await req.propertyDb.models.stock_ledger.create({
+        const { insertLedger } = require('../../services/stockLedger.service');
+        await insertLedger({
+            db: req.propertyDb,
             outlet_id: req.user.outlet_id,
-            item_id: item.item_id,
             item_code: item.item_code,
             txn_date: new Date(),
             txn_type: 'RETURN_DELETE',
             ref_no: `RET-DEL-${item.return_id}`,
-            qty_in: 0,
-            qty_out: item.qty
-        }, { transaction: t });
+            qty_out: item.qty,
+            transaction: t,
+            allow_negative: false
+        });
 
         await item.destroy({ transaction: t });
         await t.commit();
@@ -292,17 +296,19 @@ exports.cancelReturn = async (req: any, res: any) => {
         }
 
         // 🔄 Reverse entire return
+        const { insertLedger } = require('../../services/stockLedger.service');
         for (const item of header.return_items) {
-            await req.propertyDb.models.stock_ledger.create({
+            await insertLedger({
+                db: req.propertyDb,
                 outlet_id: header.outlet_id,
-                item_id: item.item_id,
                 item_code: item.item_code,
                 txn_date: new Date(),
                 txn_type: 'RETURN_CANCEL',
                 ref_no: header.return_no,
-                qty_in: 0,
-                qty_out: item.qty
-            }, { transaction: t });
+                qty_out: item.qty,
+                transaction: t,
+                allow_negative: false
+            });
         }
 
         await header.update({ status: 'CANCELLED' }, { transaction: t });

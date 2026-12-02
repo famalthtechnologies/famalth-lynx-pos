@@ -477,15 +477,18 @@ const updateReceivingItem = async (req, res) => {
             }
             else {
                 // LESS RECEIVED → STOCK OUT (REVERSAL)
-                await req.propertyDb.models.stock_ledger.create({
+                const { insertLedger } = require('../../services/stockLedger.service');
+                await insertLedger({
+                    db: req.propertyDb,
                     outlet_id: item.outlet_id,
                     item_code: item.item_code,
                     txn_date: new Date(),
                     txn_type: 'GRN_REVERSE',
                     ref_no: `GRN-UPD-${item.grn_id}`,
-                    qty_in: 0,
-                    qty_out: Math.abs(diffQty)
-                }, { transaction: t });
+                    qty_out: Math.abs(diffQty),
+                    transaction: t,
+                    allow_negative: false
+                });
             }
         }
         await t.commit();
@@ -804,15 +807,18 @@ const deleteReceivingItem = async (req, res) => {
         const itemCode = item.item_code;
         const outletId = req.user?.outlet_id || item.outlet_id;
         // REVERSE STOCK
-        await req.propertyDb.models.stock_ledger.create({
+        const { insertLedger } = require('../../services/stockLedger.service');
+        await insertLedger({
+            db: req.propertyDb,
             outlet_id: outletId,
             item_code: item.item_code,
             txn_date: new Date(),
             txn_type: 'GRN_DELETE',
             ref_no: `GRN-DEL-${item.grn_id}`,
-            qty_in: 0,
-            qty_out: item.qty
-        }, { transaction: t });
+            qty_out: item.qty,
+            transaction: t,
+            allow_negative: false
+        });
         await item.destroy({ transaction: t });
         // Recalculate average buy rate in item_master after line deletion
         await syncItemPricing({
@@ -884,16 +890,19 @@ const cancelReceiving = async (req, res) => {
         if (!grn) {
             return res.status(404).json({ success: false });
         }
+        const { insertLedger } = require('../../services/stockLedger.service');
         for (const item of grn.goods_receipt_items) {
-            await req.propertyDb.models.stock_ledger.create({
+            await insertLedger({
+                db: req.propertyDb,
                 outlet_id: grn.outlet_id,
                 item_code: item.item_code,
                 txn_date: new Date(),
                 txn_type: 'GRN_CANCEL',
                 ref_no: grn.grn_no,
-                qty_in: 0,
-                qty_out: item.qty
-            }, { transaction: t });
+                qty_out: item.qty,
+                transaction: t,
+                allow_negative: false
+            });
         }
         await grn.update({ status: 'CANCELLED' }, { transaction: t });
         // Recalculate average buy rate in item_master for each item affected by cancellation
