@@ -4,7 +4,7 @@ This technical guide documents the routing protocols, channel identifiers, and a
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Channel Dispatch Matrix](#1-architecture--channel-dispatch-matrix)
 2. [Order Channel Detection Engine](#2-order-channel-detection-engine)
 3. [Console Destination Mapping](#3-console-destination-mapping)
@@ -18,7 +18,7 @@ This technical guide documents the routing protocols, channel identifiers, and a
 ```mermaid
 flowchart TD
     A[Incoming Customer Order / App Request] --> B{Detect Origin Channel & Module}
-    
+
     B -->|Channel: RESTAURANT_DINING / WAITER_APP / QR_TABLE| C[Captain & Floor Console Routing]
     B -->|Channel: RETAIL_STORE / CUSTOMER_APP / ECOMMERCE| D[Retailer Operations Console Routing]
     B -->|Channel: HOME_DELIVERY / DISPATCH| E[Rider & Logistics Portal Routing]
@@ -59,9 +59,9 @@ export function resolveOrderChannel(orderPayload: any): 'DINING' | 'RETAIL' | 'R
 
 | Channel | Target Role | Primary Frontend Screen | Core Capabilities |
 | :--- | :--- | :--- | :--- |
-| **Dining / Restaurant** | `CAPTAIN`, `WAITER`, `MANAGER` | `CaptainDashboardScreen` (`lib/screens/restaurant/captain_dashboard_screen.dart`) | Table grid, live KOT dispatch, seat splitting, kitchen alerts |
-| **Retailer Ecommerce** | `RETAIL`, `CASHIER`, `STORE` | `RetailerConsoleScreen` (`lib/screens/retail/retailer_console_screen.dart`) | Customer orders, item packing, invoice generation, payment confirmation |
-| **Rider Delivery** | `RIDER`, `LOGISTICS` | `RiderPortalScreen` (`lib/screens/delivery/rider_portal_screen.dart`) | Pickup verification, map navigation, customer OTP handover |
+| **Dining / Restaurant**| `CAPTAIN`, `WAITER`, `MANAGER` | `CaptainDashboardScreen` (`lib/screens/restaurant/captain_dashboard_screen.dart`) | Table grid, live KOT dispatch, seat splitting, kitchen alerts |
+| **Retailer Ecommerce**| `RETAIL`, `CASHIER`, `STORE` | `RetailerConsoleScreen` (`lib/screens/retail/retailer_console_screen.dart`) | Customer orders, item packing, invoice generation, payment confirmation |
+| **Rider Delivery**| `RIDER`, `LOGISTICS` | `RiderPortalScreen` (`lib/screens/delivery/rider_portal_screen.dart`) | Pickup verification, map navigation, customer OTP handover |
 
 ---
 

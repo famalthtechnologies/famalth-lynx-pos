@@ -1,4 +1,4 @@
-# 🐘 PostgreSQL Complete Removal & Clean Reinstall Guide (Windows)
+# PostgreSQL Complete Removal & Clean Reinstall Guide (Windows)
 
 This document explains how to completely remove PostgreSQL from a Windows system, including all Windows services, registry keys, data directories, and system user accounts.
 
@@ -7,7 +7,7 @@ This document explains how to completely remove PostgreSQL from a Windows system
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [When is Complete Removal Required?](#1-when-is-complete-removal-required)
 2. [Prerequisites](#2-prerequisites)
 3. [Step-by-Step Removal Instructions](#3-step-by-step-removal-instructions)
@@ -52,7 +52,7 @@ sc delete postgresql-x64-18
 ```
 
 ### Step 3: Uninstall via Control Panel
-1. Open **Control Panel** $\rightarrow$ **Programs and Features** (or Windows Settings $\rightarrow$ Installed Apps).
+1. Open **Control Panel**$\rightarrow$ **Programs and Features** (or Windows Settings $\rightarrow$ Installed Apps).
 2. Uninstall:
    - **PostgreSQL 18** (or installed version)
    - **pgAdmin 4** (optional)
@@ -128,11 +128,11 @@ In a live production store environment, avoid complete PostgreSQL removals:
 
 | Component | Action Required | Command / Location |
 | :--- | :--- | :--- |
-| **Service** | Stop + Delete | `net stop postgresql-x64-18` & `sc delete postgresql-x64-18` |
-| **Program Files** | Delete Folder | `rmdir /s /q "C:\Program Files\PostgreSQL\18"` |
-| **Data Directory** | Delete Cluster (Critical) | `rmdir /s /q "C:\Program Files\PostgreSQL\18\data"` |
-| **System User** | Optional Delete | `net user postgres /delete` |
-| **Registry** | Optional Delete | `reg delete HKLM\SOFTWARE\PostgreSQL /f` |
+| **Service**| Stop + Delete | `net stop postgresql-x64-18` & `sc delete postgresql-x64-18` |
+| **Program Files**| Delete Folder | `rmdir /s /q "C:\Program Files\PostgreSQL\18"` |
+| **Data Directory**| Delete Cluster (Critical) | `rmdir /s /q "C:\Program Files\PostgreSQL\18\data"` |
+| **System User**| Optional Delete | `net user postgres /delete` |
+| **Registry**| Optional Delete | `reg delete HKLM\SOFTWARE\PostgreSQL /f` |
 
 ---
 

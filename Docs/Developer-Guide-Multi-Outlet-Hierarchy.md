@@ -1,10 +1,10 @@
-# 🏢 Developer Guide: Multi-Outlet & Warehouse Hierarchy Architecture
+# Developer Guide: Multi-Outlet & Warehouse Hierarchy Architecture
 
 This technical document details the multi-tenant outlet scoping middleware, hierarchical warehouse tree data structures, branch-scoped document numbering sequences, and cross-outlet stock transfer state isolation.
 
 ---
 
-## 🏗️ Multi-Outlet Scoping & Context Middleware
+## Multi-Outlet Scoping & Context Middleware
 
 The system isolates store data while enabling unified enterprise consolidation:
 
@@ -21,7 +21,7 @@ flowchart TD
 
 ---
 
-## 🗄️ Relational Database Schema & Models
+## Relational Database Schema & Models
 
 ### 1. `Outlet` (Branch Master)
 - `id` (PK, Integer)
@@ -50,7 +50,7 @@ flowchart TD
 
 ---
 
-## 🔄 Cross-Outlet Stock Request & Transfer Protocols
+## Cross-Outlet Stock Request & Transfer Protocols
 
 ```mermaid
 sequenceDiagram
@@ -75,7 +75,7 @@ sequenceDiagram
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 - `GET /api/public/outlet` - List registered outlets.
 - `POST /api/public/outlet` - Register new outlet terminal.

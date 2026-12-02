@@ -1,10 +1,10 @@
-# ⚙️ Manufacturing, Bill of Materials (BOM) & Assembly User Guide
+# Manufacturing, Bill of Materials (BOM) & Assembly User Guide
 
 This user guide is written for **manufacturers, workshop managers, bakery/kitchen production leads, and retail packagers**. Learn how to create Bill of Materials (BOM) recipes, assemble finished goods from raw materials, deduct component stocks automatically, and calculate accurate production costs.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [What is BOM & Assembly?](#1-what-is-bom--assembly)
 2. [Setting Up Raw Materials & Finished Products](#2-setting-up-raw-materials--finished-products)
 3. [Creating a Bill of Materials (BOM) Recipe](#3-creating-a-bill-of-materials-bom-recipe)
@@ -17,13 +17,13 @@ This user guide is written for **manufacturers, workshop managers, bakery/kitche
 
 ## 1. What is BOM & Assembly?
 
-If your business packages, manufactures, or prepares products out of raw ingredients or individual components, the **Assembly & BOM** module handles this with zero manual math:
+If your business packages, manufactures, or prepares products out of raw ingredients or individual components, the **Assembly & BOM**module handles this with zero manual math:
 
 - **Example 1 (Bakery / Restaurant)**: 1 Chocolate Cake = 500g Flour + 200g Cocoa + 4 Eggs + 150g Butter.
 - **Example 2 (Electronics / Computer Store)**: 1 Gaming PC Build = 1 Cabinet + 1 Motherboard + 1 CPU + 1 GPU + 2x RAM + 1 Power Supply.
 - **Example 3 (Gift Hamper / Combo Kit)**: 1 Festival Hamper = 1 Gift Box + 2 Wine Bottles + 1 Box of Chocolates + 1 Scented Candle.
 
-When you assemble the finished product, the system automatically **deducts the exact raw material quantities** from inventory and **adds the finished units** into your sellable stock!
+When you assemble the finished product, the system automatically **deducts the exact raw material quantities**from inventory and **adds the finished units**into your sellable stock!
 
 ---
 
@@ -43,9 +43,9 @@ When you assemble the finished product, the system automatically **deducts the e
 
 Define the precise formula required to manufacture 1 unit of the finished product:
 
-1. Go to **Operations > Assembly / BOM Setup** (or click **BOM Setup** from Item Master).
+1. Go to **Operations > Assembly / BOM Setup** (or click **BOM Setup**from Item Master).
 2. Select the **Finished Product** (e.g., *'Artisan Gift Hamper'*).
-3. Under **Component Items**, click **Add Component ➕**:
+3. Under **Component Items**, click **Add Component **:
    - Select Raw Material (e.g., *'Wicker Hamper Box'*), Quantity: `1 PCS`.
    - Select Raw Material (e.g., *'Dry Fruit Mix'*), Quantity: `500 GMS`.
    - Select Raw Material (e.g., *'Decorative Ribbon'*), Quantity: `1.5 METERS`.
@@ -60,8 +60,8 @@ Define the precise formula required to manufacture 1 unit of the finished produc
 When production is completed on the shop floor or kitchen:
 
 1. Go to **Operations > Assembly Screen**.
-2. Click **New Production Batch 🛠️**.
-3. Select the **Finished Item** with the configured BOM.
+2. Click **New Production Batch **.
+3. Select the **Finished Item**with the configured BOM.
 4. Enter the **Quantity to Produce** (e.g., Produce `50` units).
 5. The system instantly calculates and previews:
    - Total raw materials required for this batch.
@@ -90,8 +90,8 @@ If a customer returns a combo gift kit or you need to dismantle assembled units 
 ## 6. Stock Ledger & Cost Accounting Impact
 
 Every production run is fully audited:
-- Check **Reports > Stock Ledger Report** to view clear transactions marked as `ASSEMBLY_OUT` (for raw components consumed) and `ASSEMBLY_IN` (for finished products manufactured).
-- The Cost of Goods Sold (COGS) in your **Profit & Loss Statement** accurately reflects actual raw material production costs.
+- Check **Reports > Stock Ledger Report**to view clear transactions marked as `ASSEMBLY_OUT` (for raw components consumed) and `ASSEMBLY_IN` (for finished products manufactured).
+- The Cost of Goods Sold (COGS) in your **Profit & Loss Statement**accurately reflects actual raw material production costs.
 
 ---
 
@@ -99,9 +99,9 @@ Every production run is fully audited:
 
 | Issue | Solution |
 | :--- | :--- |
-| **"Cannot assemble: Insufficient raw material stock"** | Check the highlighted component in red. Create a Purchase Order (PO) or perform a Goods Receiving (GRN) for the missing raw material before running the batch. |
-| **Component price changed from vendor** | When raw material purchase prices change, the BOM unit cost updates automatically based on current weighted average inventory cost. |
-| **Batch / Expiry tracking for food manufacturing** | When confirming the assembly batch, enter the batch number (e.g., `BATCH-OCT-02`) and expiry date for the finished food units. |
+| **"Cannot assemble: Insufficient raw material stock"**| Check the highlighted component in red. Create a Purchase Order (PO) or perform a Goods Receiving (GRN) for the missing raw material before running the batch. |
+| **Component price changed from vendor**| When raw material purchase prices change, the BOM unit cost updates automatically based on current weighted average inventory cost. |
+| **Batch / Expiry tracking for food manufacturing**| When confirming the assembly batch, enter the batch number (e.g., `BATCH-OCT-02`) and expiry date for the finished food units. |
 
 ---
 

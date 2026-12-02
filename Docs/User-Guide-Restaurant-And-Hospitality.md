@@ -1,10 +1,10 @@
-# 🍽️ Restaurant & Hospitality Module User Guide
+# Restaurant & Hospitality Module User Guide
 
 This guide is written for **restaurant owners, captains, waitstaff, chefs, cashiers, and delivery managers**. Learn how to configure dining areas, take table orders, dispatch KOTs to the kitchen, track cooking times on the KDS, settle bills, and manage takeaway deliveries step-by-step.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Navigation](#1-overview--navigation)
 2. [Setting Up Floors, Dining Areas & Tables](#2-setting-up-floors-dining-areas--tables)
 3. [Visual Floor Plan & Table Reservations](#3-visual-floor-plan--table-reservations)
@@ -24,16 +24,16 @@ The Restaurant & Hospitality module is accessible from the main left sidebar und
 
 ```text
 Restaurant
-├── 🗺️ Floor Plan Configurator
-├── 📅 Table Reservation
-├── 📋 KOT Builder
-├── 📜 KOTs History
-├── 📺 Kitchen Display System (KDS)
-├── 📱 Captain Dashboard
-├── 🏃 Running Orders
-├── 🚚 Delivery Challan
-├── 💵 Expense Entry & Recurring Expenses
-└── 📊 Restaurant Analytics Reports
+├── Floor Plan Configurator
+├── Table Reservation
+├── KOT Builder
+├── KOTs History
+├── Kitchen Display System (KDS)
+├── Captain Dashboard
+├── Running Orders
+├── Delivery Challan
+├── Expense Entry & Recurring Expenses
+└──  Restaurant Analytics Reports
 ```
 
 ---
@@ -66,14 +66,14 @@ Before opening for business, configure your restaurant's physical layout:
 - Open **Restaurant > Floor Plan Configurator**.
 - Drag and arrange tables visually to match your restaurant layout.
 - Color codes explain current table status at a glance:
-  - 🟢 **Green (Available)**: Table is empty and ready for guests.
-  - 🟠 **Orange / Red (Occupied)**: Table currently has seated guests with active orders.
-  - 🔵 **Blue (Reserved)**: Table is booked for an upcoming reservation.
-  - 🟡 **Yellow (Billed / Awaiting Payment)**: Food finished, bill printed, awaiting settlement.
+  - **Green (Available)**: Table is empty and ready for guests.
+  - **Orange / Red (Occupied)**: Table currently has seated guests with active orders.
+  - **Blue (Reserved)**: Table is booked for an upcoming reservation.
+  - **Yellow (Billed / Awaiting Payment)**: Food finished, bill printed, awaiting settlement.
 
 ### Table Reservations
 1. Go to **Restaurant > Table Reservation**.
-2. Click **New Reservation 📅**.
+2. Click **New Reservation **.
 3. Fill in the guest details:
    - **Customer Name & Phone Number**.
    - **Date & Time Slot** (e.g., 8:00 PM).
@@ -94,7 +94,7 @@ Waitstaff and Captains can use mobile tablets or POS terminals to take orders ta
 4. Tap items to add to the order.
 5. **Adding Item Modifiers / Notes**:
    - Tap an item to add kitchen instructions: *'Less spicy'*, *'No onions'*, *'Extra cheese'*, *'Serve warm'*.
-6. Click **Fire KOT / Send to Kitchen 🍳**.
+6. Click **Fire KOT / Send to Kitchen **.
    - The Kitchen printer prints the physical KOT ticket with Table Number, Time, Waiter Name, and Item details.
    - The order immediately appears on the **Kitchen Display Screen (KDS)**.
 
@@ -104,13 +104,13 @@ Waitstaff and Captains can use mobile tablets or POS terminals to take orders ta
 
 Replace paper slips in the hot kitchen with interactive touchscreens:
 
-1. Open **Restaurant > Kitchen Display System (KDS)** on kitchen monitors or tablets.
+1. Open **Restaurant > Kitchen Display System (KDS)**on kitchen monitors or tablets.
 2. New orders appear instantly with audible alert chimes.
 3. Cards display ordered items, special modifiers, table numbers, and live elapsed timers:
-   - 🟢 **Fresh (0-10 mins)**: Normal cooking pace.
-   - 🟡 **Warning (10-20 mins)**: Attention required.
-   - 🔴 **Delayed (>20 mins)**: Flashing urgent alert to kitchen supervisor.
-4. When a dish is prepared, the chef taps **Item Ready** or **Complete KOT**.
+   - **Fresh (0-10 mins)**: Normal cooking pace.
+   - **Warning (10-20 mins)**: Attention required.
+   - **Delayed (>20 mins)**: Flashing urgent alert to kitchen supervisor.
+4. When a dish is prepared, the chef taps **Item Ready**or **Complete KOT**.
 5. The Captain receives an instant notification that food is ready for pickup!
 
 ---
@@ -127,7 +127,7 @@ Replace paper slips in the hot kitchen with interactive touchscreens:
 If guests request a move (e.g., from Table 2 to outdoor Table 12):
 1. On the Floor Plan or Running Orders screen, select **Table 2**.
 2. Click **Transfer Table**.
-3. Choose **Table 12** and confirm. All active items and billing move automatically.
+3. Choose **Table 12**and confirm. All active items and billing move automatically.
 
 ### Merging Tables for Group Dining
 1. Click **Merge Tables**.
@@ -179,7 +179,7 @@ Track daily kitchen ingredient purchases (fresh vegetables, milk, gas cylinders)
 2. Select the Expense Category (e.g., *Daily Vegetables*, *Dairy & Milk*, *Cleaning Supplies*, *Gas Refill*).
 3. Enter amount paid, vendor name, and payment mode (*Petty Cash Drawer* or *Bank*).
 4. Click **Save Expense**.
-5. For regular recurring bills (monthly rent, water cans), use **Recurring Expenses** to automate monthly reminders.
+5. For regular recurring bills (monthly rent, water cans), use **Recurring Expenses**to automate monthly reminders.
 
 ---
 
@@ -195,4 +195,4 @@ Monitor restaurant performance under **Restaurant > Restaurant Analytics Reports
 
 ---
 
-*Enjoy seamless restaurant management! For fast lookups, ask **Lynx AI 🤖** or consult the Store FAQ.*
+*Enjoy seamless restaurant management! For fast lookups, ask **Lynx AI **or consult the Store FAQ.*

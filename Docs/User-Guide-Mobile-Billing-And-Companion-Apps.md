@@ -1,10 +1,10 @@
-# 📱 User Guide: Mobile Billing Suite & Universal Companion Apps
+# User Guide: Mobile Billing Suite & Universal Companion Apps
 
-This guide explains how store staff, waiters, cashiers, delivery riders, and customers use the **Famalth Lynx Mobile Suite**. It covers the handheld mobile POS billing screen, quick-access operational sheets, role-based companion applications, and 1-tap **Scan-to-Connect** setup via QR standees.
+This guide explains how store staff, waiters, cashiers, delivery riders, and customers use the **Famalth Lynx Mobile Suite**. It covers the handheld mobile POS billing screen, quick-access operational sheets, role-based companion applications, and 1-tap **Scan-to-Connect**setup via QR standees.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of the Mobile Ecosystem](#1-overview-of-the-mobile-ecosystem)
 2. [Instant Setup: Scan-to-Connect QR Standees](#2-instant-setup-scan-to-connect-qr-standees)
    - [Staff Device Setup (`AppSetupQrMode.staff`)](#staff-device-setup-appsetupqrmodestaff)
@@ -22,12 +22,12 @@ This guide explains how store staff, waiters, cashiers, delivery riders, and cus
    - [Mobile Item Master & Price Lookup](#mobile-item-master--price-lookup)
    - [Mobile Stock Balance Lookup](#mobile-stock-balance-lookup)
 5. [Role-Specific Companion Applications](#5-role-specific-companion-applications)
-   - [🍽️ Waiter Floor App (`main_waiter.dart`)](#️-waiter-floor-app-main_waiterdart)
-   - [📱 Contactless Table Dining (`main_dining.dart`)](#-contactless-table-dining-main_diningdart)
-   - [🛵 Delivery Rider App (`main_rider.dart`)](#-delivery-rider-app-main_riderdart)
-   - [🛍️ Supplier Wholesale Portal (`main_supplier.dart`)](#️-supplier-wholesale-portal-main_supplierdart)
-   - [🛒 Customer Online Shopping App (`main_customer.dart`)](#-customer-online-shopping-app-main_customerdart)
-   - [🏥 Clinic OPD & Patient Portal (`public_appointment_booking_screen.dart`)](#-clinic-opd--patient-portal-public_appointment_booking_screendart)
+   - [ Waiter Floor App (`main_waiter.dart`)](#-waiter-floor-app-main_waiterdart)
+   - [ Contactless Table Dining (`main_dining.dart`)](#-contactless-table-dining-main_diningdart)
+   - [ Delivery Rider App (`main_rider.dart`)](#-delivery-rider-app-main_riderdart)
+   - [ Supplier Wholesale Portal (`main_supplier.dart`)](#-supplier-wholesale-portal-main_supplierdart)
+   - [ Customer Online Shopping App (`main_customer.dart`)](#-customer-online-shopping-app-main_customerdart)
+   - [ Clinic OPD & Patient Portal (`public_appointment_booking_screen.dart`)](#-clinic-opd--patient-portal-public_appointment_booking_screendart)
 6. [Offline Reliability & Network Transition](#6-offline-reliability--network-transition)
 
 ---
@@ -38,23 +38,23 @@ Famalth Lynx is designed to run seamlessly not only on full-sized Windows deskto
 
 ```mermaid
 flowchart TD
-    Server["🏢 Famalth Lynx Main Server / Cloud"]
-    
+    Server["Famalth Lynx Main Server / Cloud"]
+
     subgraph Staff_Devices["Staff Companion Devices"]
-        MobilePOS["📱 Handheld Mobile POS\n(Billing, Barcode, Thermal)"]
-        Waiter["🍽️ Waiter App\n(Floor tables, KOTs)"]
-        Rider["🛵 Delivery Rider App\n(Orders, Navigation, OTP)"]
+        MobilePOS["Handheld Mobile POS\n(Billing, Barcode, Thermal)"]
+        Waiter["Waiter App\n(Floor tables, KOTs)"]
+        Rider["Delivery Rider App\n(Orders, Navigation, OTP)"]
     end
-    
+
     subgraph Customer_Supplier["Public & Partner Portals"]
-        Customer["🛒 Customer App & Dining\n(Table QR, Web Menu)"]
-        Supplier["🛍️ Supplier Portal\n(POs, Deliveries)"]
-        Patient["🏥 Patient Clinic Portal\n(Appointments, Rx)"]
+        Customer["Customer App & Dining\n(Table QR, Web Menu)"]
+        Supplier["Supplier Portal\n(POs, Deliveries)"]
+        Patient["Patient Clinic Portal\n(Appointments, Rx)"]
     end
-    
-    QR["📷 Universal Setup QR Standee\n(1-Tap Scan to Connect)"] --> Staff_Devices
+
+    QR["Universal Setup QR Standee\n(1-Tap Scan to Connect)"] --> Staff_Devices
     QR --> Customer_Supplier
-    
+
     Staff_Devices <--> Server
     Customer_Supplier <--> Server
 ```
@@ -63,39 +63,39 @@ flowchart TD
 
 ## 2. Instant Setup: Scan-to-Connect QR Standees
 
-Connecting a staff phone or tablet to the store network usually requires typing complex IP addresses (e.g. `http://192.168.1.15:3000`). With the **Scan-to-Connect** feature, setup takes less than **3 seconds**.
+Connecting a staff phone or tablet to the store network usually requires typing complex IP addresses (e.g. `http://192.168.1.15:3000`). With the **Scan-to-Connect**feature, setup takes less than **3 seconds**.
 
 ### Staff Device Setup (`AppSetupQrMode.staff`)
 
-1. On the main POS terminal, open **Settings** $\rightarrow$ Click **"Staff Setup QR"** (or use the QR button on the dashboard).
-2. The system opens the **Universal Setup Standee Dialog** showing:
+1. On the main POS terminal, open **Settings**$\rightarrow$ Click **"Staff Setup QR"** (or use the QR button on the dashboard).
+2. The system opens the **Universal Setup Standee Dialog**showing:
    - Auto-detected LAN IP (e.g. `http://192.168.1.15:3000`) and Cloud Server URL.
    - Selected Store Branch & Outlet Code (`OUTLET001`).
 3. On the staff member's mobile phone:
-   - Open the **Famalth Lynx Mobile** or **Waiter** app.
-   - Tap **"Scan QR to Connect"** on the startup splash screen.
+   - Open the **Famalth Lynx Mobile**or **Waiter**app.
+   - Tap **"Scan QR to Connect"**on the startup splash screen.
    - Point the camera at the standee on the POS screen.
 4. The mobile app immediately configures the backend connection URL, sets the store name, and opens the Fast PIN login screen. No manual typing required!
 
 ```
 +-------------------------------------------------------+
-|  📷 CONNECT STAFF COMPANION APP                       |
+| CONNECT STAFF COMPANION APP |
 |-------------------------------------------------------|
-|  Scan this QR code from any Waiter, Cashier, or       |
-|  Rider mobile device on the store Wi-Fi network.      |
-|                                                       |
-|                  ┌─────────────────┐                  |
-|                  │  █████████████  │                  |
-|                  │  ██         ██  │                  |
-|                  │  ██  QRCODE ██  │                  |
-|                  │  ██         ██  │                  |
-|                  │  █████████████  │                  |
-|                  └─────────────────┘                  |
-|                                                       |
-|  Server: http://192.168.1.15:3000                     |
-|  Store:  Downtown Flagship (OUTLET001)                |
-|                                                       |
-|  [ 🖨️ Print Acrylic Counter Standee ]   [ ✕ Close ]    |
+| Scan this QR code from any Waiter, Cashier, or |
+| Rider mobile device on the store Wi-Fi network. |
+| |
+| ┌─────────────────┐                  |
+| │  █████████████  │                  |
+| │  ██         ██  │                  |
+| │  ██  QRCODE ██  │                  |
+| │  ██         ██  │                  |
+| │  █████████████  │                  |
+| └─────────────────┘                  |
+| |
+| Server: http://192.168.1.15:3000 |
+| Store: Downtown Flagship (OUTLET001) |
+| |
+| [ Print Acrylic Counter Standee ] [ Close ] |
 +-------------------------------------------------------+
 ```
 
@@ -103,7 +103,7 @@ Connecting a staff phone or tablet to the store network usually requires typing 
 
 From the same dialog, toggle to **Customer QR Mode**:
 - Automatically embeds the digital dining and online ordering URL: `http://<server-ip>:3000/#/dining?outlet_id=1`.
-- Click **"Print Counter Standee"** to generate a formatted PDF with your store logo, table number, and instructions for customers to scan and order from their phones.
+- Click **"Print Counter Standee"**to generate a formatted PDF with your store logo, table number, and instructions for customers to scan and order from their phones.
 
 ---
 
@@ -161,27 +161,27 @@ Store operators can swipe up from the bottom menu to access specialized utility 
 
 Famalth Lynx includes standalone, lightweight applications compiled for specific roles:
 
-### 🍽️ Waiter Floor App (`main_waiter.dart`)
+### Waiter Floor App (`main_waiter.dart`)
 - **Target**: Floor captains, restaurant servers, and banquet order-takers.
 - **Key Features**: Visual dining floor plan, table status colors (Free, Occupied, Billed), course-wise item ordering (Starter, Main, Dessert), table merging, and instant KOT dispatch to kitchen printers.
 
-### 📱 Contactless Table Dining (`main_dining.dart`)
+### Contactless Table Dining (`main_dining.dart`)
 - **Target**: Dine-in restaurant guests scanning table QR standees.
 - **Key Features**: Multi-seat ordering (Seat 1..4), split-bill calculations, call waiter buzzer, digital menu with dietary tags (Veg / Non-Veg / Gluten-Free), and live kitchen progress bar.
 
-### 🛵 Delivery Rider App (`main_rider.dart`)
+### Delivery Rider App (`main_rider.dart`)
 - **Target**: In-house delivery fleet drivers.
 - **Key Features**: Delivery route dispatch list, turn-by-turn customer address maps, 1-tap phone dialing, doorstep delivery verification via OTP or customer digital signature, and COD cash collection ledger.
 
-### 🛍️ Supplier Wholesale Portal (`main_supplier.dart`)
+### Supplier Wholesale Portal (`main_supplier.dart`)
 - **Target**: External vendors and wholesale suppliers.
 - **Key Features**: Live view of issued Purchase Orders (PO), delivery schedule confirmations, partial goods inward tracking, and payment ledger reconciliation.
 
-### 🛒 Customer Online Shopping App (`main_customer.dart`)
+### Customer Online Shopping App (`main_customer.dart`)
 - **Target**: Regular retail customers and neighborhood shoppers.
 - **Key Features**: Browse store catalog, add to cart, choose Home Delivery or Store Pickup, track live delivery status, and earn loyalty wallet rewards.
 
-### 🏥 Clinic OPD & Patient Portal (`public_appointment_booking_screen.dart`)
+### Clinic OPD & Patient Portal (`public_appointment_booking_screen.dart`)
 - **Target**: Healthcare patients and OPD clinic receptionists.
 - **Key Features**: Book doctor consultation slots, choose appointment time slots, verify email OTP, check real-time OPD token queue, and download digital prescriptions.
 

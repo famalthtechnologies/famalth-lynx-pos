@@ -1,10 +1,10 @@
 # Developer Guide: Multi-Gateway Architecture & Payment Simulation Engine
 
-This technical guide documents the backend gateway configuration store, secret masking protocol, webhook handling, and the client-side **Virtual Payment Simulator** state machine.
+This technical guide documents the backend gateway configuration store, secret masking protocol, webhook handling, and the client-side **Virtual Payment Simulator**state machine.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architectural Overview & Sequence Diagram](#1-architectural-overview--sequence-diagram)
 2. [Database Schema & Secret Protection](#2-database-schema--secret-protection)
 3. [REST API Endpoints Reference](#3-rest-api-endpoints-reference)
@@ -158,15 +158,15 @@ if (result != null && result.status == 'SUCCESS') {
 ### Data Contract (`VirtualPaymentResult`):
 ```dart
 class VirtualPaymentResult {
-  final String method;      // 'UPI', 'CARD', 'MPESA', 'STRIPE', etc.
+  final String method; // 'UPI', 'CARD', 'MPESA', 'STRIPE', etc.
   final double amount;
   final String referenceId; // Auto-generated TXN id
-  final String? authCode;   // Bank 6-digit approval code
-  final String? rrn;        // 12-digit Retrieval Reference Number
-  final String? cardBrand;  // Visa, MasterCard, RuPay, Amex
-  final String? last4;      // 4-digit card mask
-  final String? phone;      // Mobile number for M-Pesa / UPI
-  final String status;      // 'SUCCESS' | 'DECLINED'
+  final String? authCode; // Bank 6-digit approval code
+  final String? rrn; // 12-digit Retrieval Reference Number
+  final String? cardBrand; // Visa, MasterCard, RuPay, Amex
+  final String? last4; // 4-digit card mask
+  final String? phone; // Mobile number for M-Pesa / UPI
+  final String status; // 'SUCCESS' | 'DECLINED'
   final String message;
   final DateTime timestamp;
 }

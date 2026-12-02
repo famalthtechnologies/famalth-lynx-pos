@@ -4,12 +4,12 @@ This technical guide documents the **Physical Inventory Audit & Stock Taking Sub
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Physical Stock Taking & Inventory Variance Architecture](#1-physical-stock-taking--inventory-variance-architecture)
 2. [Item Modifiers & Recipe Stock Deduction Engine](#2-item-modifiers--recipe-stock-deduction-engine)
 3. [Dietary Tagging in Item Master (`food_type`, `is_veg`)](#3-dietary-tagging-in-item-master-food_type-is_veg)
 4. [Waiter & Captain Floor App Kitchen KOT Pipeline](#4-waiter--captain-floor-app-kitchen-kot-pipeline)
-5. [⚠️ Critical Protocol Correction: Manual GRN Receiving Rule](#5-️-critical-protocol-correction-manual-grn-receiving-rule)
+5. [ Critical Protocol Correction: Manual GRN Receiving Rule](#5--critical-protocol-correction-manual-grn-receiving-rule)
 
 ---
 
@@ -28,13 +28,13 @@ sequenceDiagram
     UI->>Ctrl: GET /api/inventory/stock-taking/sheet?department=DAIRY
     Ctrl->>DB: Compute Current Balance for items: Opening + SUM(In - Out)
     Ctrl-->>UI: Item list with system balances
-    
+
     Auditor->>UI: Inputs Counted / In-Hand Qty & Discrepancy Reason
     UI->>UI: Compute Variance: Counted Qty - System Balance
     Auditor->>UI: Clicks "Save & Reconcile Stock"
-    
+
     UI->>Ctrl: POST /api/inventory/stock-taking/reconcile { items: [{ item_id, system_qty, counted_qty, variance, reason }] }
-    
+
     loop For each item with variance != 0
         alt Variance < 0 (Shortage / Damage / Theft)
             Ctrl->>Ledger: INSERT transaction_type: 'STOCK_ADJUSTMENT', qty_out: |variance|
@@ -60,14 +60,14 @@ sequenceDiagram
 
 ## 2. Item Modifiers & Recipe Stock Deduction Engine
 
-Modifiers allow configurable add-ons and preparation variations (e.g. *Extra Cheese*, *Almond Milk*, *Double Patty*). 
+Modifiers allow configurable add-ons and preparation variations (e.g. *Extra Cheese*, *Almond Milk*, *Double Patty*).
 
 > [!NOTE]
 > **Unified Item Master Architecture**: Rather than maintaining a separate disconnected "Modifier Master", modifiers and add-ons are modeled as first-class items within `item_master` (`is_modifier = TRUE`). This allows modifiers to have barcodes, tax rates, selling prices, and optional BOM raw material consumption links directly within the unified catalogue.
 
 ### Database Schema in `item_master`:
 ```sql
-ALTER TABLE item_master 
+ALTER TABLE item_master
   ADD COLUMN IF NOT EXISTS is_modifier BOOLEAN DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS applicable_item_ids TEXT,
   ADD COLUMN IF NOT EXISTS deduct_raw_item_id INTEGER REFERENCES item_master(id),
@@ -95,15 +95,15 @@ if (modifier.deduct_raw_item_id && modifier.deduct_qty > 0) {
 Menu items support standardized dietary indicators across Floor Apps, QR Menus, and KDS:
 
 ```sql
-ALTER TABLE item_master 
+ALTER TABLE item_master
   ADD COLUMN IF NOT EXISTS food_type VARCHAR(20) DEFAULT 'VEG',
   ADD COLUMN IF NOT EXISTS dietary_type VARCHAR(20) DEFAULT 'VEG',
   ADD COLUMN IF NOT EXISTS is_veg BOOLEAN DEFAULT TRUE;
 ```
 
-- `VEG` / `is_veg = true`: Rendered with Green Veg emblem (🟢).
-- `NON_VEG` / `is_veg = false`: Rendered with Red Non-Veg emblem (🔴).
-- `EGG`: Rendered with Yellow Egg emblem (🟡).
+- `VEG` / `is_veg = true`: Rendered with Green Veg emblem ().
+- `NON_VEG` / `is_veg = false`: Rendered with Red Non-Veg emblem ().
+- `EGG`: Rendered with Yellow Egg emblem ().
 
 ---
 
@@ -117,7 +117,7 @@ The mobile Floor App ([`waiter_auth_screen.dart`](../lib/screens/auth/waiter_aut
 
 ---
 
-## 5. ⚠️ Critical Protocol Correction: Manual GRN Receiving Rule
+## 5. Critical Protocol Correction: Manual GRN Receiving Rule
 
 > [!IMPORTANT]
 > **CORRECTION TO PREVIOUS DOCUMENTATION:**
@@ -127,6 +127,6 @@ The mobile Floor App ([`waiter_auth_screen.dart`](../lib/screens/auth/waiter_aut
 > **Goods Receiving Notes (GRN) / Receiving are NEVER created automatically.**
 > In enterprise retail and inventory governance:
 > 1. Placing a Purchase Order (PO) only creates a purchase contract (`status: 'PENDING'`).
-> 2. Inventory balances in `stock_ledger` and `item_master` **MUST NOT** increase until physical goods actually arrive at the store.
+> 2. Inventory balances in `stock_ledger` and `item_master` **MUST NOT**increase until physical goods actually arrive at the store.
 > 3. The store operator / warehouse receiver must open **Purchases $\rightarrow$ Goods Receiving (GRN)**, physically count and inspect delivered packages, verify batch/expiry dates, enter actual accepted quantities, and manually click **Save & Receive Stock**.
 > 4. Only after this manual operator action is the formal `GRN-` record generated and inventory debited to the stock ledger.

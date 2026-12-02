@@ -1,10 +1,10 @@
-# 📱 M-Pesa & Mobile Money Payment Integration User Guide
+# M-Pesa & Mobile Money Payment Integration User Guide
 
 This user guide is written for **store owners, retail cashiers, and restaurant managers in Kenya and East Africa**. Learn how to configure Safaricom M-Pesa STK Push (Express), collect instant cashless customer payments at checkout, and reconcile Till and Paybill transactions without coding!
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & How M-Pesa STK Push Works](#1-overview--how-m-pesa-stk-push-works)
 2. [Configuring M-Pesa in Software Settings](#2-configuring-m-pesa-in-software-settings)
    - [Till Number (Buy Goods) Setup](#till-number-buy-goods-setup)
@@ -19,7 +19,7 @@ This user guide is written for **store owners, retail cashiers, and restaurant m
 
 ## 1. Overview & How M-Pesa STK Push Works
 
-**M-Pesa Express (STK Push)** allows cashiers to trigger a secure payment prompt directly on the customer's mobile phone:
+**M-Pesa Express (STK Push)**allows cashiers to trigger a secure payment prompt directly on the customer's mobile phone:
 
 ```mermaid
 sequenceDiagram
@@ -32,7 +32,7 @@ sequenceDiagram
     Cashier->>POS: Scans items & clicks Pay with M-Pesa
     Cashier->>POS: Enters customer phone (e.g. 0712345678)
     POS->>Safaricom: Triggers STK Push Request
-    Safaricom->>Customer: 📲 Mobile Prompt: "Pay KSh 1,250 to Store? Enter PIN:"
+    Safaricom->>Customer: Mobile Prompt: "Pay KSh 1,250 to Store? Enter PIN:"
     Customer->>Customer: Enters secret 4-digit M-Pesa PIN
     Safaricom->>POS: Instant Confirmation Webhook (Receipt: QKH48201Z)
     POS->>POS: Bill settles automatically & prints thermal receipt!
@@ -45,7 +45,7 @@ sequenceDiagram
 To setup your Safaricom Daraja credentials:
 
 1. Open the left sidebar and navigate to **Settings > M-Pesa Configuration**.
-2. Toggle **Enable M-Pesa Integration** to `ON`.
+2. Toggle **Enable M-Pesa Integration**to `ON`.
 3. Choose Environment:
    - **Sandbox**: For testing with simulated money before going live.
    - **Production (Live)**: For processing real customer transactions.
@@ -66,10 +66,10 @@ To setup your Safaricom Daraja credentials:
 
 Before billing real customers, perform a simulated test:
 
-1. In the **M-Pesa Configuration** screen, scroll to the **Test STK Push** card.
+1. In the **M-Pesa Configuration**screen, scroll to the **Test STK Push**card.
 2. Enter your personal phone number (e.g., `254712345678` or `0712345678`).
 3. Set Amount to `1.00` KSh.
-4. Click **Send Test STK Push 📲**.
+4. Click **Send Test STK Push **.
 5. Check your mobile phone. An M-Pesa PIN prompt should appear on your screen within 2 seconds.
 6. The test log will show `[SUCCESS] MerchantRequestID received`.
 
@@ -77,9 +77,9 @@ Before billing real customers, perform a simulated test:
 
 ## 4. Collecting M-Pesa Payments at POS Counter
 
-1. On the **Enterprise POS** or **Restaurant Billing** screen, scan items into the cart.
+1. On the **Enterprise POS**or **Restaurant Billing**screen, scan items into the cart.
 2. Click **Pay / Settle (F12)**.
-3. Select **M-Pesa** as the payment mode.
+3. Select **M-Pesa**as the payment mode.
 4. Enter or confirm the customer's phone number.
 5. Click **Request STK Push**.
 6. Inform the customer: *"Please check your phone and enter your M-Pesa PIN."*
@@ -102,9 +102,9 @@ Before billing real customers, perform a simulated test:
 
 | Problem | Cause | Solution |
 | :--- | :--- | :--- |
-| **"Phone number format invalid"** | Entered number with spaces or symbols | Enter 10 digits starting with `07...` / `01...` or international `254...`. The software auto-normalizes the format. |
-| **"STK Push timed out"** | Customer didn't enter PIN in 30 seconds | Click **Retry STK Push** on POS or collect via Cash/Card. |
-| **"Invalid Credentials / 401 Unauthorized"** | Consumer Key or Secret has a typo | Re-copy credentials from the Safaricom Daraja portal and save settings. |
+| **"Phone number format invalid"**| Entered number with spaces or symbols | Enter 10 digits starting with `07...` / `01...` or international `254...`. The software auto-normalizes the format. |
+| **"STK Push timed out"**| Customer didn't enter PIN in 30 seconds | Click **Retry STK Push**on POS or collect via Cash/Card. |
+| **"Invalid Credentials / 401 Unauthorized"**| Consumer Key or Secret has a typo | Re-copy credentials from the Safaricom Daraja portal and save settings. |
 
 ---
 

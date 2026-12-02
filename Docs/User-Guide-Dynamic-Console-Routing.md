@@ -4,7 +4,7 @@ This guide explains how orders from different channels (Customer App, Waiter Flo
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [How Order Routing Works](#1-how-order-routing-works)
 2. [Dining Orders $\rightarrow$ Captain Console](#2-dining-orders--captain-console)
 3. [Retail Customer Orders $\rightarrow$ Retailer Console](#3-retail-customer-orders--retailer-console)
@@ -18,9 +18,9 @@ This guide explains how orders from different channels (Customer App, Waiter Flo
 The system automatically detects where an order was placed and instantly sends it to the dedicated workstation console without manual forwarding:
 
 ```
-[ Customer Table QR / Waiter App ] ---> 🍽️ Captain / Waiter Console
-[ Online Store / Customer Mobile App ] ---> 🛍️ Retailer Operations Console
-[ Home Delivery Dispatch ]           ---> 🛵 Rider & Delivery Portal
+[ Customer Table QR / Waiter App ] ---> Captain / Waiter Console
+[ Online Store / Customer Mobile App ] ---> Retailer Operations Console
+[ Home Delivery Dispatch ] ---> Rider & Delivery Portal
 ```
 
 ---
@@ -45,7 +45,7 @@ When a shopper places an order through the Retail Consumer mobile app or store w
 ## 4. Delivery Orders $\rightarrow$ Rider Portal
 
 When an order is ready for delivery:
-- It appears in the **Rider Portal** for assigned delivery personnel.
+- It appears in the **Rider Portal**for assigned delivery personnel.
 - Shows customer address, turn-by-turn map coordinates, and payment collection mode (COD / Prepaid).
 - Secure handover via customer OTP verification.
 

@@ -7,7 +7,7 @@ This guide is designed for retail store owners, administrators, and IT technicia
 
 ---
 
-## 💻 System Requirements
+## System Requirements
 * **Operating System**: Windows 10 / Windows 11 (64-bit only).
 * **Privileges**: Administrator rights (required for service and firewall configuration).
 * **Database**: PostgreSQL 18 (automatically handled by the first-time installer).
@@ -15,23 +15,23 @@ This guide is designed for retail store owners, administrators, and IT technicia
 
 ---
 
-## 🚀 First-Time Installation (Main Server Setup)
+## First-Time Installation (Main Server Setup)
 
 If you are setting up the POS system for the very first time on your primary server machine, you must install the backend environment and database first.
 
 ### Step 1: Download the Backend Bootstrapper
 Download the full bootstrap installer:
-👉 **[Download Backend Installer (v1.0.0.0)](https://github.com/famalthtechnologies/famalth-lynx-pos/releases/download/1.0.0.0/backend_Installer.exe)**
+ **[Download Backend Installer (v1.0.0.0)](https://github.com/famalthtechnologies/famalth-lynx-pos/releases/download/1.0.0.0/backend_Installer.exe)**
 
 ### Step 2: Install the Backend and Database
 1. Locate the downloaded `backend_Installer.exe`.
 2. Right-click the file and select **Run as Administrator**.
 3. Follow the installation wizard. During this process, the installer will automatically:
    * Install the **Visual C++ Runtime** (required for backend stability).
-   * Install **PostgreSQL 18** silently in the background (if not already installed).
+   * Install **PostgreSQL 18**silently in the background (if not already installed).
    * Wait for the PostgreSQL service to start and automatically create a dedicated database named `retailpos` and a database user named `pos_user` with a secure randomized password.
    * Generate an encrypted configuration (`config.enc`) to securely lock down database credentials.
-   * Exclude the installation directory (`C:\Retailpos` by default) from **Windows Defender** scanning to prevent performance lag.
+   * Exclude the installation directory (`C:\Retailpos` by default) from **Windows Defender**scanning to prevent performance lag.
    * Run the POS Frontend User Interface installer silently in the background.
 
 ### Step 3: Complete Frontend Setup
@@ -41,13 +41,13 @@ Once the backend installer finishes, it triggers the frontend setup which puts t
 
 ---
 
-## 🔄 Updating the POS App (or Adding Network Terminals)
+## Updating the POS App (or Adding Network Terminals)
 
 When a new version is released, or if you want to connect a secondary cashier terminal on the same network, use the update/frontend installer.
 
 ### Step 1: Download the Update Installer
 Download the latest application update:
-👉 **[Download Famalth Lynx Client Installer (v1.0.0.0)](https://github.com/famalthtechnologies/famalth-lynx-pos/releases/download/1.0.0.0/Famalth_Lynx_Installer.exe)**
+ **[Download Famalth Lynx Client Installer (v1.0.0.0)](https://github.com/famalthtechnologies/famalth-lynx-pos/releases/download/1.0.0.0/Famalth_Lynx_Installer.exe)**
 
 ### Step 2: Perform the Update (or Client Setup)
 1. Run `Retailpos_Installer.exe` (Famalth Lynx Client Setup) as **Administrator**.
@@ -64,7 +64,7 @@ Download the latest application update:
 
 ---
 
-## ⚡ Post-Installation Verification
+## Post-Installation Verification
 
 1. **Verify Backend Service**:
    * Open your web browser and navigate to `http://127.0.0.1:3000/health`.
@@ -73,7 +73,7 @@ Download the latest application update:
      { "status": "UP", "database": "connected" }
      ```
 2. **Verify Windows Startup Task**:
-   * Open the Windows **Task Scheduler** and search for `INVINS_Server`.
+   * Open the Windows **Task Scheduler**and search for `INVINS_Server`.
    * The task is scheduled to run at user login with "Highest Privileges" to avoid Windows Defender startup delays.
 3. **Configure Network Clients**:
    * On client machines, go to **Dashboard > Server Config** (or edit `server_config.json` in the install directory).
@@ -81,7 +81,7 @@ Download the latest application update:
 
 ---
 
-## 🌟 New Features Log (Since Release 1.0.0.0)
+## New Features Log (Since Release 1.0.0.0)
 
 The following features and optimizations have been introduced:
 
@@ -89,7 +89,7 @@ The following features and optimizations have been introduced:
 * **A4 Format Printing**: Built support for full-size A4 invoices alongside standard POS thermal paper rolls. You can switch formats under POS Printing settings.
 * **Property Branding Control**: Dynamically customize invoice printouts. You can now define:
   * **Logo Size** (custom scaling for print layout).
-  * **Business Email** and **Phone Number** shown directly on receipts.
+  * **Business Email**and **Phone Number**shown directly on receipts.
   * Custom **Footer Text** (e.g., return policies, greetings).
   * Configure these in `Settings > Property Configuration`.
 

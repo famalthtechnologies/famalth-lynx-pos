@@ -1,23 +1,23 @@
-# 🛒 Developer Guide: POS, Inventory & Manufacturing Engine
+# Developer Guide: POS, Inventory & Manufacturing Engine
 
 This technical document details the transactional mechanics, stock ledger calculation algorithms, multi-level Bill of Materials (BOM) assembly processing, custom barcode rendering engine, and multi-outlet stock transfer state machine.
 
 ---
 
-## 🏗️ Core Subsystems & Architecture
+## Core Subsystems & Architecture
 
 ```text
 Inventory Subsystems
-├── ⚡ Enterprise POS Transaction Engine (Atomicity & Concurrency)
-├── 📦 Stock Ledger & Valuation Engine (FIFO / Weighted Average)
-├── 🏭 Manufacturing & Bill of Materials (BOM) Assembly Engine
-├── 🏷️ Custom Barcode & QR Code Rendering Pipeline
-└── 🚚 Multi-Outlet Stock Transfer & Verification State Machine
+├── Enterprise POS Transaction Engine (Atomicity & Concurrency)
+├── Stock Ledger & Valuation Engine (FIFO / Weighted Average)
+├── Manufacturing & Bill of Materials (BOM) Assembly Engine
+├── Custom Barcode & QR Code Rendering Pipeline
+└──  Multi-Outlet Stock Transfer & Verification State Machine
 ```
 
 ---
 
-## ⚡ POS Transaction Lifecycle & ACID Guarantees
+## POS Transaction Lifecycle & ACID Guarantees
 
 Every sale checkout executed in `SalesController.createSale` runs inside an isolated PostgreSQL transaction with row-level locks on stock rows:
 
@@ -30,7 +30,7 @@ sequenceDiagram
     participant DB as PostgreSQL Transaction
     participant Ledger as Stock Ledger Service
     participant Loyalty as Loyalty Engine
-    
+
     POS->>API: POST /api/sales (Cart, Customer, Payments)
     API->>Lock: Acquire Lock on Outlet Stock
     API->>DB: BEGIN TRANSACTION (SERIALIZABLE)
@@ -45,7 +45,7 @@ sequenceDiagram
 
 ---
 
-## 🏭 Manufacturing & Bill of Materials (BOM) Engine
+## Manufacturing & Bill of Materials (BOM) Engine
 
 The BOM subsystem enables conversion of multiple raw component stocks into single finished sellable units.
 
@@ -66,7 +66,7 @@ When `AssemblyController.produceBatch` is called:
 
 ---
 
-## 🏷️ Custom Barcode & QR Rendering Pipeline
+## Custom Barcode & QR Rendering Pipeline
 
 Barcode generation is handled on the client using the vector layout engine:
 - **Code128 / EAN-13 / UPC-A**: Rendered into high-resolution 1D raster buffers.
@@ -77,7 +77,7 @@ Barcode generation is handled on the client using the vector layout engine:
 
 ---
 
-## 🚚 Multi-Outlet Stock Transfer State Machine
+## Multi-Outlet Stock Transfer State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -85,7 +85,7 @@ stateDiagram-v2
     DRAFT --> REQUESTED : Branch submits Stock Request
     REQUESTED --> APPROVED : Warehouse Manager approves
     REQUESTED --> REJECTED : Insufficient stock / cancelled
-    
+
     APPROVED --> DISPATCHED : Warehouse packs & dispatches (Stock marked IN_TRANSIT)
     DISPATCHED --> RECEIVED : Destination Branch verifies & accepts (Stock credited to branch)
     DISPATCHED --> DISCREPANCY : Damaged in transit / quantity mismatch
@@ -94,7 +94,7 @@ stateDiagram-v2
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/inventory`, `/api/sales`, `/api/receiving`, `/api/purchase-orders`:
 

@@ -1,10 +1,10 @@
 # Developer Guide: Model Context Protocol (MCP) & AI Gateway Architecture (ChatGPT, Claude, Gemini, Cursor)
 
-This document provides deep technical specifications for backend engineers, AI system architects, and full-stack developers on the **Model Context Protocol (MCP)**, **OAuth 2.0 RFC 6749 / RFC 7636 (PKCE)**, **OpenAPI 3.0 ChatGPT Spec Generator**, **Gemini Function Calling Specs**, and the **Remote SSE / JSON-RPC 2.0 Transport Engine** in Famalth Lynx.
+This document provides deep technical specifications for backend engineers, AI system architects, and full-stack developers on the **Model Context Protocol (MCP)**, **OAuth 2.0 RFC 6749 / RFC 7636 (PKCE)**, **OpenAPI 3.0 ChatGPT Spec Generator**, **Gemini Function Calling Specs**, and the **Remote SSE / JSON-RPC 2.0 Transport Engine**in Famalth Lynx.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture Overview & AI Communication Flow](#1-architecture-overview--ai-communication-flow)
 2. [OAuth 2.0 & RFC 8414 Discovery Server](#2-oauth-20--rfc-8414-discovery-server)
 3. [Multi-Tenant Outlet Resolution & Scoping Guard (`resolveMcpOutletContext`)](#3-multi-tenant-outlet-resolution--scoping-guard-resolvemcpoutletcontext)
@@ -180,16 +180,16 @@ In addition to the 6 core POS tools in `mcp.service.ts`, `mcpErpTools.service.ts
 
 | Domain | Tool Name | Purpose & Key Capabilities |
 | :--- | :--- | :--- |
-| **Store Profile** | `get_outlet_profile` | Returns outlet metadata, GSTIN, address, currency, and active module flags. |
-| **Accounting & Reports** | `get_accounting_reports` | Computes Profit & Loss (P&L), Trial Balance, Balance Sheet, Cash Ledger, Vouchers & Expenses. |
-| **Accounting & Ledgers** | `manage_bank_and_capital`, `record_finance_entry`, `get_party_ledgers` | Manages bank accounts/capital, posts balanced double-entry vouchers/expenses, and reads party aging ledgers. |
-| **Procurement & Vendor Settlement** | `create_purchase_order`, `approve_purchase_order`, `create_supplier`, `list_supplier_bills`, `pay_supplier_bill`, `create_vendor_return` | Drafts and approves vendor Purchase Orders (`PO-`), lists payable bills, settles supplier invoices, and issues debit notes. |
-| **Warehouse, GRN & Inventory** | `create_receiving`, `create_stock_dispatch`, `create_material_requisition`, `create_department_return`, `create_damage_entry` | Records Goods Receiving Notes (`RC-`), stock dispatches (`INT-`), requisitions (`REC-`), department returns, and damage write-offs (`DMG-`). |
-| **Restaurant & Dining** | `create_table_order` | Dispatches live KOT tickets (`KOT-`) to kitchen screens for dine-in floor tables. |
-| **CRM & Loyalty** | `create_customer`, `manage_loyalty_program`, `manage_lucky_draw_campaign`, `manage_pricing_and_promos`, `manage_sales_schemes` | Registers customers, configures reward points tiers, launches raffle campaigns, and manages promotional rules/schemes. |
-| **HRMS** | `get_attendance`, `create_employee` | Queries staff attendance punches/shifts and creates employee profiles. |
-| **Master Data & Taxes** | `create_master_record`, `list_master_records`, `update_master_record`, `create_tax_group`, `manage_payment_methods` | Generic CRUD across `item_master`, `supplier_master`, and `hr_employees`, plus tax group and payment method configuration. |
-| **System & Backups** | `create_outlet_backup`, `manage_plugins`, `create_subscription` | Triggers scoped `.posbak` outlet backups, manages installed plugins, and creates recurring delivery subscriptions. |
+| **Store Profile**| `get_outlet_profile` | Returns outlet metadata, GSTIN, address, currency, and active module flags. |
+| **Accounting & Reports**| `get_accounting_reports` | Computes Profit & Loss (P&L), Trial Balance, Balance Sheet, Cash Ledger, Vouchers & Expenses. |
+| **Accounting & Ledgers**| `manage_bank_and_capital`, `record_finance_entry`, `get_party_ledgers` | Manages bank accounts/capital, posts balanced double-entry vouchers/expenses, and reads party aging ledgers. |
+| **Procurement & Vendor Settlement**| `create_purchase_order`, `approve_purchase_order`, `create_supplier`, `list_supplier_bills`, `pay_supplier_bill`, `create_vendor_return` | Drafts and approves vendor Purchase Orders (`PO-`), lists payable bills, settles supplier invoices, and issues debit notes. |
+| **Warehouse, GRN & Inventory**| `create_receiving`, `create_stock_dispatch`, `create_material_requisition`, `create_department_return`, `create_damage_entry` | Records Goods Receiving Notes (`RC-`), stock dispatches (`INT-`), requisitions (`REC-`), department returns, and damage write-offs (`DMG-`). |
+| **Restaurant & Dining**| `create_table_order` | Dispatches live KOT tickets (`KOT-`) to kitchen screens for dine-in floor tables. |
+| **CRM & Loyalty**| `create_customer`, `manage_loyalty_program`, `manage_lucky_draw_campaign`, `manage_pricing_and_promos`, `manage_sales_schemes` | Registers customers, configures reward points tiers, launches raffle campaigns, and manages promotional rules/schemes. |
+| **HRMS**| `get_attendance`, `create_employee` | Queries staff attendance punches/shifts and creates employee profiles. |
+| **Master Data & Taxes**| `create_master_record`, `list_master_records`, `update_master_record`, `create_tax_group`, `manage_payment_methods` | Generic CRUD across `item_master`, `supplier_master`, and `hr_employees`, plus tax group and payment method configuration. |
+| **System & Backups**| `create_outlet_backup`, `manage_plugins`, `create_subscription` | Triggers scoped `.posbak` outlet backups, manages installed plugins, and creates recurring delivery subscriptions. |
 
 ### MCP Prompts (`prompts/list`, `prompts/get`)
 `mcp.service.ts` exposes two built-in system prompts over JSON-RPC:
@@ -206,7 +206,7 @@ The server automatically compiles and serves runtime specs dynamically matched t
    - Dynamically resolves `servers: [{ url: "https://<current-host>/api/v1/developer" }]`.
    - Defines OpenAPI paths for `/mcp/tools/analyze-sales`, `/create-order-bill`, `/inventory-status`, and `/search-products`.
    - Defines `securitySchemes` supporting both `OAuth2` (Authorization Code + PKCE) and `ApiKeyAuth` (Custom header `X-API-Key`).
-   - Enables instant 1-click import into ChatGPT GPT Builder under **Actions** $\rightarrow$ **Import from URL**.
+   - Enables instant 1-click import into ChatGPT GPT Builder under **Actions**$\rightarrow$ **Import from URL**.
 2. **Gemini Function Calling Spec** (`GET /api/v1/developer/mcp/gemini-tools.json`):
    - Formats tools into the Google Generative AI SDK function declaration schema (`functionDeclarations: [...]`).
    - Compatible with Google AI Studio, Vertex AI, and Gemini Live API.

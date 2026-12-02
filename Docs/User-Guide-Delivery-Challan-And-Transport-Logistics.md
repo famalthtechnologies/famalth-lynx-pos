@@ -1,10 +1,10 @@
 # User Guide: Delivery Challan, Fleet Vehicles & Transport Logistics
 
-This guide is written for **Store Operators, Warehouse Logistics Coordinators, Fleet Managers, and Cashiers** using the **Famalth Lynx Transport & Dispatch Logistics Suite**. No programming knowledge is required. It provides step-by-step instructions on issuing delivery challans, registering fleet vehicles, assigning drivers, dispatching transport manifests, verifying doorstep customer deliveries, and converting delivery challans into settled sales bills.
+This guide is written for **Store Operators, Warehouse Logistics Coordinators, Fleet Managers, and Cashiers**using the **Famalth Lynx Transport & Dispatch Logistics Suite**. No programming knowledge is required. It provides step-by-step instructions on issuing delivery challans, registering fleet vehicles, assigning drivers, dispatching transport manifests, verifying doorstep customer deliveries, and converting delivery challans into settled sales bills.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Logistics Capabilities](#1-overview--logistics-capabilities)
 2. [Managing Fleet Vehicles & Drivers](#2-managing-fleet-vehicles--drivers)
 3. [Issuing a Delivery Challan (Goods in Transit)](#3-issuing-a-delivery-challan-goods-in-transit)
@@ -18,16 +18,16 @@ This guide is written for **Store Operators, Warehouse Logistics Coordinators, F
 
 ## 1. Overview & Logistics Capabilities
 
-In wholesale, multi-branch distribution, and large-order retail/catering, goods often leave the warehouse **before** payment settlement. Transport laws (such as GST Rule 55 Delivery Challan) require a legal dispatch document to accompany the goods in transit.
+In wholesale, multi-branch distribution, and large-order retail/catering, goods often leave the warehouse **before**payment settlement. Transport laws (such as GST Rule 55 Delivery Challan) require a legal dispatch document to accompany the goods in transit.
 
 The **Famalth Lynx Transport & Challan Suite** (`lib/screens/restaurant/delivery_challan_screen.dart`) provides complete end-to-end custody tracking:
 
 ```mermaid
 flowchart LR
-    A["📦 1. Issue Delivery Challan\n(Stock marked in transit)"] --> B["🚚 2. Assign Vehicle & Driver\n(Trip Manifest Generated)"]
-    B --> C["🛣️ 3. Transit & Dispatch"]
-    C --> D["📍 4. Verify Doorstep Delivery\n(OTP / Receiver Stamp)"]
-    D --> E["💳 5. Convert to Sales Bill\n(Payment Collection in POS)"]
+    A["1. Issue Delivery Challan\n(Stock marked in transit)"] --> B["2. Assign Vehicle & Driver\n(Trip Manifest Generated)"]
+    B --> C["3. Transit & Dispatch"]
+    C --> D["4. Verify Doorstep Delivery\n(OTP / Receiver Stamp)"]
+    D --> E["5. Convert to Sales Bill\n(Payment Collection in POS)"]
 ```
 
 ### Key Workspaces in the Delivery Challan Module:
@@ -40,10 +40,10 @@ flowchart LR
 
 ## 2. Managing Fleet Vehicles & Drivers
 
-Navigate to **Operations** $\rightarrow$ **Delivery Challans & Transport**:
+Navigate to **Operations**$\rightarrow$ **Delivery Challans & Transport**:
 
 ### Registering a Delivery Vehicle:
-1. Tap the **Vehicles** tab.
+1. Tap the **Vehicles**tab.
 2. Click **+ Add Vehicle** (`_openVehicleDialog`).
 3. Fill in the vehicle details:
    - **Vehicle Number**: e.g., `MH-12-AB-1234` or `DL-1C-9876`.
@@ -53,7 +53,7 @@ Navigate to **Operations** $\rightarrow$ **Delivery Challans & Transport**:
 4. Click **Save Vehicle**.
 
 ### Registering a Driver:
-1. Tap the **Drivers** tab.
+1. Tap the **Drivers**tab.
 2. Click **+ Add Driver** (`_openDriverDialog`).
 3. Enter:
    - **Driver Name**: e.g., *Suresh Kumar*.
@@ -67,7 +67,7 @@ Navigate to **Operations** $\rightarrow$ **Delivery Challans & Transport**:
 
 When dispatching goods for approval, job work, exhibition, or credit supply:
 
-1. Tap **+ Issue Challan** from the Challans tab.
+1. Tap **+ Issue Challan**from the Challans tab.
 2. **Customer & Destination**:
    - Select or search the customer / recipient branch.
    - The shipping address and GSTIN/Tax ID populate automatically.
@@ -88,11 +88,11 @@ To group orders into a route run:
 
 1. Select one or more issued delivery challans.
 2. Tap **Assign Transport / Dispatch Trip** (`_openAssignTransportDialog`).
-3. Select the **Assigned Vehicle** and **Assigned Driver**.
+3. Select the **Assigned Vehicle**and **Assigned Driver**.
 4. Enter starting odometer reading and dispatch notes (e.g., *"Route: North City Outlets"*).
 5. Click **Confirm Dispatch**:
    - Challan status changes to **Dispatched / In Transit**.
-   - Print the **Consolidated Loading Manifest** for the driver showing stop-by-stop delivery stops, contact persons, and item counts.
+   - Print the **Consolidated Loading Manifest**for the driver showing stop-by-stop delivery stops, contact persons, and item counts.
 
 ---
 
@@ -120,7 +120,7 @@ Once delivered or when the customer confirms acceptance:
 2. The entire challan payload (customer details, item codes, quantities, agreed rates, and tax modes) loads directly into the main POS checkout screen (`salescreen.dart`).
 3. Apply any payment discounts or customer credits.
 4. Settle payment via Cash, Card, UPI, or Credit Ledger.
-5. The original Delivery Challan status automatically marks as **BILLED** with the linked Invoice Number (`INV-XXXX`).
+5. The original Delivery Challan status automatically marks as **BILLED**with the linked Invoice Number (`INV-XXXX`).
 
 ---
 
@@ -134,10 +134,10 @@ Once delivered or when the customer confirms acceptance:
 ## 8. Frequently Asked Questions (FAQ)
 
 #### Q1: Does issuing a delivery challan immediately affect accounts receivable?
-> **A:** No. A delivery challan represents movement of goods in custody without recognizing financial debt until converted into an official tax invoice in POS.
+> **A:**No. A delivery challan represents movement of goods in custody without recognizing financial debt until converted into an official tax invoice in POS.
 
 #### Q2: Can a single delivery vehicle carry multiple challans for different customers?
-> **A:** Yes! The Dispatch Manifest feature allows assigning 1 vehicle and 1 driver to multiple customer challans on a unified route loading sheet.
+> **A:**Yes! The Dispatch Manifest feature allows assigning 1 vehicle and 1 driver to multiple customer challans on a unified route loading sheet.
 
 #### Q3: What happens if a customer partially rejects items on delivery?
-> **A:** During the **Convert to Sale** step in POS, the cashier can edit the quantities to match the actual accepted goods. The difference returns automatically to warehouse stock.
+> **A:**During the **Convert to Sale**step in POS, the cashier can edit the quantities to match the actual accepted goods. The difference returns automatically to warehouse stock.

@@ -1,10 +1,10 @@
-# 👥 HRMS & Staff Payroll User Guide
+# HRMS & Staff Payroll User Guide
 
 This user guide is written for **store owners, HR managers, and store supervisors**. Learn how to maintain employee records, track daily staff attendance, configure work shifts, manage leave approvals, calculate monthly salaries, and print payslips easily.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Navigation](#1-overview--navigation)
 2. [HRMS Masters (Departments, Designations & Shifts)](#2-hrms-masters-departments-designations--shifts)
 3. [Employee Management & Profiles](#3-employee-management--profiles)
@@ -22,11 +22,11 @@ Access HRMS tools from the left sidebar under **HRMS**:
 
 ```text
 HRMS
-├── 👔 Employee Directory
-├── 🕒 Daily Attendance
-├── 📅 Pay Schedules & Salary Structures
-├── 💵 Monthly Payroll Processing
-└── ⚙️ HRMS Masters (Shifts, Designations, Leaves)
+├── Employee Directory
+├── Daily Attendance
+├── Pay Schedules & Salary Structures
+├── Monthly Payroll Processing
+└──  HRMS Masters (Shifts, Designations, Leaves)
 ```
 
 ---
@@ -42,7 +42,7 @@ Before adding employees, configure your organizational structure:
 
 ### Step 2: Work Shifts & Timings
 1. In **HRMS Masters**, click **Shifts**.
-2. Click **Create Shift ➕**.
+2. Click **Create Shift **.
 3. Set Shift Parameters:
    - **Shift Name**: e.g., *Morning Shift*, *Evening Rush Shift*, *General Shift*.
    - **Start Time & End Time**: e.g., 09:00 AM - 06:00 PM.
@@ -57,7 +57,7 @@ Before adding employees, configure your organizational structure:
 Maintain complete digital records of all staff members:
 
 1. Go to **HRMS > Employee Directory**.
-2. Click **Add New Employee ➕**.
+2. Click **Add New Employee **.
 3. Fill in Employee Details:
    - **Personal Info**: Full Name, Phone Number, Email, Emergency Contact, Address.
    - **Employment Info**: Employee ID (auto-generated), Joining Date, Department, Designation, Assigned Shift.
@@ -74,10 +74,10 @@ Track employee presence, punctuality, and overtime:
 ### Daily Punch-In / Out
 1. Go to **HRMS > Daily Attendance**.
 2. Staff members or the store supervisor can select the employee profile or scan employee ID barcode/badge.
-3. Click **Punch In** at start of work and **Punch Out** at end of shift.
+3. Click **Punch In**at start of work and **Punch Out**at end of shift.
 4. The system calculates:
    - Total working hours.
-   - Punctuality status (🟢 *On Time*, 🟡 *Late Arrival*, 🔴 *Half Day / Absent*).
+   - Punctuality status ( *On Time*, *Late Arrival*, *Half Day / Absent*).
    - Overtime hours worked beyond shift end time.
 
 ### Attendance History & Manual Overrides
@@ -91,7 +91,7 @@ Supervisors can view monthly attendance grids, correct missed punch-outs, and ma
 2. When staff request time off:
    - Select Employee profile.
    - Enter Leave Start Date, End Date, and Reason.
-   - Click **Approve** or **Reject**. Approved leaves will not incur salary loss.
+   - Click **Approve**or **Reject**. Approved leaves will not incur salary loss.
 
 ---
 
@@ -121,7 +121,7 @@ Run salary calculations at month-end in under 2 minutes:
    - Base earnings, bonuses, and mandatory deductions.
 5. Review the summary table.
 6. Click **Approve & Finalize Payroll**.
-7. Click **Print Payslips / Export PDF** to distribute professional payslips with company logo to staff.
+7. Click **Print Payslips / Export PDF**to distribute professional payslips with company logo to staff.
 
 ---
 
@@ -129,8 +129,8 @@ Run salary calculations at month-end in under 2 minutes:
 
 Manage salary advances given to staff during emergency needs:
 
-1. Go to **Accounting > Accounting Vouchers** or **HRMS > Employee Profile**.
-2. Record the **Salary Advance** given to the employee.
+1. Go to **Accounting > Accounting Vouchers**or **HRMS > Employee Profile**.
+2. Record the **Salary Advance**given to the employee.
 3. Set monthly deduction amount (e.g., deduct \$100/month across 3 months).
 4. During the next monthly payroll run, the system automatically subtracts the scheduled installment and updates the outstanding advance balance!
 

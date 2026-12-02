@@ -1,10 +1,10 @@
 # User Guide: A5 Invoice Format & Print Customization
 
-This guide explains how to configure and print half-page **A5 Invoices** on standard laser, inkjet, or desktop document printers.
+This guide explains how to configure and print half-page **A5 Invoices**on standard laser, inkjet, or desktop document printers.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of A5 Invoice Format](#1-overview-of-a5-invoice-format)
 2. [Setting A5 as Default Invoice Format](#2-setting-a5-as-default-invoice-format)
 3. [Customizing the A5 Template Design](#3-customizing-the-a5-template-design)
@@ -18,7 +18,7 @@ This guide explains how to configure and print half-page **A5 Invoices** on stan
 A5 is half the size of standard A4 paper ($148 \times 210\text{ mm}$ or $5.8 \times 8.3\text{ inches}$).
 
 ### Why use A5?
-- **Saves 50% on paper costs** compared to full A4 sheets.
+- **Saves 50% on paper costs**compared to full A4 sheets.
 - **Professional presentation**: Provides itemized product tables, tax breakups, store branding, and barcode/QR codes.
 - **Ideal for**: Retail boutiques, apparel shops, clinics, mobile repair stores, and pharmacies.
 
@@ -26,7 +26,7 @@ A5 is half the size of standard A4 paper ($148 \times 210\text{ mm}$ or $5.8 \ti
 
 ## 2. Setting A5 as Default Invoice Format
 
-1. Go to **Settings** $\rightarrow$ **System Settings** $\rightarrow$ **Printing & Templates**.
+1. Go to **Settings**$\rightarrow$ **System Settings**$\rightarrow$ **Printing & Templates**.
 2. Under **Default Invoice Paper Format**, select **A5 (Half Page)**.
 3. Choose the default number of copies (e.g. 1 Copy for Customer, 1 Copy for Store).
 4. Click **Save Settings**.
@@ -35,7 +35,7 @@ A5 is half the size of standard A4 paper ($148 \times 210\text{ mm}$ or $5.8 \ti
 
 ## 3. Customizing the A5 Template Design
 
-Navigate to **Settings** $\rightarrow$ **Template Designer** $\rightarrow$ **A5 Invoice Tab**:
+Navigate to **Settings**$\rightarrow$ **Template Designer**$\rightarrow$ **A5 Invoice Tab**:
 
 - **Store Header**: Choose Center, Left, or Right alignment.
 - **Logo Display**: Toggle store logo visibility ON/OFF.
@@ -51,11 +51,11 @@ Navigate to **Settings** $\rightarrow$ **Template Designer** $\rightarrow$ **A5 
 ### At Sales Checkout:
 - When completing a bill on the POS screen, the Print Dialog defaults to **A5**.
 - A high-resolution print preview opens immediately.
-- Click **Print** or press `Enter` to send directly to your connected printer.
+- Click **Print**or press `Enter` to send directly to your connected printer.
 
 ### On Reprint:
-- From the **Sales History / Reprint Bill** screen, click **Reprint**.
-- Select **A5** from the format options to generate the half-page invoice.
+- From the **Sales History / Reprint Bill**screen, click **Reprint**.
+- Select **A5**from the format options to generate the half-page invoice.
 
 ---
 

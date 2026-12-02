@@ -1,10 +1,10 @@
 # User Guide: Clinic Management, OPD Queue & Digital Prescription Suite
 
-This guide is written for **Clinic Administrators, Doctors, Receptionists, and Pharmacists** using the **Famalth Lynx Clinic & OPD Suite**. No programming knowledge is required. It provides comprehensive, step-by-step instructions on managing doctor schedules, booking patient appointments, handling reception token queues, recording vitals, generating digital prescriptions, collecting consultation fees, and enabling patient self-service booking.
+This guide is written for **Clinic Administrators, Doctors, Receptionists, and Pharmacists**using the **Famalth Lynx Clinic & OPD Suite**. No programming knowledge is required. It provides comprehensive, step-by-step instructions on managing doctor schedules, booking patient appointments, handling reception token queues, recording vitals, generating digital prescriptions, collecting consultation fees, and enabling patient self-service booking.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Clinic System Capabilities](#1-overview--clinic-system-capabilities)
 2. [Reception Desk: Patient Registration & OPD Token Queue](#2-reception-desk-patient-registration--opd-token-queue)
 3. [Doctor Consultation Desk: Vitals, Diagnosis & Rx Prescriptions](#3-doctor-consultation-desk-vitals-diagnosis--rx-prescriptions)
@@ -24,10 +24,10 @@ The **Famalth Lynx Clinic Suite** (`lib/screens/clinic/clinic_dashboard_screen.d
 
 ```mermaid
 flowchart LR
-    A["👥 Patient Arrives / Books Online"] --> B["📋 Reception OPD Queue (Token)"]
-    B --> C["🩺 Doctor Desk: Vitals & Rx Prescription"]
-    C --> D["💊 Pharmacy Dispensing & Billing"]
-    D --> E["💳 Cash / UPI Fee Settlement & Receipt"]
+    A["Patient Arrives / Books Online"] --> B["Reception OPD Queue (Token)"]
+    B --> C["Doctor Desk: Vitals & Rx Prescription"]
+    C --> D["Pharmacy Dispensing & Billing"]
+    D --> E["Cash / UPI Fee Settlement & Receipt"]
 ```
 
 ### Core Workspaces:
@@ -41,22 +41,22 @@ flowchart LR
 
 ## 2. Reception Desk: Patient Registration & OPD Token Queue
 
-Navigate to **Clinic** $\rightarrow$ **Clinic Dashboard** $\rightarrow$ **Appointments Tab**:
+Navigate to **Clinic**$\rightarrow$ **Clinic Dashboard**$\rightarrow$ **Appointments Tab**:
 
 ```
 +---------------------------------------------------------------------------------+
-| 🏥 CLINIC OPD DESK & TOKEN QUEUE                                                |
+| CLINIC OPD DESK & TOKEN QUEUE |
 |---------------------------------------------------------------------------------|
-| [ + New Walk-in Appointment ]   [ 👨‍⚕️ Manage Doctors ]   [ 🏢 Clinic Status: OPEN ]|
+| [ + New Walk-in Appointment ] [ Manage Doctors ] [ Clinic Status: OPEN ]|
 |---------------------------------------------------------------------------------|
-| Filter by Date: [ 26-Oct-2026 ▼ ]   Doctor: [ All Doctors ▼ ]   Status: [ All ] |
+| Filter by Date: [ 26-Oct-2026 ▼ ] Doctor: [ All Doctors ▼ ] Status: [ All ] |
 | Total Tokens: 24 | Waiting: 6 | In Consultation: 1 | Completed: 16 | Cancelled: 1|
 |---------------------------------------------------------------------------------|
-| Token | Patient Name       | Age/Sex | Doctor          | Fee   | Status | Action|
+| Token | Patient Name | Age/Sex | Doctor | Fee | Status | Action|
 |-------|--------------------|---------|-----------------|-------|--------|-------|
-| #101  | Rajesh Sharma      | 42 / M  | Dr. Sarah Adams | ₹500  | WAITING| [Call]|
-| #102  | Ananya Patel       | 28 / F  | Dr. Sarah Adams | ₹500  | IN_CONS| [View]|
-| #103  | Vikram Malhotra    | 65 / M  | Dr. David Chen  | ₹700  | COMPLET| [Bill]|
+| #101 | Rajesh Sharma | 42 / M | Dr. Sarah Adams | ₹500 | WAITING| [Call]|
+| #102 | Ananya Patel | 28 / F | Dr. Sarah Adams | ₹500 | IN_CONS| [View]|
+| #103 | Vikram Malhotra | 65 / M | Dr. David Chen | ₹700 | COMPLET| [Bill]|
 +---------------------------------------------------------------------------------+
 ```
 
@@ -64,7 +64,7 @@ Navigate to **Clinic** $\rightarrow$ **Clinic Dashboard** $\rightarrow$ **Appoin
 1. Tap **+ New Walk-in Appointment** (`_openNewAppointmentDialog`).
 2. Enter the patient details:
    - **Full Name**, **Mobile Phone Number**, **Email Address** *(optional)*.
-   - **Age** and **Gender** (*Male / Female / Other*).
+   - **Age**and **Gender** (*Male / Female / Other*).
    - **Select Doctor**: Choose from the active doctor roster. The doctor's standard consultation fee automatically populates.
    - **Reason for Visit**: e.g., *"Persistent cough and fever for 3 days"*.
 3. Tap **Issue Token & Book**.
@@ -76,28 +76,28 @@ Navigate to **Clinic** $\rightarrow$ **Clinic Dashboard** $\rightarrow$ **Appoin
 
 When logged in as a doctor or accessing the **Doctor Desk Tab**:
 
-1. Tap **Call Patient** or tap on any waiting patient card.
+1. Tap **Call Patient**or tap on any waiting patient card.
 2. The consultation modal opens:
 
 ```
 +---------------------------------------------------------------------------------+
-| 🩺 CONSULTATION DESK - Token #101: Rajesh Sharma (42 / Male)                    |
+| CONSULTATION DESK - Token #101: Rajesh Sharma (42 / Male) |
 |---------------------------------------------------------------------------------|
 | [ Vitals: BP: 120/80 mmHg | Pulse: 72 bpm | Temp: 98.6°F | Wt: 74 kg | BMI: 24.2 ] |
 |---------------------------------------------------------------------------------|
-| Chief Complaints: [ Dry cough, mild sore throat, headache                     ] |
-| Clinical Diagnosis: [ Acute Viral Pharyngitis                                 ] |
+| Chief Complaints: [ Dry cough, mild sore throat, headache ] |
+| Clinical Diagnosis: [ Acute Viral Pharyngitis ] |
 |---------------------------------------------------------------------------------|
-| 💊 Prescribe Medicines (Linked to Pharmacy Inventory):                          |
-| • Paracetamol 650mg  | 1-0-1 (After Food) | 3 Days | Qty: 6  | In Stock: 420  |
-| • Azithromycin 500mg | 1-0-0 (After Food) | 3 Days | Qty: 3  | In Stock: 85   |
-| • Cetirizine 10mg    | 0-0-1 (Bedtime)    | 5 Days | Qty: 5  | In Stock: 210  |
-|                                                                                 |
-| 🔬 Diagnostic Tests: [ Complete Blood Count (CBC) ] [ Chest X-Ray ]             |
-| 💡 Advice & Diet:   [ Drink warm water, avoid cold beverages, rest 2 days    ] |
-| 📅 Follow-up Date:   [ 30-Oct-2026 ]                                            |
-|                                                                                 |
-| [ 🖨️ Print Prescription PDF ]     [ 📤 Send to Pharmacy / Billing ] [ Save ]    |
+| Prescribe Medicines (Linked to Pharmacy Inventory): |
+| • Paracetamol 650mg | 1-0-1 (After Food) | 3 Days | Qty: 6 | In Stock: 420 |
+| • Azithromycin 500mg | 1-0-0 (After Food) | 3 Days | Qty: 3 | In Stock: 85 |
+| • Cetirizine 10mg | 0-0-1 (Bedtime) | 5 Days | Qty: 5 | In Stock: 210 |
+| |
+| Diagnostic Tests: [ Complete Blood Count (CBC) ] [ Chest X-Ray ] |
+| Advice & Diet: [ Drink warm water, avoid cold beverages, rest 2 days ] |
+| Follow-up Date: [ 30-Oct-2026 ] |
+| |
+| [ Print Prescription PDF ] [ Send to Pharmacy / Billing ] [ Save ] |
 +---------------------------------------------------------------------------------+
 ```
 
@@ -111,7 +111,7 @@ When logged in as a doctor or accessing the **Doctor Desk Tab**:
 
 ## 4. Pharmacy Fulfillment Desk: 1-Tap Prescription Billing
 
-The **Pharmacy Desk Tab** bridges doctor consultations with your medicine counter:
+The **Pharmacy Desk Tab**bridges doctor consultations with your medicine counter:
 
 1. As soon as the doctor clicks **Send to Pharmacy / Billing**, the prescription appears under the **Pharmacy Queue**.
 2. The pharmacy dispenser sees:
@@ -128,25 +128,25 @@ The **Pharmacy Desk Tab** bridges doctor consultations with your medicine counte
 
 To collect consultation fees directly at the clinic reception desk:
 
-1. Tap **Accept & Pay** on the patient appointment card.
+1. Tap **Accept & Pay**on the patient appointment card.
 2. The **Clinic Payment Dialog** (`lib/screens/clinic/clinic_accept_pay_dialog.dart`) opens:
 
 ```
 +-----------------------------------------------------------------+
-| 💳 SETTLE CONSULTATION FEE - Token #101                        |
+| SETTLE CONSULTATION FEE - Token #101 |
 |-----------------------------------------------------------------|
-| Patient: Rajesh Sharma                   Doctor: Dr. Sarah Adams|
-| Consultation Fee:                        ₹500.00                |
-| Applicable Tax (5% GST):                 ₹ 25.00                |
-| Net Payable:                             ₹525.00                |
+| Patient: Rajesh Sharma Doctor: Dr. Sarah Adams|
+| Consultation Fee: ₹500.00 |
+| Applicable Tax (5% GST): ₹ 25.00 |
+| Net Payable: ₹525.00 |
 |-----------------------------------------------------------------|
-| Payment Mode:  [ (•) Cash   ( ) UPI QR   ( ) Credit/Debit Card ]|
-| Amount Paid:   [ ₹525.00                                      ] |
-| Reference No:  [ UPI-REF-88392                                ] |
-|                                                                 |
-| [ ✓ ] Generate & Print Thermal Receipt                          |
-|                                                                 |
-|                 [ 🚀 COMPLETE PAYMENT & ISSUE BILL ]            |
+| Payment Mode: [ (•) Cash ( ) UPI QR ( ) Credit/Debit Card ]|
+| Amount Paid: [ ₹525.00 ] |
+| Reference No: [ UPI-REF-88392 ] |
+| |
+| [ ] Generate & Print Thermal Receipt |
+| |
+| [ COMPLETE PAYMENT & ISSUE BILL ] |
 +-----------------------------------------------------------------+
 ```
 
@@ -177,11 +177,11 @@ Your clinic has a customer-facing web booking app (`lib/screens/clinic/public_ap
 
 ```mermaid
 flowchart TD
-    P["📱 Patient Opens Clinic Website"] --> S["🔍 Selects City & Medical Specialty"]
-    S --> D["👨‍⚕️ Browses Doctor Profile & Fees"]
-    D --> T["📅 Picks Preferred Date & Time Slot"]
-    T --> OTP["✉️ Enters Email & Verifies 6-Digit OTP"]
-    OTP --> C["✅ Confirmed: Token & Booking Details Issued"]
+    P["Patient Opens Clinic Website"] --> S["Selects City & Medical Specialty"]
+    S --> D["Browses Doctor Profile & Fees"]
+    D --> T["Picks Preferred Date & Time Slot"]
+    T --> OTP["Enters Email & Verifies 6-Digit OTP"]
+    OTP --> C["Confirmed: Token & Booking Details Issued"]
 ```
 
 ### Key Patient Features:
@@ -211,7 +211,7 @@ For clinics offering ongoing treatment packages (Physiotherapy, Dental Orthodont
 To temporarily pause walk-ins or update public portal messaging:
 
 1. On the top-right of the Clinic Dashboard, tap **Clinic Status**.
-2. **Emergency Closure**: Toggle **Closed Today** to immediately notify online patients:
+2. **Emergency Closure**: Toggle **Closed Today**to immediately notify online patients:
    > *"Notice: The clinic is closed today for sanitation / holiday. Online appointments will resume tomorrow."*
 3. All public booking slots for the day are locked automatically.
 
@@ -220,13 +220,13 @@ To temporarily pause walk-ins or update public portal messaging:
 ## 10. Frequently Asked Questions (FAQ)
 
 #### Q1: Can a doctor prescribe medicines that are not currently in the pharmacy inventory?
-> **A:** Yes. Doctors can type any brand name or custom composition. If an item is not linked to pharmacy stock, it will still print on the digital prescription PDF, but it will not create an automated inventory deduction.
+> **A:**Yes. Doctors can type any brand name or custom composition. If an item is not linked to pharmacy stock, it will still print on the digital prescription PDF, but it will not create an automated inventory deduction.
 
 #### Q2: What happens if a patient misses their token call?
-> **A:** The receptionist can mark the appointment as **NO_SHOW** or move the token back into the **WAITING** queue with 1 tap.
+> **A:**The receptionist can mark the appointment as **NO_SHOW**or move the token back into the **WAITING**queue with 1 tap.
 
 #### Q3: Can a patient book an appointment online without paying upfront?
-> **A:** Yes. By default, public bookings reserve the slot with status `SCHEDULED (PAY AT CLINIC)`. Patients pay at the reception counter when they arrive.
+> **A:**Yes. By default, public bookings reserve the slot with status `SCHEDULED (PAY AT CLINIC)`. Patients pay at the reception counter when they arrive.
 
 #### Q4: Can I print prescriptions on pre-printed clinic letterheads?
-> **A:** Yes! In **Settings > Clinic Print Preferences**, you can toggle **Hide Header** so the vector PDF leaves blank space for your pre-printed clinic letterhead while printing only the doctor's prescription text and signature.
+> **A:**Yes! In **Settings > Clinic Print Preferences**, you can toggle **Hide Header**so the vector PDF leaves blank space for your pre-printed clinic letterhead while printing only the doctor's prescription text and signature.

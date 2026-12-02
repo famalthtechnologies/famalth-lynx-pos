@@ -4,7 +4,7 @@ This technical guide documents the aggregator order ingestion schema, commission
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Aggregator Ingestion & Commission Architecture](#1-aggregator-ingestion--commission-architecture)
 2. [Outlet Onboarding OTP State Machine](#2-outlet-onboarding-otp-state-machine)
 3. [REST API Endpoints Reference](#3-rest-api-endpoints-reference)

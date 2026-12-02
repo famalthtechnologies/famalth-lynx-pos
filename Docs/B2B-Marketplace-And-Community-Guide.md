@@ -1,14 +1,14 @@
-# 🛍️ B2B Marketplace, Vendor Onboarding & Community Chat Architecture
+# B2B Marketplace, Vendor Onboarding & Community Chat Architecture
 
-## 📋 Overview
+## Overview
 
-The **B2B Wholesale Marketplace & Community Communication Hub** connects regional retail stores, wholesalers, manufacturers, and suppliers into a unified digital trade network. 
+The **B2B Wholesale Marketplace & Community Communication Hub**connects regional retail stores, wholesalers, manufacturers, and suppliers into a unified digital trade network.
 
 Merchants can discover verified regional vendors, browse real-time inventory catalogs, negotiate pricing via **B2B Community Chat**, and generate direct purchase orders with automated inventory and ledger posting.
 
 ---
 
-## 🏛️ Architecture & Interaction Flow
+## Architecture & Interaction Flow
 
 ```mermaid
 sequenceDiagram
@@ -38,14 +38,14 @@ sequenceDiagram
     Note over Retailer,Backend: 4. Direct 1-Click Purchase Order Generation
     Retailer->>App: Adds catalog items to cart & clicks "Create Purchase Order"
     App->>Backend: POST /api/purchase-orders (Links supplier_id, creates PO & items)
-    Backend-->>App: ✅ Purchase Order Created & Supplier Ledger Linked!
+    Backend-->>App: Purchase Order Created & Supplier Ledger Linked!
 ```
 
 ---
 
-## 🌟 Core Functional Modules
+## Core Functional Modules
 
-### 1. 🏪 Vendor Onboarding & Catalog Publishing
+### 1. Vendor Onboarding & Catalog Publishing
 * **Settings View**: [`VendorMarketplaceSettingsView`](../lib/screens/settings/vendor_marketplace_settings_screen.dart)
 * **Configuration Parameters**:
   * **Vendor Profile**: Legal business name, contact helpline, support email, operating address, and regional hub city.
@@ -54,7 +54,7 @@ sequenceDiagram
 
 ---
 
-### 2. 🔍 Multi-City Vendor Discovery & Direct Purchasing
+### 2. Multi-City Vendor Discovery & Direct Purchasing
 * **Marketplace UI Screen**: [`B2BMarketplaceScreen`](../lib/screens/inventory/b2b_marketplace_screen.dart)
 * **Controller**: [`MarketplaceController`](../lib/controllers/inventory/marketplace_controller.dart)
 * **Key Capabilities**:
@@ -65,7 +65,7 @@ sequenceDiagram
 
 ---
 
-### 3. 💬 B2B Community Communication Hub
+### 3. B2B Community Communication Hub
 * **Frontend Screens**: [`CommunityHubScreen`](../lib/screens/community/community_hub_screen.dart) & [`ChatConversationScreen`](../lib/screens/community/chat_conversation_screen.dart)
 * **Backend Service**: [`community.service.ts`](../backend/services/community.service.ts) & [`community.controller.ts`](../backend/controllers/community.controller.ts)
 * **Communication Modes**:
@@ -79,7 +79,7 @@ sequenceDiagram
 
 ---
 
-## 🔌 Community API Endpoint Reference (`/api/community`)
+## Community API Endpoint Reference (`/api/community`)
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |

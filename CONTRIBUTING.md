@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **RetailSale**! We welcome contri
 
 ---
 
-## 📜 Table of Contents
+## Table of Contents
 
 1. [Code of Conduct](#-code-of-conduct)
 2. [How Can I Contribute?](#-how-can-i-contribute)
@@ -17,13 +17,13 @@ Thank you for your interest in contributing to **RetailSale**! We welcome contri
 
 ---
 
-## 🤝 Code of Conduct
+## Code of Conduct
 
 By participating in this project, you agree to abide by our [Code of Conduct](./CODE_OF_CONDUCT.md). Please read it to understand our community standards and expectations for respectful interaction.
 
 ---
 
-## 💡 How Can I Contribute?
+## How Can I Contribute?
 
 - **Report Bugs**: Submit a detailed issue using our [Bug Report Template](https://github.com/famalthtechnologies/RetailSale/issues/new).
 - **Suggest Features**: Submit feature requests using our [Feature Request Template](https://github.com/famalthtechnologies/RetailSale/issues/new).
@@ -32,7 +32,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](./
 
 ---
 
-## 🔄 Development Workflow
+## Development Workflow
 
 We follow standard GitHub Flow:
 
@@ -55,16 +55,16 @@ We follow standard GitHub Flow:
 
 ---
 
-## 💻 Environment Setup & Requirements
+## Environment Setup & Requirements
 
 ### Minimum Software Requirements
 
 | Technology | Minimum Version | Recommended |
 | :--- | :--- | :--- |
-| **Flutter SDK** | `>=3.4.0 <4.0.0` | Latest Stable |
-| **Node.js** | `v18 LTS` | `v20 LTS` |
-| **PostgreSQL** | `14+` | `16+` |
-| **Git** | `2.30+` | Latest |
+| **Flutter SDK**| `>=3.4.0 <4.0.0` | Latest Stable |
+| **Node.js**| `v18 LTS` | `v20 LTS` |
+| **PostgreSQL**| `14+` | `16+` |
+| **Git**| `2.30+` | Latest |
 
 ### Local Project Setup
 
@@ -83,7 +83,7 @@ We follow standard GitHub Flow:
 
 ---
 
-## 📏 Code Standards & Conventions
+## Code Standards & Conventions
 
 ### Flutter / Dart Guidelines
 
@@ -92,7 +92,7 @@ We follow standard GitHub Flow:
   flutter analyze
   ```
   All PRs must pass with **0 errors and 0 warnings**.
-- Follow **Effective Dart** styling rules:
+- Follow **Effective Dart**styling rules:
   - Use `camelCase` for variables and functions.
   - Use `PascalCase` for classes and widgets.
   - Use `snake_case` for file names.
@@ -101,7 +101,7 @@ We follow standard GitHub Flow:
 ### Node.js / Express Backend Guidelines
 
 - **Async / Await**: Use `async/await` for asynchronous code and wrap asynchronous handlers with clean error-handling middleware.
-- **SQL Parameterization**: **ALWAYS** use parameterized queries when executing PostgreSQL SQL queries via `pg` or Sequelize to prevent SQL Injection:
+- **SQL Parameterization**: **ALWAYS**use parameterized queries when executing PostgreSQL SQL queries via `pg` or Sequelize to prevent SQL Injection:
   ```javascript
   // GOOD:
   const result = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
@@ -113,15 +113,15 @@ We follow standard GitHub Flow:
 
 ---
 
-## 🗄️ Database Schema & Migrations
+## Database Schema & Migrations
 
-- Do **NOT** modify existing historical database structure files directly.
+- Do **NOT**modify existing historical database structure files directly.
 - Add new, sequential SQL migration scripts under `backend/migrations/` (e.g., `001_add_discount_columns.sql`) or document schema updates clearly in PR descriptions.
 - Ensure all new columns have default values or explicit NULL/NOT NULL constraints so existing production deployments do not break.
 
 ---
 
-## 📋 Submitting a Pull Request (PR)
+## Submitting a Pull Request (PR)
 
 Before submitting your Pull Request, verify the following checklist:
 
@@ -133,6 +133,6 @@ Before submitting your Pull Request, verify the following checklist:
 
 ---
 
-## 🔒 Reporting Security Vulnerabilities
+## Reporting Security Vulnerabilities
 
-If you discover a security vulnerability, please **DO NOT** open a public issue. Review our [Security Policy](./SECURITY.md) for instructions on confidential disclosure.
+If you discover a security vulnerability, please **DO NOT**open a public issue. Review our [Security Policy](./SECURITY.md) for instructions on confidential disclosure.

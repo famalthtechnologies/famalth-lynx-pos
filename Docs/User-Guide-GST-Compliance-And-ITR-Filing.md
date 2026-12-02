@@ -1,10 +1,10 @@
-# 🧾 User Guide: Statutory GST Compliance & ITR Tax Filing Hub
+# User Guide: Statutory GST Compliance & ITR Tax Filing Hub
 
-This guide is designed for **Store Owners, Financial Controllers, Accountants, and Tax Consultants** using **Famalth Lynx**. It explains how to generate statutory **GST returns (GSTR-1, GSTR-3B, GSTR-9)**, reconcile **Input Tax Credit (ITC)**, export official government JSON filing payloads, and auto-compute **Income Tax Return (ITR-4 and ITR-5)** schedules directly from your store's sales and purchase ledgers.
+This guide is designed for **Store Owners, Financial Controllers, Accountants, and Tax Consultants**using **Famalth Lynx**. It explains how to generate statutory **GST returns (GSTR-1, GSTR-3B, GSTR-9)**, reconcile **Input Tax Credit (ITC)**, export official government JSON filing payloads, and auto-compute **Income Tax Return (ITR-4 and ITR-5)**schedules directly from your store's sales and purchase ledgers.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of Tax Compliance in Famalth Lynx](#1-overview-of-tax-compliance-in-famalth-lynx)
 2. [Navigating to the Compliance Hub](#2-navigating-to-the-compliance-hub)
 3. [GST Compliance & Return Preparation](#3-gst-compliance--return-preparation)
@@ -26,24 +26,24 @@ This guide is designed for **Store Owners, Financial Controllers, Accountants, a
 
 ## 1. Overview of Tax Compliance in Famalth Lynx
 
-Tax filing usually requires hours of manual spreadsheet reconciliation between POS sales invoices, vendor purchase bills (GRN), and accounting journals. The **Famalth Lynx Statutory Tax Compliance Hub** bridges the gap between daily operations and legal fiscal filings:
+Tax filing usually requires hours of manual spreadsheet reconciliation between POS sales invoices, vendor purchase bills (GRN), and accounting journals. The **Famalth Lynx Statutory Tax Compliance Hub**bridges the gap between daily operations and legal fiscal filings:
 
 ```mermaid
 flowchart LR
-    POS["🛒 Daily POS Invoices & Credit Notes"] --> Engine["⚙️ Tax Compliance Engine\n(/api/accounting/tax)"]
-    GRN["📦 Supplier Purchases & GRN Bills"] --> Engine
-    COA["💰 Chart of Accounts & Asset Ledger"] --> Engine
+    POS["Daily POS Invoices & Credit Notes"] --> Engine["Tax Compliance Engine\n(/api/accounting/tax)"]
+    GRN["Supplier Purchases & GRN Bills"] --> Engine
+    COA["Chart of Accounts & Asset Ledger"] --> Engine
 
-    Engine --> GSTR1["📄 GSTR-1 & 3B\n(JSON / Excel / GSP)"]
-    Engine --> ITR["📑 ITR-4 & ITR-5\n(Tax Schedules)"]
-    Engine --> Portal["🏛️ GST & Income Tax\nGovernment Portals"]
+    Engine --> GSTR1["GSTR-1 & 3B\n(JSON / Excel / GSP)"]
+    Engine --> ITR["ITR-4 & ITR-5\n(Tax Schedules)"]
+    Engine --> Portal["GST & Income Tax\nGovernment Portals"]
 ```
 
 ---
 
 ## 2. Navigating to the Compliance Hub
 
-1. Log in to **Famalth Lynx** with an **Administrator** or **Accountant** account.
+1. Log in to **Famalth Lynx**with an **Administrator**or **Accountant**account.
 2. From the left sidebar, click **Finance & Accounts** (or open the **Accounting Dashboard**).
 3. Select either:
    - **GST Compliance Desk** (`gst_compliance_screen.dart`): Outward sales, HSN summaries, and government JSON uploads.
@@ -62,7 +62,7 @@ The GST compliance screen auto-aggregates all closed sales transactions for the 
 - **Cess**: Additional luxury or compensation cess if applicable.
 
 ### HSN/SAC-Wise Tax Breakup
-Indian fiscal law requires reporting goods by **HSN (Harmonized System of Nomenclature)** code:
+Indian fiscal law requires reporting goods by **HSN (Harmonized System of Nomenclature)**code:
 - The system groups each sold item by its HSN code recorded in the Item Master.
 - Shows total quantity sold, unit of measurement (UQC, e.g. PCS, KGS, BTL), total invoice value, taxable value, and rate-wise tax slabs (0%, 5%, 12%, 18%, 28%).
 
@@ -74,8 +74,8 @@ Indian fiscal law requires reporting goods by **HSN (Harmonized System of Nomenc
 
 ### Input Tax Credit (ITC) Reconciliation (GSTR-3B)
 - Cross-references inward vendor bills logged via Goods Receiving (GRN) and Purchase Orders against your sales output tax liability.
-- Displays **Eligible ITC Available** broken down into Capital Goods, Input Goods, and Input Services.
-- Calculates **Net Tax Payable in Cash** after utilizing available electronic credit ledger balances.
+- Displays **Eligible ITC Available**broken down into Capital Goods, Input Goods, and Input Services.
+- Calculates **Net Tax Payable in Cash**after utilizing available electronic credit ledger balances.
 
 ---
 
@@ -86,12 +86,12 @@ Famalth Lynx provides two export options compliant with GST portal schema standa
 ### 1-Click Government Portal JSON
 1. Choose the **Return Period** (e.g. `April 2026` or `Q1 2026-27`).
 2. Click **"Download GSTR-1 JSON"**.
-3. The system generates an official payload formatted precisely for direct drag-and-drop upload into the **GST Offline Tool** or the **GST Common Portal** (`www.gst.gov.in`).
+3. The system generates an official payload formatted precisely for direct drag-and-drop upload into the **GST Offline Tool**or the **GST Common Portal** (`www.gst.gov.in`).
 4. Validates zero-error formatting (no missing HSN codes, valid GSTIN checksums).
 
 ### Direct GSP Cloud Submission
 If your store is enrolled with a recognized **GST Suvidha Provider (GSP)**:
-1. Navigate to **Tax Config** $\rightarrow$ Enter your **GSP Username**, **App Key**, and **Client Secret**.
+1. Navigate to **Tax Config**$\rightarrow$ Enter your **GSP Username**, **App Key**, and **Client Secret**.
 2. Click **"File via GSP"**.
 3. The system performs secure TLS authentication, receives the official government filing Reference ID (`ARN`), and records it to your store's compliance log.
 
@@ -99,7 +99,7 @@ If your store is enrolled with a recognized **GST Suvidha Provider (GSP)**:
 
 ## 5. ITR Filing Engine (ITR-4 & ITR-5 Schedules)
 
-For annual fiscal filing, the **ITR Filing Screen** compiles accounting statements into the exact schedules required by the Income Tax Department:
+For annual fiscal filing, the **ITR Filing Screen**compiles accounting statements into the exact schedules required by the Income Tax Department:
 
 ### Presumptive Business Income (Section 44AD / 44ADA)
 - Automatically separates **Digital / Banking Turnover** (eligible for 6% presumptive profit) from **Cash Turnover** (eligible for 8% presumptive profit).
@@ -129,17 +129,17 @@ Computes written-down value (WDV) depreciation under **Income Tax Act Section 32
 
 ## 6. Tax Configuration & Master Setup
 
-In **Accounting** $\rightarrow$ **Tax Compliance** $\rightarrow$ **Settings**:
+In **Accounting**$\rightarrow$ **Tax Compliance**$\rightarrow$ **Settings**:
 
 | Field | Description | Example |
 | :--- | :--- | :--- |
-| **Legal Trade Name** | Official legal name registered on tax portal | `Famalth Retail Solutions Pvt Ltd` |
-| **Store GSTIN** | 15-character statutory GST identification number | `27AAAAA0000A1Z5` |
-| **PAN Number** | 10-character Permanent Account Number | `AAAAA0000A` |
-| **Filing Frequency** | Return submission period | `Monthly` or `QRMP (Quarterly)` |
-| **Composition Scheme** | Toggle if registered under Section 10 | `Disabled (Regular Taxpayer)` |
-| **Default HSN Code** | Fallback HSN if not specified on item | `21069099` |
-| **Turnover Bracket** | Annual aggregate turnover range | `Under ₹5 Crore` / `Above ₹5 Crore` |
+| **Legal Trade Name**| Official legal name registered on tax portal | `Famalth Retail Solutions Pvt Ltd` |
+| **Store GSTIN**| 15-character statutory GST identification number | `27AAAAA0000A1Z5` |
+| **PAN Number**| 10-character Permanent Account Number | `AAAAA0000A` |
+| **Filing Frequency**| Return submission period | `Monthly` or `QRMP (Quarterly)` |
+| **Composition Scheme**| Toggle if registered under Section 10 | `Disabled (Regular Taxpayer)` |
+| **Default HSN Code**| Fallback HSN if not specified on item | `21069099` |
+| **Turnover Bracket**| Annual aggregate turnover range | `Under ₹5 Crore` / `Above ₹5 Crore` |
 
 ---
 
@@ -147,17 +147,17 @@ In **Accounting** $\rightarrow$ **Tax Compliance** $\rightarrow$ **Settings**:
 
 Every generated return and GSP submission is permanently stamped into the database:
 - Records **Return Type** (`GSTR-1`, `GSTR-3B`, `ITR-4`), **Period**, **Filing Date**, **Filer User**, and **Acknowledgment / ARN Number**.
-- Provides a 1-click **"Download Archived Payload"** button to inspect previous filings during tax department audits.
+- Provides a 1-click **"Download Archived Payload"**button to inspect previous filings during tax department audits.
 
 ---
 
 ## 8. Frequently Asked Questions (FAQ)
 
 ### What happens if an invoice has a customer with an invalid GSTIN?
-The system flags the invoice as **"Warning: Invalid GSTIN Checksum"** before JSON export and temporarily categorizes it under B2C retail sales until the cashier corrects the customer profile.
+The system flags the invoice as **"Warning: Invalid GSTIN Checksum"**before JSON export and temporarily categorizes it under B2C retail sales until the cashier corrects the customer profile.
 
 ### Can I export the tax report to Excel for my Chartered Accountant?
-Yes! Click the **"Export Excel / CSV"** button at the top right of the GST Compliance screen to obtain an itemized multi-tab workbook ready for your tax consultant.
+Yes! Click the **"Export Excel / CSV"**button at the top right of the GST Compliance screen to obtain an itemized multi-tab workbook ready for your tax consultant.
 
 ### How does credit cancellation affect GST liability?
 When an invoice is voided or returned in POS, Famalth Lynx issues an automated Credit Note with the original invoice number, ensuring your net tax liability in Table 9B is deducted correctly.

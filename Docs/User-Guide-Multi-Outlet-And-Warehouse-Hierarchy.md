@@ -1,10 +1,10 @@
-# 🏢 Multi-Outlet & Warehouse Hierarchy User Guide
+# Multi-Outlet & Warehouse Hierarchy User Guide
 
 This user guide is written for **multi-branch store owners, franchise directors, central warehouse managers, and regional supervisors**. Learn how to setup multiple retail branches, configure central distribution warehouses, link outlets hierarchically, define stock locations (aisles/racks/bins), and manage multi-outlet permissions step-by-step!
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of Multi-Branch Architecture](#1-overview-of-multi-branch-architecture)
 2. [Setting Up Outlets & Branch Profiles](#2-setting-up-outlets--branch-profiles)
 3. [Outlet Hierarchy & Central Warehouse Linking](#3-outlet-hierarchy--central-warehouse-linking)
@@ -20,12 +20,12 @@ The enterprise software allows you to run your entire retail and hospitality cha
 
 ```mermaid
 flowchart TD
-    HQ["🏛️ Central Headquarters / Main Warehouse"]
-    HQ --> B1["🏪 Retail Branch 1 (Downtown Outlet)"]
-    HQ --> B2["🏪 Retail Branch 2 (Mall Outlet)"]
-    HQ --> B3["🍽️ Restaurant Branch (Uptown Dining)"]
-    HQ --> B4["📦 Regional Depot (North Warehouse)"]
-    B4 --> B5["🏪 Retail Branch 3 (Suburban Store)"]
+    HQ["Central Headquarters / Main Warehouse"]
+    HQ --> B1["Retail Branch 1 (Downtown Outlet)"]
+    HQ --> B2["Retail Branch 2 (Mall Outlet)"]
+    HQ --> B3["Restaurant Branch (Uptown Dining)"]
+    HQ --> B4["Regional Depot (North Warehouse)"]
+    B4 --> B5["Retail Branch 3 (Suburban Store)"]
 ```
 
 - **Independent Operations**: Each branch has its own cash drawers, thermal printers, staff shifts, and daily billing registers.
@@ -38,7 +38,7 @@ flowchart TD
 ### Step 1: Create a New Branch Outlet
 1. Log in as an **Enterprise Admin**.
 2. Go to **Settings > Outlet Setup**.
-3. Click **Add New Outlet ➕**.
+3. Click **Add New Outlet **.
 4. Configure Branch Details:
    - **Outlet Name**: e.g., *'Downtown Flagship Store'*.
    - **Unique Outlet Code**: e.g., `OUTLET-DOWNTOWN-01`.
@@ -61,7 +61,7 @@ Define supply-chain parent-child relationships so branches know which warehouse 
 3. Select the **Parent Supplying Hub** (e.g., *'Central Distribution Warehouse'*).
 4. Select default transfer transit time (e.g., *Same Day* or *24 Hours*).
 5. Click **Link Hierarchy**.
-6. **Benefit**: When branch cashiers click **Auto-Reorder** on low stock, the stock request is automatically routed to their assigned parent warehouse!
+6. **Benefit**: When branch cashiers click **Auto-Reorder**on low stock, the stock request is automatically routed to their assigned parent warehouse!
 
 ---
 
@@ -71,7 +71,7 @@ Organize items inside each store or warehouse so pickers and stockers can locate
 
 1. Go to **Settings > Stock Location Master**.
 2. Select the Outlet.
-3. Click **Add Stock Location ➕**.
+3. Click **Add Stock Location **.
 4. Configure:
    - **Location Code**: e.g., `AISLE-03-RACK-B-BIN-12`.
    - **Zone Type**: *Main Floor Shelf*, *Cold Storage / Freezer*, *Backroom Reserve*, *Damaged Goods Holding*.

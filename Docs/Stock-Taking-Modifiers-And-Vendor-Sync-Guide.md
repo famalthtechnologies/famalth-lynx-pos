@@ -1,10 +1,10 @@
 # GitHub Wiki: Stock Taking, Modifiers Master & Vendor COA Sync
 
-This guide provides complete technical and operational documentation for the **Stock Taking Audit**, **Item Modifiers & Add-ons**, and **Vendor Opening Balance & Chart of Accounts (COA) Integration** modules.
+This guide provides complete technical and operational documentation for the **Stock Taking Audit**, **Item Modifiers & Add-ons**, and **Vendor Opening Balance & Chart of Accounts (COA) Integration**modules.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Module Overview](#1-module-overview)
 2. [Stock Taking & Physical Inventory Audit](#2-stock-taking--physical-inventory-audit)
    - [Workflow & Screen Layout](#workflow--screen-layout)
@@ -26,10 +26,10 @@ This guide provides complete technical and operational documentation for the **S
 
 | Feature | Key Capabilities | Frontend Screen | Backend Controller |
 | :--- | :--- | :--- | :--- |
-| **Physical Stock Take** | Count sheet, live variance calculation, reason tracking, one-click inventory ledger reconciliation | `StockTakingScreen` (`lib/screens/inventory/stock_taking_screen.dart`) | `stockTaking.controller.ts` / `.js` |
-| **Stock Audit Reports** | Filter by date range, department, audit number, and variance-only toggle | `StockTakingScreen` (Tab 2) | `stockTaking.controller.ts` / `.js` |
-| **Item Modifiers** | Searchable dropdown (5,000+ items), portion price, auto-tax rate sync, raw stock deduction | `ModifierMasterScreen` (`lib/screens/inventory/modifier_master_screen.dart`) | `itemModifier.controller.ts` / `.js` |
-| **Vendor Opening Balance** | Form input on create/edit, automatic ledger posting, `OPN-` supplier bill generation | `SupplierMasterScreen` (`lib/screens/inventory/supplier_master_screen.dart`) | `supplierMaster.controller.ts` / `.js` |
+| **Physical Stock Take**| Count sheet, live variance calculation, reason tracking, one-click inventory ledger reconciliation | `StockTakingScreen` (`lib/screens/inventory/stock_taking_screen.dart`) | `stockTaking.controller.ts` / `.js` |
+| **Stock Audit Reports**| Filter by date range, department, audit number, and variance-only toggle | `StockTakingScreen` (Tab 2) | `stockTaking.controller.ts` / `.js` |
+| **Item Modifiers**| Searchable dropdown (5,000+ items), portion price, auto-tax rate sync, raw stock deduction | `ModifierMasterScreen` (`lib/screens/inventory/modifier_master_screen.dart`) | `itemModifier.controller.ts` / `.js` |
+| **Vendor Opening Balance**| Form input on create/edit, automatic ledger posting, `OPN-` supplier bill generation | `SupplierMasterScreen` (`lib/screens/inventory/supplier_master_screen.dart`) | `supplierMaster.controller.ts` / `.js` |
 
 ---
 
@@ -77,8 +77,8 @@ When clicking **Save & Reconcile Stock**:
 - All line items are saved in the `stock_taking` audit table.
 
 ### Historical Audit Reports
-- Switch to the **Stock Take Reports & History** tab to view all past reconciliation sessions.
-- Supports **Date Range Filtering**, **Department Filtering**, and **Variances Only** filter.
+- Switch to the **Stock Take Reports & History**tab to view all past reconciliation sessions.
+- Supports **Date Range Filtering**, **Department Filtering**, and **Variances Only**filter.
 
 ---
 
@@ -113,7 +113,7 @@ DropdownSearch<Map<String, dynamic>>(
 
 ### Raw Material Inventory Deduction
 - Modifiers can be linked to raw stock items via `inventory_item_id`.
-- **Deduct Qty per Portion** specifies how much raw inventory to deduct automatically when this modifier is selected on POS bills or kitchen orders.
+- **Deduct Qty per Portion**specifies how much raw inventory to deduct automatically when this modifier is selected on POS bills or kitchen orders.
 
 ---
 

@@ -1,10 +1,10 @@
-# 💰 Accounting & Financial Ledger User Guide
+# Accounting & Financial Ledger User Guide
 
 This user guide is written for **store owners, accountants, bookkeepers, and managers**. Learn how to maintain your general ledger, record vouchers (Journal, Payment, Receipt, Contra), manage bank accounts, track loans and EMIs, and generate real-time financial statements (Profit & Loss, Balance Sheet, Trial Balance) without complex accounting jargon.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Navigation](#1-overview--navigation)
 2. [Chart of Accounts (COA) Tree Setup](#2-chart-of-accounts-coa-tree-setup)
 3. [Double-Entry Accounting Vouchers](#3-double-entry-accounting-vouchers)
@@ -28,21 +28,21 @@ Access the financial system from the left navigation under **Accounting**:
 
 ```text
 Accounting
-├── 📊 Accounting Dashboard
-├── 🌳 Chart of Accounts (COA)
-├── 🧾 Accounting Vouchers
-├── 🏦 Bank Accounts
-├── 💳 Loan & EMI Management
-├── ⚖️ Trial Balance
-├── 📈 Profit & Loss Statement
-└── 🏛️ Balance Sheet
+├── Accounting Dashboard
+├── Chart of Accounts (COA)
+├── Accounting Vouchers
+├── Bank Accounts
+├── Loan & EMI Management
+├── Trial Balance
+├── Profit & Loss Statement
+└──  Balance Sheet
 ```
 
 ---
 
 ## 2. Chart of Accounts (COA) Tree Setup
 
-The **Chart of Accounts** organizes every rupee/dollar in your business into 5 master accounting groups:
+The **Chart of Accounts**organizes every rupee/dollar in your business into 5 master accounting groups:
 
 1. **Assets**: Cash, Bank balances, Inventory stock, Shop furniture, POS computers.
 2. **Liabilities**: Supplier unpaid balances, Bank loans, Outstanding taxes (GST/VAT payable).
@@ -52,7 +52,7 @@ The **Chart of Accounts** organizes every rupee/dollar in your business into 5 m
 
 ### Creating a New Ledger Account
 1. Go to **Accounting > Chart of Accounts**.
-2. Click **Add New Account ➕**.
+2. Click **Add New Account **.
 3. Enter Details:
    - **Account Name**: e.g., *'Store Electricity Expense'* or *'HDFC Current Account'*.
    - **Parent Group**: Select the category (e.g., *Direct Expenses*, *Bank Accounts*, *Current Assets*).
@@ -69,8 +69,8 @@ Every financial event is recorded with an automated double-entry voucher where *
 Used for adjustments, depreciation, opening balances, and non-cash transfers:
 1. Go to **Accounting > Accounting Vouchers > New Voucher**.
 2. Select **Voucher Type: Journal**.
-3. Select the **Debit Account** and amount.
-4. Select the **Credit Account** and amount.
+3. Select the **Debit Account**and amount.
+4. Select the **Credit Account**and amount.
 5. Add a clear **Narration / Description** (e.g., *'Monthly shop depreciation adjustment for October'*).
 6. Click **Post Voucher**.
 
@@ -117,7 +117,7 @@ Track bank business loans, equipment financing, and monthly installments:
 
 ### Adding a Loan
 1. Go to **Accounting > Loan & EMI Management**.
-2. Click **New Business Loan ➕**.
+2. Click **New Business Loan **.
 3. Enter:
    - **Lender Bank / Institution**.
    - **Principal Loan Amount** (e.g., \$50,000).
@@ -130,7 +130,7 @@ Track bank business loans, equipment financing, and monthly installments:
 1. Open the active loan profile.
 2. Click **Pay EMI**.
 3. Select payment bank account.
-4. The software automatically splits the installment into **Principal Repayment (Liability reduction)** and **Interest Paid (Expense)** in your general ledger.
+4. The software automatically splits the installment into **Principal Repayment (Liability reduction)**and **Interest Paid (Expense)**in your general ledger.
 
 ---
 
@@ -141,12 +141,12 @@ Monitor real-time cash inflows, disbursements, and running bank/cash balances in
 ### Key Enhancements:
 - **Same-Date Debit & Credit Consolidation**:
   - Instead of scattering multiple debit and credit transactions across separate repetitive rows for the same calendar date, transactions are consolidated into a clean, single-row summary.
-  - Displays **Debit (Charges / Cash Out)** in red and **Credit (Receipts / Cash In)** in green side-by-side with an accurate cumulative **Running Balance**.
+  - Displays **Debit (Charges / Cash Out)**in red and **Credit (Receipts / Cash In)**in green side-by-side with an accurate cumulative **Running Balance**.
 - **Print Ledger Balance**:
-  - Click **Print Ledger** to generate a thermal receipt or A4 statement displaying the Opening Balance, Date-wise Debit/Credit activity, Total Debits, Total Credits, and Net Closing Balance.
+  - Click **Print Ledger**to generate a thermal receipt or A4 statement displaying the Opening Balance, Date-wise Debit/Credit activity, Total Debits, Total Credits, and Net Closing Balance.
 - **Advance Deposit Reporting & Bulk FIFO Advance Adjustment**:
   - Advance customer deposits and layaway down-payments are tracked in a dedicated ledger column, preventing premature recognition as completed sales before goods delivery.
-  - **Bulk FIFO Advance Settlement**: When a customer makes a lump-sum payment or has accumulated advance credit, the **Adjust Bulk Advance** feature automatically settles unpaid invoices in chronological order (Oldest Due Date First), updating individual sale balances and customer ledger outstandings atomically.
+  - **Bulk FIFO Advance Settlement**: When a customer makes a lump-sum payment or has accumulated advance credit, the **Adjust Bulk Advance**feature automatically settles unpaid invoices in chronological order (Oldest Due Date First), updating individual sale balances and customer ledger outstandings atomically.
 - **Dynamic Property State & Inter-State GST (IGST) Auto-Detection**:
   - The billing and accounting engines automatically read the store's home state from Company Profile and compare it with the buyer's billing state.
   - If the buyer's state differs from the store's registered state, the system automatically activates **IGST Mode**, suppresses CGST/SGST splits, prints the customer's state as the official **Place of Supply**, and posts tax output to the Inter-State Tax Ledger without manual cashier intervention.

@@ -4,7 +4,7 @@ This guide provides step-by-step instructions for restaurant managers, captains,
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Why Use QR Table Ordering?](#1-overview--why-use-qr-table-ordering)
 2. [Designing & Printing Table QR Codes (With Seat/Bill Badges)](#2-designing--printing-table-qr-codes-with-seatbill-badges)
 3. [The Guest Experience: Scanning & Entering the Dining Portal](#3-the-guest-experience-scanning--entering-the-dining-portal)
@@ -20,15 +20,15 @@ This guide provides step-by-step instructions for restaurant managers, captains,
 
 ## 1. Overview & Why Use QR Table Ordering?
 
-The **Famalth Lynx Dining Portal** allows customers seated at any table to scan a QR code with their mobile phone or use a dedicated tabletop tablet (`lib/main_dining.dart`) to browse the menu, customize items, submit orders directly to the kitchen, request assistance, and settle bills.
+The **Famalth Lynx Dining Portal**allows customers seated at any table to scan a QR code with their mobile phone or use a dedicated tabletop tablet (`lib/main_dining.dart`) to browse the menu, customize items, submit orders directly to the kitchen, request assistance, and settle bills.
 
 ```mermaid
 flowchart LR
-    A["📱 Guest Scans Table QR / Tablet"] --> B["🍽️ Browses Menu & Selects Modifiers"]
-    B --> C["🪑 Chooses Seat / Sub-Bill (e.g. Seat 1)"]
-    C --> D["🍳 Instant KOT to Kitchen & Captain Tablet"]
-    D --> E["⏱️ Tracks Live Preparation Timeline"]
-    E --> F["💳 Settles Bill (Per Seat or Combined)"]
+    A["Guest Scans Table QR / Tablet"] --> B["Browses Menu & Selects Modifiers"]
+    B --> C["Chooses Seat / Sub-Bill (e.g. Seat 1)"]
+    C --> D["Instant KOT to Kitchen & Captain Tablet"]
+    D --> E["Tracks Live Preparation Timeline"]
+    E --> F["Settles Bill (Per Seat or Combined)"]
 ```
 
 ### Key Advantages:
@@ -41,20 +41,20 @@ flowchart LR
 
 ## 2. Designing & Printing Table QR Codes (With Seat/Bill Badges)
 
-Navigate to **Restaurant / Dining** $\rightarrow$ **Table QR Designer** (`lib/screens/restaurant/table_qr_designer_screen.dart`):
+Navigate to **Restaurant / Dining**$\rightarrow$ **Table QR Designer** (`lib/screens/restaurant/table_qr_designer_screen.dart`):
 
 ```
 +--------------------------------------------------------------------------+
-| 🎨 TABLE QR DESIGNER & PRINT STUDIO                                      |
+| TABLE QR DESIGNER & PRINT STUDIO |
 |--------------------------------------------------------------------------|
-| Format:      [ Standee Poster | Tent Card | Acrylic Stand | Sticker ]    |
-| Theme:       [ Google Modern | Royal Indigo | Luxury Dark | Amber ]      |
-| Elements:    [X] Restaurant Logo   [X] Wi-Fi Badge   [X] Cutting Guides  |
-| Wi-Fi SSID:  "CafeDelight_5G"          Password: "coffee123"             |
-|                                                                          |
-| Seat Option: [✓] Generate Per-Seat QR Codes (Seat 1..4 per Table)        |
-|                                                                          |
-| [ Preview: Table 4 (Seat 1) ]             [ Bulk Print Entire Floor ]    |
+| Format: [ Standee Poster | Tent Card | Acrylic Stand | Sticker ] |
+| Theme: [ Google Modern | Royal Indigo | Luxury Dark | Amber ] |
+| Elements: [X] Restaurant Logo [X] Wi-Fi Badge [X] Cutting Guides |
+| Wi-Fi SSID: "CafeDelight_5G" Password: "coffee123" |
+| |
+| Seat Option: [] Generate Per-Seat QR Codes (Seat 1..4 per Table) |
+| |
+| [ Preview: Table 4 (Seat 1) ] [ Bulk Print Entire Floor ] |
 +--------------------------------------------------------------------------+
 ```
 
@@ -83,16 +83,16 @@ A major challenge in dining is handling groups where different people want separ
 
 ```
 +--------------------------------------------------------------------------+
-| 🪑 SELECT YOUR SEAT & BILLING GROUP                                      |
+| SELECT YOUR SEAT & BILLING GROUP |
 |--------------------------------------------------------------------------|
-| Table 4 - AC Dining                                                      |
-|                                                                          |
-| [ Seat 1 (Bill 1) ]   [ Seat 2 (Bill 2) ]   [ Seat 3 (Bill 3) ]          |
-|                                                                          |
-| (•) My Own Bill (Items ordered by this phone billed separately)          |
-| ( ) Shared Table Bill (All seats combined into one invoice)              |
-|                                                                          |
-|                         [ CONTINUE TO MENU ]                             |
+| Table 4 - AC Dining |
+| |
+| [ Seat 1 (Bill 1) ] [ Seat 2 (Bill 2) ] [ Seat 3 (Bill 3) ] |
+| |
+| (•) My Own Bill (Items ordered by this phone billed separately) |
+| ( ) Shared Table Bill (All seats combined into one invoice) |
+| |
+| [ CONTINUE TO MENU ] |
 +--------------------------------------------------------------------------+
 ```
 
@@ -108,15 +108,15 @@ A major challenge in dining is handling groups where different people want separ
 The **Table Dining Screen** (`lib/screens/dining/table_dining_screen.dart`) provides a modern food delivery app experience:
 
 1. **Category Bar**: Easily swipe between *Appetizers*, *Tandoor & Starters*, *Main Courses*, *Beverages*, and *Desserts*.
-2. **Dietary Filter Switches**: Tap **Pure Veg (🟢)** to instantly hide non-vegetarian items, or filter by spicy, chef special, or gluten-free.
+2. **Dietary Filter Switches**: Tap **Pure Veg ()**to instantly hide non-vegetarian items, or filter by spicy, chef special, or gluten-free.
 3. **Customization & Modifiers Dialog**:
    - Tapping an item opens the modifier modal:
      - Portion Size: *Regular* / *Large* / *Platter*.
      - Spice Level: *Mild* / *Medium* / *Extra Spicy*.
      - Add-ons: *Add Extra Cheese (+₹40)*, *Extra Butter Naan (+₹50)*.
      - Cooking Notes: *"Please make without garlic"*, *"Less ice in cocktail"*.
-4. **Reviewing Cart**: The floating cart bar displays the total item count and price. Tap **View Cart** to review items before submitting.
-5. **Place Order**: Tapping **Submit Order** sends the Kitchen Order Ticket (KOT) directly to the kitchen display.
+4. **Reviewing Cart**: The floating cart bar displays the total item count and price. Tap **View Cart**to review items before submitting.
+5. **Place Order**: Tapping **Submit Order**sends the Kitchen Order Ticket (KOT) directly to the kitchen display.
 
 ---
 
@@ -126,17 +126,17 @@ Once submitted, guests can track their food's preparation in real time on the **
 
 ```
 +--------------------------------------------------------------------------+
-| 📋 ORDER STATUS FOR TABLE 4 (Seat 1)                                     |
+| ORDER STATUS FOR TABLE 4 (Seat 1) |
 |--------------------------------------------------------------------------|
-|  [✓] Placed      ──>  [✓] Sent to Kitchen  ──>  [⏳] Preparing           |
-|  (19:15 PM)           (19:16 PM)               (Est. 12 mins)            |
-|                                                                          |
-|  KOT #108:                                                               |
-|  • 1x Butter Chicken (Extra Spicy, No Garlic)                  ₹380.00   |
-|  • 2x Garlic Naan (Crispy)                                     ₹140.00   |
-|  • 1x Fresh Lime Soda (Sweet & Salt)                            ₹90.00   |
-|                                                                          |
-|  [ + Order More Items ]                            [ 💳 Settle My Bill ] |
+| [] Placed ──> [] Sent to Kitchen ──> [] Preparing |
+| (19:15 PM) (19:16 PM) (Est. 12 mins) |
+| |
+| KOT #108: |
+| • 1x Butter Chicken (Extra Spicy, No Garlic) ₹380.00 |
+| • 2x Garlic Naan (Crispy) ₹140.00 |
+| • 1x Fresh Lime Soda (Sweet & Salt) ₹90.00 |
+| |
+| [ + Order More Items ] [ Settle My Bill ] |
 +--------------------------------------------------------------------------+
 ```
 
@@ -148,11 +148,11 @@ Guests do not need to wave their hands or search for floor staff. The bottom too
 
 | Action Button | Server Notification on Floor Tablet |
 | :--- | :--- |
-| **💧 Water** | Chime + Alert: *"Table 4 requests fresh drinking water"* |
-| **🍴 Cutlery** | Chime + Alert: *"Table 4 requests extra plates & cutlery"* |
-| **🧹 Clean Table** | Chime + Alert: *"Table 4 requests table wipe / clean"* |
-| **🧾 Request Bill** | Cashier alert: *"Table 4 requests pre-check bill printing"* |
-| **🔔 Call Waiter** | Dedicated waiter notification: *"Table 4 requested general assistance"* |
+| **Water**| Chime + Alert: *"Table 4 requests fresh drinking water"* |
+| **Cutlery**| Chime + Alert: *"Table 4 requests extra plates & cutlery"* |
+| **Clean Table**| Chime + Alert: *"Table 4 requests table wipe / clean"* |
+| **Request Bill**| Cashier alert: *"Table 4 requests pre-check bill printing"* |
+| **Call Waiter**| Dedicated waiter notification: *"Table 4 requested general assistance"* |
 
 ---
 
@@ -176,24 +176,24 @@ When ready to conclude their meal:
 
 Floor staff manage QR orders smoothly through the updated **Captain Dashboard** (`lib/screens/restaurant/captain_dashboard_screen.dart`):
 
-1. **Visual Notification**: When a QR order arrives, the table tile turns yellow and shows an **"Online / QR"** badge with the seat number.
+1. **Visual Notification**: When a QR order arrives, the table tile turns yellow and shows an **"Online / QR"**badge with the seat number.
 2. **Acceptance & Editing**: Waiters can open the table, add additional items, or modify preparation notes before printing the KOT.
 3. **Merged Billing**: When finalizing the bill in POS (`salescreen.dart`), the cashier can choose to bill by individual sub-table (`Bill 1`) or merge all seats into a single master invoice.
 4. **Dining AI Chat & Voice Waiter**: Guests can tap the AI Waiter button on `table_dining_screen.dart` to ask natural-language or voice questions about dishes, spice levels, allergens, or pairings (powered by the outlet's database-synced AI key).
-5. **Today Bookings, Upcoming Bookings & Reserved Tables**: Online guest reservations (`book-table`) appear directly on the Restaurant Dashboard's **Today Bookings**, **Today Events**, **Upcoming Bookings** cards, and **Today Reserved Tables** banner.
+5. **Today Bookings, Upcoming Bookings & Reserved Tables**: Online guest reservations (`book-table`) appear directly on the Restaurant Dashboard's **Today Bookings**, **Today Events**, **Upcoming Bookings**cards, and **Today Reserved Tables**banner.
 
 ---
 
 ## 10. Frequently Asked Questions (FAQ)
 
 #### Q1: Can a customer add more food after their first order is sent to the kitchen?
-> **A:** Yes! Guests simply tap **"+ Order More Items"**. The new items generate a new round KOT (e.g. KOT #109, Revision 2) and append seamlessly to their active table bill.
+> **A:**Yes! Guests simply tap **"+ Order More Items"**. The new items generate a new round KOT (e.g. KOT #109, Revision 2) and append seamlessly to their active table bill.
 
 #### Q2: Can different diners at the same table pay with different payment methods?
-> **A:** Yes. Seat 1 can pay via UPI QR code from their mobile phone, while Seat 2 can choose "Pay Cash at Table" when the waiter arrives.
+> **A:**Yes. Seat 1 can pay via UPI QR code from their mobile phone, while Seat 2 can choose "Pay Cash at Table" when the waiter arrives.
 
 #### Q3: Does QR ordering work if the internet goes down?
-> **A:** Yes. The dining portal runs locally on your restaurant's local Wi-Fi router. As long as smartphones are connected to your restaurant's Wi-Fi network, ordering works 100% offline.
+> **A:**Yes. The dining portal runs locally on your restaurant's local Wi-Fi router. As long as smartphones are connected to your restaurant's Wi-Fi network, ordering works 100% offline.
 
 #### Q4: What prevents someone outside the restaurant from placing fake orders?
-> **A:** Table QR codes can be bound to your restaurant's local Wi-Fi IP range (`192.168.x.x`), and captains have one-touch approval controls on their floor tablets.
+> **A:**Table QR codes can be bound to your restaurant's local Wi-Fi IP range (`192.168.x.x`), and captains have one-touch approval controls on their floor tablets.

@@ -1,6 +1,6 @@
-# 🧠 Famalth Lynx AI Assistant, Sticky Notes, Multi-Currency & Multi-Tax Engine Guide
+# Famalth Lynx AI Assistant, Sticky Notes, Multi-Currency & Multi-Tax Engine Guide
 
-## 📋 Overview
+## Overview
 
 This guide details the advanced intelligence, productivity, internationalization, and taxation capabilities built into **Famalth Lynx ERP & POS Suite**:
 
@@ -11,7 +11,7 @@ This guide details the advanced intelligence, productivity, internationalization
 
 ---
 
-## 🏛️ Famalth Lynx AI Assistant Architecture
+## Famalth Lynx AI Assistant Architecture
 
 ```mermaid
 sequenceDiagram
@@ -29,26 +29,26 @@ sequenceDiagram
     User->>UI: Clicks "Confirm & Create Purchase Order"
     UI->>POEngine: POST /api/purchase-orders (Structured Draft)
     POEngine->>DB: Inserts purchase_orders & purchase_order_items
-    DB-->>UI: ✅ Purchase Order #PO-2026-089 Created Instantly!
+    DB-->>UI: Purchase Order #PO-2026-089 Created Instantly!
 ```
 
 ---
 
-## 🌟 Detailed Feature Specifications
+## Detailed Feature Specifications
 
-### 1. 🤖 Famalth Lynx AI Assistant (`lib/widgets/lynx_assist_modal.dart`)
+### 1. Famalth Lynx AI Assistant (`lib/widgets/lynx_assist_modal.dart`)
 * **Natural Language POS & ERP Assistant**:
   * Powered by configurable AI providers (Gemini, OpenAI, Anthropic, or local Ollama) with API key and model selection.
   * Context-aware: understands active outlet metrics, low-stock alerts, daily revenue, and vendor records.
 * **Direct Purchase Order Creation via Chat**:
   * Store managers can type conversational commands (e.g. *"Create a PO for 100 kg sugar and 50 liters milk from Metro Wholesalers"*).
-  * The agent parses items, finds existing supplier IDs, calculates line totals and taxes, and provides an immediate **"Create PO"** button in chat.
+  * The agent parses items, finds existing supplier IDs, calculates line totals and taxes, and provides an immediate **"Create PO"**button in chat.
 * **Universal Search & Feature Navigation**:
   * Instant search across products, customer ledgers, historical invoices, and screen shortcuts directly from the chat interface.
 
 ---
 
-### 2. 📝 Sticky Notes & Reminder System (`lib/widgets/sticky_notes_modal.dart`)
+### 2. Sticky Notes & Reminder System (`lib/widgets/sticky_notes_modal.dart`)
 * **Architecture**:
   * Frontend: [`StickyNotesModal`](../lib/widgets/sticky_notes_modal.dart), `UserNotesController`, `UserNote`.
   * Backend: [`userNote.routes.ts`](../backend/routes/userNote.routes.ts) & [`userNote.model.ts`](../backend/models/property/userNote.model.ts).
@@ -60,10 +60,10 @@ sequenceDiagram
 
 ---
 
-### 3. 💱 Global Multi-Currency Engine (`lib/core/currency/currency_service.dart`)
+### 3. Global Multi-Currency Engine (`lib/core/currency/currency_service.dart`)
 * **System Settings Schema**:
   ```sql
-  ALTER TABLE system_settings 
+  ALTER TABLE system_settings
   ADD COLUMN IF NOT EXISTS base_currency_code VARCHAR(20) DEFAULT 'USD',
   ADD COLUMN IF NOT EXISTS base_currency_symbol VARCHAR(20) DEFAULT '$',
   ADD COLUMN IF NOT EXISTS currency_symbol_position VARCHAR(20) DEFAULT 'BEFORE',
@@ -76,7 +76,7 @@ sequenceDiagram
 
 ---
 
-### 4. 🧾 Multi-Tax & Custom Tax Matrix (`lib/screens/settings/tax_group_setup_screen.dart`)
+### 4. Multi-Tax & Custom Tax Matrix (`lib/screens/settings/tax_group_setup_screen.dart`)
 * **Supported Tax Regimes**:
   * **GST (Goods and Services Tax)**: Dual split (CGST + SGST for intra-state, IGST for inter-state transactions).
   * **VAT (Value Added Tax)**: Standard, reduced, and zero-rated VAT with tax invoice reporting.
@@ -119,18 +119,18 @@ graph LR
 
 ---
 
-## 🔌 API Endpoint Reference
+## API Endpoint Reference
 
 | Category | Method | Endpoint | Description |
 | :--- | :--- | :--- | :--- |
-| **Famalth Lynx AI** | `POST` | `/api/v1/ai/query` | Natural language queries, dashboard search, and PO drafting |
+| **Famalth Lynx AI**| `POST` | `/api/v1/ai/query` | Natural language queries, dashboard search, and PO drafting |
 | | `POST` | `/api/v1/ai/parse-po` | Extracts vendor, items, and quantities into structured PO JSON |
 | | `POST` | `/api/v1/agent/action` | Autonomous agent task execution |
-| **Sticky Notes** | `GET` | `/api/notes` | Load user and outlet sticky notes |
+| **Sticky Notes**| `GET` | `/api/notes` | Load user and outlet sticky notes |
 | | `POST` | `/api/notes` | Create a new color-coded sticky note |
 | | `PUT` | `/api/notes/:id` | Update note content, color, or pin status |
 | | `DELETE` | `/api/notes/:id` | Delete sticky note |
-| **Tax Groups** | `GET` | `/api/settings/tax-groups` | List tax groups with breakdown components |
+| **Tax Groups**| `GET` | `/api/settings/tax-groups` | List tax groups with breakdown components |
 | | `POST` | `/api/settings/tax-groups` | Create custom tax profile (GST, VAT, CTL, CESS) |
 | | `PUT` | `/api/settings/tax-groups/:id` | Modify tax group components |
 | | `DELETE` | `/api/settings/tax-groups/:id` | Delete tax group |

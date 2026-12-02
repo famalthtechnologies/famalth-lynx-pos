@@ -4,7 +4,7 @@ This technical guide documents the optimization strategies, non-blocking backgro
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Performance Bottleneck Analysis](#1-architecture--performance-bottleneck-analysis)
 2. [Fast PIN Login & Scoped Credential Resolution](#2-fast-pin-login--scoped-credential-resolution)
 3. [Asynchronous Post-Login Pipeline](#3-asynchronous-post-login-pipeline)

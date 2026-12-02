@@ -4,7 +4,7 @@ This technical guide documents the backend transactional logic, differential sto
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Differential Modification Sequence Diagram](#1-differential-modification-sequence-diagram)
 2. [Target Controllers & Modification Endpoints](#2-target-controllers--modification-endpoints)
 3. [The Differential Stock Ledger Adjustment Algorithm](#3-the-differential-stock-ledger-adjustment-algorithm)

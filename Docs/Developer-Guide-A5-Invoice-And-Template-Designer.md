@@ -1,10 +1,10 @@
 # Developer Guide: A5 Invoice Format & Multi-Format Template Designer
 
-This technical guide documents the design, dimension calculations, PDF rendering pipelines, and template configuration models for **A5 Invoice Printing** alongside Thermal 80mm, Thermal 58mm, and A4 formats.
+This technical guide documents the design, dimension calculations, PDF rendering pipelines, and template configuration models for **A5 Invoice Printing**alongside Thermal 80mm, Thermal 58mm, and A4 formats.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Document Rendering Pipeline](#1-architecture--document-rendering-pipeline)
 2. [Supported Paper Formats & Geometry](#2-supported-paper-formats--geometry)
 3. [Database Configuration Model (`system_settings`)](#3-database-configuration-model-system_settings)
@@ -24,7 +24,7 @@ flowchart TD
     C -->|THERMAL_58MM| E["Render Roll 58mm ESC/POS or PDF Slip"]
     C -->|A4| F["Render Full Page A4 PDF (210 x 297 mm)"]
     C -->|A5| G["Render Half Page A5 PDF (148 x 210 mm)"]
-    
+
     G --> H["Apply A5 Template Configuration: Margins, Headers, Tax Grid, Footers"]
     H --> I["Generate Byte Stream via pdf/pdf.dart & pdf/widgets.dart"]
     I --> J["PdfPreviewDialog Preview & Native Windows/Android Spooler Output"]
@@ -51,7 +51,7 @@ $$\text{Height} = 210\text{ mm} \times \frac{72}{25.4} \approx 595.28\text{ pt}$
 
 ### Migration Definition:
 ```sql
-ALTER TABLE system_settings 
+ALTER TABLE system_settings
   ADD COLUMN IF NOT EXISTS a5_template_config JSONB DEFAULT '{
     "header_alignment": "CENTER",
     "show_logo": true,
@@ -110,7 +110,7 @@ static Future<Uint8List> generateA5Invoice({
 
 ## 5. Preview Dialog Format Dispatcher (`lib/core/printing/pdf_preview_dialog.dart`)
 
-When a user selects **A5** in the print dropdown, the preview dialog now directly maps to `PdfPageFormat.a5` and invokes `generateA5Invoice` without defaulting to A4:
+When a user selects **A5**in the print dropdown, the preview dialog now directly maps to `PdfPageFormat.a5` and invokes `generateA5Invoice` without defaulting to A4:
 
 ```dart
 if (selectedFormat == 'A5' || selectedFormat == 'a5') {

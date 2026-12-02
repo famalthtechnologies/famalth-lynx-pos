@@ -4,7 +4,7 @@ This guide provides deep technical documentation for software engineers, backend
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architectural Overview & Dual-Database Design](#1-architectural-overview--dual-database-design)
 2. [IAM Authentication & Role-Based Middleware](#2-iam-authentication--role-based-middleware)
 3. [Master Database Schemas & Entity Relationships](#3-master-database-schemas--entity-relationships)
@@ -25,11 +25,11 @@ The Famalth Lynx system uses a **Dual-Database Multi-Tenant Architecture**:
 ```mermaid
 flowchart TD
     subgraph MasterInfrastructure["Master SaaS Infrastructure"]
-        MDB["🐘 masterDb PostgreSQL: tenants, outlets, licenses, staff_users, support_tickets, relationship_managers"]
-        CPAPI["🌐 Control Plane API (/api/v1/control-plane/*)"]
-        HUB["⚡ SocketHub Service (WebSocket Server)"]
-        DOC["🩺 Data Doctor Service"]
-        PDF["📄 PDFKit Subscription Generator"]
+        MDB["masterDb PostgreSQL: tenants, outlets, licenses, staff_users, support_tickets, relationship_managers"]
+        CPAPI["Control Plane API (/api/v1/control-plane/*)"]
+        HUB["SocketHub Service (WebSocket Server)"]
+        DOC["Data Doctor Service"]
+        PDF["PDFKit Subscription Generator"]
         MDB <--> CPAPI
         CPAPI <--> DOC
         CPAPI <--> PDF
@@ -37,9 +37,9 @@ flowchart TD
     end
 
     subgraph ClientDatabases["Isolated Tenant Stores (propertyDb)"]
-        T1["🏬 Tenant 1 retailsale_tnt_1001: items, sales, kots, stock_ledger"]
-        T2["🏬 Tenant 2 retailsale_tnt_1002: items, sales, kots, stock_ledger"]
-        T3["🏬 Tenant 3 retailsale_tnt_1003: items, sales, kots, stock_ledger"]
+        T1["Tenant 1 retailsale_tnt_1001: items, sales, kots, stock_ledger"]
+        T2["Tenant 2 retailsale_tnt_1002: items, sales, kots, stock_ledger"]
+        T3["Tenant 3 retailsale_tnt_1003: items, sales, kots, stock_ledger"]
     end
 
     DOC -.->|"Scoped Safe SQL (WHERE tenant_id)"| T1
@@ -247,10 +247,10 @@ Located at `backend/utils/migrationSchemaExtractor.ts`, this utility reads live 
 // backend/utils/migrationSchemaExtractor.ts
 export async function extractTenantDatabaseSchema(sequelizeInstance: any): Promise<MigrationSchemaResult> {
   const [columns] = await sequelizeInstance.query(`
-    SELECT 
-      table_name, 
-      column_name, 
-      data_type, 
+    SELECT
+      table_name,
+      column_name,
+      data_type,
       is_nullable,
       column_default
     FROM information_schema.columns

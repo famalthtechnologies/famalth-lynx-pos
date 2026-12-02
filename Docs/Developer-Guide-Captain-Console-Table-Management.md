@@ -4,7 +4,7 @@ This technical guide documents the architecture for **Multi-Client Sub-Orders pe
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Multi-Client Session Model](#1-architecture--multi-client-session-model)
 2. [Multi-Client Separate Billing Subsystem](#2-multi-client-separate-billing-subsystem)
 3. [Table Waiter Assignment Engine](#3-table-waiter-assignment-engine)
@@ -19,11 +19,11 @@ When a physical table is occupied by multiple independent guests who want separa
 
 ```mermaid
 flowchart TD
-    subgraph Physical Container ["🍽️ Physical Table (Table 4 - Seating 6)"]
+    subgraph Physical Container ["Physical Table (Table 4 - Seating 6)"]
         T[Table Record: id=4, area_id=1, assigned_waiter_id=12]
     end
 
-    subgraph Active Sub-Sessions ["👥 Multi-Client Transactions"]
+    subgraph Active Sub-Sessions ["Multi-Client Transactions"]
         S1["Client 1 / Seat A (KOT-101, Bill-1) - Total: ₹450"]
         S2["Client 2 / Seat B (KOT-102, Bill-2) - Total: ₹720"]
         S3["Client 3 / Seat C (KOT-103, Bill-3) - Total: ₹310"]
@@ -69,7 +69,7 @@ Tables can be allocated to specific waiters or captains for shift responsibility
 
 ### Database Column in `restaurant_tables`:
 ```sql
-ALTER TABLE restaurant_tables 
+ALTER TABLE restaurant_tables
   ADD COLUMN IF NOT EXISTS assigned_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ```
 
@@ -97,8 +97,8 @@ The table setup screen allows importing dozens of tables across multiple floor a
 ### Excel Column Specification:
 | Column Header | Required | Example | Description |
 | :--- | :--- | :--- | :--- |
-| `Table Name` | **Yes** | `Table 12` | Display identifier on the floor grid |
-| `Area / Zone` | **Yes** | `AC Dining Hall` | Target area (auto-created if not exists) |
+| `Table Name` | **Yes**| `Table 12` | Display identifier on the floor grid |
+| `Area / Zone` | **Yes**| `AC Dining Hall` | Target area (auto-created if not exists) |
 | `Capacity` | No | `4` | Number of chairs / seats (default 4) |
 | `Shape` | No | `SQUARE` | Geometry (`SQUARE`, `ROUND`, `RECTANGLE`) |
 | `Assigned Waiter`| No | `waiter_rahul` | Username of assigned server |
