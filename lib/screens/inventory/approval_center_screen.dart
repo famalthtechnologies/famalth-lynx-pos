@@ -429,6 +429,13 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
       itemBuilder: (context, index) {
         final req = filtered[index];
         final itemsList = req['items'] as List? ?? [];
+        final requestNo = (req['request_no'] ?? '').toString().trim();
+        final openRequestNo = (req['open_request_no'] ?? '').toString().trim();
+        final requestLabel = requestNo.isNotEmpty
+            ? 'Req #$requestNo'
+            : openRequestNo.isNotEmpty
+                ? 'Req #$openRequestNo'
+                : 'Request ID ${req['id']}';
         final dateParsed = req['request_date'] != null
             ? DateFormat('dd-MMM-yyyy').format(DateTime.parse(req['request_date']))
             : '-';
@@ -444,7 +451,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Req #${req['request_no']}',
+                  requestLabel,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
                 _buildStatusBadge(req['approval_status']),
@@ -680,7 +687,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
                   'Damage #${dmg['damage_no']}',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
-                _buildStatusBadge(dmg['approval_status']),
+                _buildStatusBadge(dmg['approval_status'], stockDeducted: true),
               ],
             ),
             subtitle: Padding(
@@ -847,7 +854,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
             double qty = double.tryParse((i['qty'] ?? i['quantity'])?.toString() ?? '') ?? 0.0;
             final remarks = i['remarks'] ?? i['reason'] ?? i['remarks_desc'] ?? '-';
             final rate = double.tryParse((i['rate'] ?? i['loss_cost'] ?? i['cost_rate'])?.toString() ?? '') ?? 0.0;
-            final unit = i['unit'] ?? i['item_master']?['unit'] ?? '-';
+            final unit = (i['unit'] ?? i['item_master']?['unit'] ?? '').toString().trim();
             double amount = double.tryParse(i['amount']?.toString() ?? '') ?? 0.0;
             if (qty <= 0 && rate > 0 && amount > 0) {
               qty = amount / rate;
@@ -879,7 +886,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
                 ),
                 Padding(
                   padding: const EdgeInsets.all(8.0),
-                  child: Text(showValue ? rateFmt : '$unit', style: const TextStyle(fontSize: 12), textAlign: TextAlign.right),
+                  child: Text(showValue ? rateFmt : (unit.isEmpty ? '-' : unit), style: const TextStyle(fontSize: 12), textAlign: TextAlign.right),
                 ),
                 Padding(
                   padding: const EdgeInsets.all(8.0),
@@ -893,7 +900,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
     );
   }
 
-  Widget _buildStatusBadge(String? status) {
+  Widget _buildStatusBadge(String? status, {bool stockDeducted = false}) {
     final s = (status ?? 'PENDING').toUpperCase();
     Color bg = Colors.grey.shade200;
     Color fg = Colors.grey.shade700;
@@ -907,7 +914,7 @@ class _ApprovalCenterScreenState extends State<ApprovalCenterScreen> with Single
           children: [
             Icon(Icons.check_circle_outline, size: 13, color: Colors.green.shade700),
             const SizedBox(width: 4),
-            Text('APPROVED (Stock Deducted)', style: TextStyle(color: Colors.green.shade700, fontSize: 11, fontWeight: FontWeight.bold)),
+            Text(stockDeducted ? 'APPROVED (Stock Deducted)' : 'APPROVED', style: TextStyle(color: Colors.green.shade700, fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
       );

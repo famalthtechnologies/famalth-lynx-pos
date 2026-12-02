@@ -4,7 +4,7 @@ This guide explains how to track orders imported from third-party delivery platf
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Third-Party Orders Analytics & Audit Report](#1-third-party-orders-analytics--audit-report)
 2. [Filtering Aggregator Channels (Zomato, Swiggy, UberEats)](#2-filtering-aggregator-channels-zomato-swiggy-ubereats)
 3. [Commission, Net Payout & Reconciliation](#3-commission-net-payout--reconciliation)
@@ -15,10 +15,10 @@ This guide explains how to track orders imported from third-party delivery platf
 
 ## 1. Third-Party Orders Analytics & Audit Report
 
-When you connect external delivery aggregators or e-commerce marketplace plugins, orders flow into your POS system automatically. 
+When you connect external delivery aggregators or e-commerce marketplace plugins, orders flow into your POS system automatically.
 
 The **Third-Party Orders Report** (`third_party_orders_report_screen.dart`) gives you an audit trail of every external order:
-1. Navigate to **Reports** $\rightarrow$ **Third-Party Orders** (`third_party_orders_report_screen.dart`).
+1. Navigate to **Reports**$\rightarrow$ **Third-Party Orders** (`third_party_orders_report_screen.dart`).
 2. The summary cards at the top display:
    - **Total Aggregator Gross Sales**
    - **Total Order Count**
@@ -33,7 +33,7 @@ Use the top filter bar to narrow down orders:
 - **Platform Selector**: Choose `ALL`, `Zomato`, `Swiggy`, `UberEats`, `B2B Marketplace`, or any custom delivery plugin.
 - **Search Bar**: Search by third-party order ID (e.g. `ZOM-98218`), customer name, or phone number.
 - **Date Range**: Select Today, This Week, This Month, or custom date ranges.
-- **Sync Now Button**: Click **Sync Orders** to fetch the latest orders immediately from connected marketplace APIs.
+- **Sync Now Button**: Click **Sync Orders**to fetch the latest orders immediately from connected marketplace APIs.
 
 ---
 
@@ -48,14 +48,14 @@ Each row in the audit grid displays:
 - **Net Receivable**: Exact amount the aggregator owes your bank account.
 - **Order Status**: `ACCEPTED`, `PREPARING`, `DISPATCHED`, `DELIVERED`, or `CANCELLED`.
 
-You can export this report to **Excel (.xlsx)** or clean **Universal Text (.txt)** format for bank statement reconciliation.
+You can export this report to **Excel (.xlsx)**or clean **Universal Text (.txt)**format for bank statement reconciliation.
 
 ---
 
 ## 4. Outlet Registration & Phone/Email OTP Verification
 
 When setting up a new retail branch or franchise location:
-1. Open **Settings** $\rightarrow$ **Outlets** $\rightarrow$ **Add New Outlet**.
+1. Open **Settings**$\rightarrow$ **Outlets**$\rightarrow$ **Add New Outlet**.
 2. Enter the store details (Outlet Name, Address, Manager Mobile Number, Admin Email).
 3. Click **Request Verification OTP**:
    - A 6-digit one-time passcode is sent to the registered mobile number and email.

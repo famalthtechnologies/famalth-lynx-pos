@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
+import '../../core/currency/currency_service.dart';
 
 class HrmsMastersScreen extends StatefulWidget {
   const HrmsMastersScreen({Key? key}) : super(key: key);
@@ -438,7 +439,7 @@ class _HrmsMastersScreenState extends State<HrmsMastersScreen>
               style: const TextStyle(fontSize: 13),
               decoration: _fieldDecor(
                   type == 'Fixed'
-                      ? 'Fixed Amount (₹)'
+                      ? 'Fixed Amount (${CurrencyService.code})'
                       : (type == 'Percentage' ? 'Percentage (%)' : 'Formula'),
                   type == 'Fixed'
                       ? 'e.g. 1800'
@@ -2038,7 +2039,7 @@ class _HrmsMastersScreenState extends State<HrmsMastersScreen>
             if (formula.isNotEmpty)
               Text(
                   type == 'Fixed'
-                      ? '₹$formula / month'
+                      ? '${CurrencyService.format(formula)} / month'
                       : (type == 'Percentage' ? '$formula% of Basic' : formula),
                   style: const TextStyle(fontSize: 11, color: _grey40)),
           ],
@@ -2128,7 +2129,7 @@ class _HrmsMastersScreenState extends State<HrmsMastersScreen>
               style: const TextStyle(fontSize: 13),
               decoration: _fieldDecor(
                   type == 'Fixed'
-                      ? 'Fixed Amount (₹)'
+                      ? 'Fixed Amount (${CurrencyService.code})'
                       : (type == 'Percentage' ? 'Percentage (%)' : 'Formula'),
                   type == 'Fixed'
                       ? 'e.g. 1800'

@@ -1,3 +1,4 @@
+import { loadCurrency, currencyFromSettings } from '../../utils/currency';
 'use strict';
 const { Op } = require('sequelize');
 const moment = require('moment');
@@ -393,6 +394,7 @@ exports.deleteDepartment = async (req: any, res: any) => {
 
 exports.getEmployees = async (req, res) => {
   try {
+    await processDueResignationTerminations(req.propertyDb, req.user?.outlet_id).catch(() => {});
     const { hr_employees, hr_designations, hr_shifts, hr_pay_structures, hr_leave_balances, hr_offices, hr_departments } = req.propertyDb.models;
     const { status, designation_id, office_id, department_id } = req.query;
     
@@ -807,6 +809,14 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     : 'As per Company Leave Policy';
   const workingHours = shift ? `${shift.start_time || '09:00'} to ${shift.end_time || '18:00'}` : '09:00 AM to 06:00 PM';
 
+  const currency = await loadCurrency(db, outletId);
+  // The email attachment uses standard PDF fonts, so use the ISO code for non-ASCII symbols.
+  const pdfCurrency = currencyFromSettings({
+    base_currency_code: currency.code,
+    base_currency_symbol: /^[\x20-\x7e]+$/.test(currency.symbol) ? currency.symbol : currency.code,
+    currency_symbol_position: currency.position,
+    currency_decimals: currency.decimals,
+  });
   const replaceVars = (txt: string) => {
     const vars: Record<string, string> = {
       '{{company_name}}': companyName,
@@ -822,8 +832,8 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
       '{{shift_name}}': shift?.name || 'General Shift',
       '{{working_hours}}': workingHours,
       '{{hire_date}}': emp.hire_date || '',
-      '{{base_salary}}': String(emp.base_salary || 0),
-      '{{annual_ctc}}': String(Math.round((Number(emp.base_salary || 0)) * 12)),
+      '{{base_salary}}': pdfCurrency.format(emp.base_salary),
+      '{{annual_ctc}}': pdfCurrency.format(Number(emp.base_salary || 0) * 12),
       '{{salary_group}}': payStruct?.name || 'Standard Pay Structure',
       '{{leaves}}': leaveSummary,
       '{{qualification}}': emp.qualification || '-',
@@ -837,7 +847,7 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
       '{{increment_rule}}': tpl?.increment_rule || 'Annual appraisal & performance-based salary increment reviewed every 12 months.',
       '{{global_company_policy}}': tpl?.global_company_policy || 'All employees must adhere to company code of conduct, attendance, and confidentiality policies.',
     };
-    let out = txt || '';
+    let out = (txt || '').replace(/(?:INR\s+|₹\s*)({{(?:base_salary|annual_ctc)}})(?:\/-)?/g, '$1');
     for (const [k, v] of Object.entries(vars)) {
       out = out.split(k).join(v);
     }
@@ -845,48 +855,181 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
   };
 
   const hasCustom = Boolean((customBody || emp.offer_letter_content || '').toString().trim());
-  const pagesHtml = hasCustom
-    ? `<div style="color: #1E293B; font-size: 14px; line-height: 1.7;">${replaceVars((customBody || emp.offer_letter_content).toString()).replace(/\n/g, '<br/>')}</div>`
-    : [1, 2, 3, 4].map((n) => {
-        const title = tpl?.[`page${n}_title`] || `Section ${n}`;
-        const body = replaceVars(tpl?.[`page${n}_body`] || '');
-        if (!body.trim()) return '';
-        return `
-          <div style="margin-bottom: 22px; padding: 16px; background: #F8FAFC; border-left: 4px solid #0F172A; border-radius: 6px;">
-            <h3 style="margin: 0 0 8px 0; color: #0F172A; font-size: 15px;">Page ${n}: ${title}</h3>
-            <div style="color: #334155; font-size: 13.5px; line-height: 1.65;">${body.replace(/\n/g, '<br/>')}</div>
-          </div>`;
-      }).join('');
+  const fullLetterSections = hasCustom
+    ? [{ title: 'Offer of Employment', body: replaceVars((customBody || emp.offer_letter_content).toString()) }]
+    : [1, 2, 3, 4]
+        .map((n) => ({
+          title: String(tpl?.[`page${n}_title`] || `Section ${n}`).trim(),
+          body: replaceVars(tpl?.[`page${n}_body`] || '').trim()
+        }))
+        .filter((s) => s.body.length > 0);
 
-  const hrSigHtml = tpl?.hr_signature_base64
-    ? `<img src="data:image/png;base64,${tpl.hr_signature_base64}" style="max-height: 55px; display: block; margin-bottom: 4px;" />`
-    : `<div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>`;
-  const stampHtml = tpl?.show_verified_stamp !== false
-    ? `<div style="display:inline-block; border: 2px solid #059669; color: #059669; padding: 6px 12px; border-radius: 999px; font-weight: bold; font-size: 11px; letter-spacing: 1px;">VERIFIED &bull; ${companyName.toUpperCase()}</div>`
-    : '';
+  const desigTitle = desig?.name || 'Staff';
+  const deptTitle = emp.department || 'General';
+  const officeTitle = office?.office_name || 'Head Office';
+  const monthlySal = Number(emp.base_salary || 0);
+  const annualCtc = Math.round(monthlySal * 12);
+  const compSigTitle = replaceVars(tpl?.company_signatory_title || companyName);
 
+  // Build Offer Letter PDF attachment using PDFKit
+  const pdfBuffer: Buffer = await new Promise((resolve, reject) => {
+    try {
+      const PDFDocument = require('pdfkit');
+      const doc = new PDFDocument({ size: 'A4', margin: 45, bufferPages: true });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      const cleanPdf = (s: string) =>
+        String(s || '')
+          .replace(/—|–|•/g, '-')
+          .replace(/[’‘]/g, "'")
+          .replace(/[“”]/g, '"');
+
+      // Classic Letterhead
+      doc.font('Helvetica-Bold').fontSize(18).fillColor('#111827').text(cleanPdf(companyName.toUpperCase()));
+      if (companyAddress) {
+        doc.font('Helvetica').fontSize(9.5).fillColor('#6B7280').text(cleanPdf(companyAddress));
+      }
+      doc.moveDown(0.3);
+      const yLine = doc.y;
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#1F2937')
+        .text(`Date: ${emp.hire_date || ''}   |   Ref: ${emp.employee_code || ''}`, { align: 'right' });
+      doc.moveTo(45, doc.y + 4).lineTo(550, doc.y + 4).lineWidth(1).strokeColor('#111827').stroke();
+      doc.moveDown(1);
+
+      // To block
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#111827').text('To');
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#1F2937').text(cleanPdf(emp.full_name || ''));
+      doc.font('Helvetica').fontSize(10).fillColor('#1F2937').text(cleanPdf(`${desigTitle} / ${deptTitle}`));
+      doc.text(cleanPdf(`Employee ID: ${emp.employee_code || ''}`));
+      doc.moveDown(0.8);
+
+      // Subject
+      doc.font('Helvetica-Bold').fontSize(11).fillColor('#111827')
+        .text(cleanPdf(`Subject: Offer of Employment for the Position of ${desigTitle} (${deptTitle})`));
+      doc.moveDown(0.8);
+
+      // Letter Paragraphs
+      for (const sec of fullLetterSections) {
+        const lines = cleanPdf(sec.body).split('\n');
+        for (const rawLine of lines) {
+          const ln = rawLine.trim().replace(/^[-*]\s+/, '');
+          if (!ln) {
+            doc.moveDown(0.35);
+            continue;
+          }
+          const isSec = /^\d+\.\s+[A-Za-z]/.test(ln) && ln.length < 80;
+          if (isSec) {
+            doc.moveDown(0.5);
+            doc.font('Helvetica-Bold').fontSize(11).fillColor('#111827').text(ln);
+            doc.moveTo(45, doc.y + 2).lineTo(550, doc.y + 2).lineWidth(0.5).strokeColor('#D1D5DB').stroke();
+            doc.moveDown(0.35);
+          } else {
+            doc.font('Helvetica').fontSize(10.2).fillColor('#1F2937').text(ln, { lineGap: 2.5 });
+          }
+        }
+        doc.moveDown(0.4);
+      }
+
+      // Annexure A: Compensation Summary
+      if (doc.y > 540) doc.addPage();
+      doc.moveDown(0.5);
+      doc.font('Helvetica-Bold').fontSize(11.5).fillColor('#111827').text('Annexure A: Compensation Structure');
+      doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563')
+        .text(cleanPdf(`Candidate: ${emp.full_name}  |  Designation: ${desigTitle}  |  Pay Group: ${payStruct?.name || 'Standard'}`));
+      doc.moveDown(0.5);
+
+      const rows = [
+        ['Basic Salary (50%)', Math.round(monthlySal * 0.5), Math.round(annualCtc * 0.5)],
+        ['House Rent Allowance (HRA - 20%)', Math.round(monthlySal * 0.2), Math.round(annualCtc * 0.2)],
+        ['Conveyance Allowance (10%)', Math.round(monthlySal * 0.1), Math.round(annualCtc * 0.1)],
+        ['Special Allowance (20%)', Math.round(monthlySal * 0.2), Math.round(annualCtc * 0.2)],
+        ['Total Cost to Company (CTC)', Math.round(monthlySal), annualCtc],
+      ];
+      let ty = doc.y;
+      doc.rect(45, ty, 505, 20).fill('#F3F4F6');
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827')
+        .text('Salary Component', 52, ty + 6)
+        .text('Monthly', 350, ty + 6, { width: 80, align: 'right' })
+        .text('Annual', 450, ty + 6, { width: 90, align: 'right' });
+      ty += 20;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const isLast = i === rows.length - 1;
+        if (isLast) doc.rect(45, ty, 505, 19).fill('#F9FAFB');
+        doc.rect(45, ty, 505, 19).lineWidth(0.4).strokeColor('#D1D5DB').stroke();
+        doc.font(isLast ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).fillColor('#1F2937')
+          .text(String(r[0]), 52, ty + 5)
+          .text(String(r[1]), 350, ty + 5, { width: 80, align: 'right' })
+          .text(String(r[2]), 450, ty + 5, { width: 90, align: 'right' });
+        ty += 19;
+      }
+      doc.y = ty + 14;
+
+      // Signatories (no green verified badge)
+      if (doc.y > 670) doc.addPage();
+      const sigY = doc.y + 18;
+      if (tpl?.hr_signature_base64) {
+        try {
+          const sigBuf = Buffer.from(tpl.hr_signature_base64, 'base64');
+          doc.image(sigBuf, 45, sigY - 28, { height: 28 });
+        } catch (_) {}
+      }
+      doc.moveTo(45, sigY + 6).lineTo(205, sigY + 6).lineWidth(0.7).strokeColor('#111827').stroke();
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827').text(cleanPdf(tpl?.hr_signatory_name || 'HR Manager'), 45, sigY + 10);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280').text(cleanPdf(tpl?.hr_signatory_title || 'Human Resources'), 45, sigY + 22);
+
+      doc.moveTo(390, sigY + 6).lineTo(550, sigY + 6).lineWidth(0.7).strokeColor('#111827').stroke();
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827')
+        .text(cleanPdf(tpl?.company_signatory_name || 'Authorized Signatory'), 390, sigY + 10, { width: 160, align: 'right' });
+      doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280')
+        .text(cleanPdf(compSigTitle), 390, sigY + 22, { width: 160, align: 'right' });
+
+      // Footer (no email or phone)
+      const range = doc.bufferedPageRange();
+      for (let p = 0; p < range.count; p++) {
+        doc.switchToPage(p);
+        doc.font('Helvetica').fontSize(8).fillColor('#6B7280')
+          .text(`${cleanPdf(companyName)} - Offer of Employment (Confidential)`, 45, 795, { lineBreak: false })
+          .text(`Page ${p + 1} of ${range.count}`, 45, 795, { width: 505, align: 'right', lineBreak: false });
+      }
+      doc.end();
+    } catch (pdfErr) {
+      reject(pdfErr);
+    }
+  });
+
+  // Concise Bank-Statement-Style Email Summary (full Offer Letter is attached as PDF)
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 720px; margin: 0 auto; padding: 28px; border: 1px solid #CBD5E1; border-radius: 12px; background: #ffffff;">
-      <div style="border-bottom: 2px solid #0F172A; padding-bottom: 14px; margin-bottom: 20px; display: flex; justify-content: space-between;">
-        <div>
-          <h2 style="margin: 0; color: #0F172A;">OFFER OF APPOINTMENT</h2>
-          <p style="margin: 4px 0 0 0; color: #475569; font-size: 13px;">${companyName}${companyAddress ? ` &bull; ${companyAddress}` : ''}</p>
-          <p style="margin: 2px 0 0 0; color: #64748B; font-size: 12px;">Ref: ${emp.employee_code} &bull; Candidate: ${emp.full_name}</p>
-        </div>
+    <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 26px; border: 1px solid #E5E7EB; border-radius: 10px; background: #ffffff;">
+      <div style="border-bottom: 1.5px solid #111827; padding-bottom: 12px; margin-bottom: 18px;">
+        <h2 style="margin: 0; color: #111827; font-size: 18px;">OFFER OF EMPLOYMENT</h2>
+        <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px;">${companyName}${companyAddress ? ` - ${companyAddress}` : ''}</p>
       </div>
-      ${pagesHtml}
-      <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: flex-end;">
-        <div>
-          ${hrSigHtml}
-          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.hr_signatory_name || 'HR Manager'}</div>
-          <div style="font-size: 11.5px; color: #64748B;">${tpl?.hr_signatory_title || 'Human Resources'}</div>
-        </div>
-        <div style="text-align: center;">${stampHtml}</div>
-        <div style="text-align: right;">
-          <div style="height: 36px; border-bottom: 1px solid #94A3B8; width: 160px; margin-bottom: 4px;"></div>
-          <div style="font-weight: bold; font-size: 13px; color: #0F172A;">${tpl?.company_signatory_name || 'Authorized Signatory'}</div>
-          <div style="font-size: 11.5px; color: #64748B;">${tpl?.company_signatory_title || companyName}</div>
-        </div>
+      <p style="color: #1F2937; font-size: 14px; line-height: 1.6;">
+        Dear <strong>${emp.full_name}</strong>,
+      </p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">
+        Congratulations! We are pleased to extend an offer of employment for the position of
+        <strong>${desigTitle}</strong> in the <strong>${deptTitle}</strong> department at <strong>${companyName}</strong>.
+      </p>
+      <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 14px 16px; margin: 16px 0;">
+        <div style="font-size: 12px; font-weight: bold; color: #111827; text-transform: uppercase; margin-bottom: 8px;">Offer Summary</div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; color: #1F2937;">
+          <tr><td style="padding: 4px 0; color: #6B7280;">Employee Code:</td><td style="padding: 4px 0; font-weight: bold;">${emp.employee_code}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Designation & Dept:</td><td style="padding: 4px 0; font-weight: bold;">${desigTitle} (${deptTitle})</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Assigned Office:</td><td style="padding: 4px 0; font-weight: bold;">${officeTitle}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Joining Date:</td><td style="padding: 4px 0; font-weight: bold;">${emp.hire_date || ''}</td></tr>
+          <tr><td style="padding: 4px 0; color: #6B7280;">Monthly Base / Annual CTC:</td><td style="padding: 4px 0; font-weight: bold;">${currency.format(monthlySal)} / ${currency.format(annualCtc)}</td></tr>
+        </table>
+      </div>
+      <p style="color: #1F2937; font-size: 14px; line-height: 1.6; font-weight: 600;">
+        Your official Offer Letter is attached below as a PDF document. Please review all terms, Annexure A, and company policies carefully.
+      </p>
+      <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #E5E7EB; color: #4B5563; font-size: 12.5px;">
+        <strong>HR Department - ${companyName}</strong>
       </div>
     </div>
   `;
@@ -896,7 +1039,14 @@ async function dispatchOfferLetterEmail(db: any, outletId: any, emp: any, custom
     to: emp.contact_email,
     fromName: companyName,
     subject: `Offer Letter - ${emp.full_name} (${emp.employee_code}) | ${companyName}`,
-    html
+    html,
+    attachments: [
+      {
+        filename: `Offer_Letter_${emp.employee_code || 'Candidate'}.pdf`,
+        content: pdfBuffer,
+        contentType: 'application/pdf'
+      }
+    ]
   });
 }
 
@@ -919,7 +1069,7 @@ function defaultOfferLetterTemplateSeed(outletId: number) {
     company_signatory_title: '{{company_name}}',
     show_verified_stamp: true,
     page1_title: 'Appointment, Location & Compensation',
-    page1_body: `Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of INR {{base_salary}}/- and an annual Cost to Company (CTC) of INR {{annual_ctc}}/-. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.`,
+    page1_body: `Dear {{employee_name}},\n\nFollowing our recent discussions and interviews, we are pleased to offer you the position of {{designation}} in the {{department}} department at {{company_name}}. Your employment will be governed by the terms and conditions outlined below.\n\n1. COMMENCEMENT & WORK LOCATION\nYour employment will commence on {{hire_date}} (or earlier as mutually agreed). You will initially be based at {{office_name}} ({{company_address}}), and the company reserves the right to transfer you to any other branch, subsidiary, or client location as required. Your standard working schedule will be {{working_hours}} under {{shift_name}}, subject to operational requirements. Your academic qualification ({{qualification}}) and background ({{experience_type}}, {{total_experience}}) have been recorded in our HR master.\n\n2. COMPENSATION & BENEFITS\nYour compensation will be governed by Salary Group {{salary_group}} with a monthly base salary of {{base_salary}} and an annual Cost to Company (CTC) of {{annual_ctc}}. The detailed monthly and annual salary breakup is provided in Annexure A. {{increment_rule}}\n\n3. PROBATION & CONFIRMATION\nYou will be on a probation period of {{probation_months}} months from your date of joining ({{hire_date}}). Upon satisfactory performance review, your employment will be confirmed in writing.`,
     page2_title: 'Training, Leave Policy & Joining Formalities',
     page2_body: `4. TRAINING & DEVELOPMENT\nYour onboarding includes {{training_policy}}. You are expected to complete all assigned operational, software, and compliance training modules diligently.\n\n5. LEAVE POLICY\nYour annual leave entitlement is structured as {{leaves}}, in accordance with prevailing HR policy. Any unapproved absences or leave taken beyond your available balance will be treated as Leave Without Pay (LWP).\n\n6. DOCUMENTS REQUIRED ON JOINING\nPlease bring self-attested copies along with originals for verification on your joining date: Government-issued Photo ID & Address Proof (Aadhaar Card and PAN Card), educational certificates and mark sheets, relieving letter and last 3 months salary slips from your previous employer (if applicable), four recent passport-size photographs, and bank account details for salary disbursement.`,
     page3_title: 'Notice Period, Resignation & Company Policies',
@@ -948,7 +1098,7 @@ function defaultInternshipOfferLetterTemplateSeed(outletId: number) {
     company_signatory_title: '{{company_name}}',
     show_verified_stamp: true,
     page1_title: 'Internship / Training Appointment Summary',
-    page1_body: `Dear {{employee_name}},\n\nWe are pleased to offer you a Training / Internship position as {{designation}} in the {{department}} department at {{company_name}}.\n\n1. ROLE & SCHEDULE\nYour training will commence on {{hire_date}} at {{office_name}} ({{company_address}}), with scheduled working hours of {{working_hours}} under {{shift_name}}. Your qualification ({{qualification}}) and prior experience ({{experience_type}}, {{total_experience}}) have been recorded in our HR system.\n\n2. STIPEND & COMPENSATION\nYour compensation falls under Salary Group {{salary_group}} with a monthly stipend / base pay of INR {{base_salary}}/- (Annualized: INR {{annual_ctc}}/-). Detailed breakup is attached in Annexure A.`,
+    page1_body: `Dear {{employee_name}},\n\nWe are pleased to offer you a Training / Internship position as {{designation}} in the {{department}} department at {{company_name}}.\n\n1. ROLE & SCHEDULE\nYour training will commence on {{hire_date}} at {{office_name}} ({{company_address}}), with scheduled working hours of {{working_hours}} under {{shift_name}}. Your qualification ({{qualification}}) and prior experience ({{experience_type}}, {{total_experience}}) have been recorded in our HR system.\n\n2. STIPEND & COMPENSATION\nYour compensation falls under Salary Group {{salary_group}} with a monthly stipend / base pay of {{base_salary}} (Annualized: {{annual_ctc}}). Detailed breakup is attached in Annexure A.`,
     page2_title: 'Training Structure, Evaluation & Leaves',
     page2_body: `3. TRAINING DURATION & CONFIRMATION\nYour onboarding includes {{training_policy}} with an assessment period of {{probation_months}} months from {{hire_date}}. Confirmation to permanent payroll depends on punctuality, skill growth, and mentor feedback.\n\n4. LEAVE POLICY DURING TRAINING\nYour leave entitlement is {{leaves}}. Unplanned absences during training may extend the training duration by equivalent days.\n\n5. CONVERSION & INCREMENT\n{{increment_rule}}`,
     page3_title: 'Notice Period, Separation & Company Conduct',
@@ -1154,8 +1304,7 @@ exports.terminateEmployee = async (req, res) => {
               Your full and final settlement (if applicable) will be processed as per company policy.
             </p>
             <div style="margin-top: 22px; padding-top: 14px; border-top: 1px solid #E2E8F0; color: #475569; font-size: 12.5px;">
-              <strong>HR Department — ${companyName}</strong><br/>
-              ${companyEmail ? `Email: ${companyEmail} ` : ''}${companyPhone ? `| Phone: ${companyPhone}` : ''}
+              <strong>HR Department - ${companyName}</strong>
             </div>
           </div>
         `;
@@ -1970,6 +2119,16 @@ exports.payLoan = async (req: any, res: any) => {
 
 // ==================== PAYROLL ====================
 
+function payrollCents(value: number) {
+  return Number.isFinite(value)
+    ? Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100)
+    : 0;
+}
+
+function payrollAmount(value: number) {
+  return payrollCents(value) / 100;
+}
+
 exports.previewPayroll = async (req, res) => {
   try {
     const {
@@ -1985,7 +2144,10 @@ exports.previewPayroll = async (req, res) => {
     } = req.propertyDb.models;
     const { pay_period } = req.body;
     
-    const start = moment(pay_period, 'YYYY-MM').startOf('month');
+    const start = moment(pay_period, 'YYYY-MM', true).startOf('month');
+    if (!start.isValid()) {
+      return res.status(400).json({ success: false, message: 'Pay period must be in YYYY-MM format.' });
+    }
     const end = moment(pay_period, 'YYYY-MM').endOf('month');
     const total_days = end.date();
     
@@ -2066,16 +2228,18 @@ exports.previewPayroll = async (req, res) => {
         }
       }
       
-      if (calcStart.isAfter(monthEnd) || calcEnd.isBefore(monthStart)) {
+      if (calcStart.isAfter(calcEnd)) {
         continue; 
       }
 
-const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
+      const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
       
       let present = 0, half_day = 0, absent = 0, on_leave = 0, unpaid_leave = 0;
       let weekly_offs_count = 0, holidays_count = 0;
       let total_working_hours = 0, total_overtime_hours = 0, total_late_mins = 0;
       let total_less_hours = 0;
+      let offDayHours = 0;
+      let earnedCompOffs = 0;
 
       let empWorkingHoursPerDay = workingHoursPerDay;
       const empShift = emp.shift || {};
@@ -2089,7 +2253,8 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         }
       }
 
-      for (let d = moment(calcStart); d.isSameOrBefore(calcEnd); d.add(1, 'days')) {
+      let monthlyWorkingDays = 0;
+      for (let d = moment(monthStart); d.isSameOrBefore(monthEnd); d.add(1, 'days')) {
         const dateStr = d.format('YYYY-MM-DD');
         const punch = punches.find(p => p.punch_date === dateStr);
         const punchStatusLower = (punch?.status || '').toString().trim().toLowerCase();
@@ -2117,17 +2282,16 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
           }
         }
 
-        if (isHoliday) {
-          holidays_count++;
-          if (punch) {
-            const hw = parseFloat(punch.hours_worked) || 0.0;
-            total_overtime_hours += hw;
-          }
-        } else if (isWeeklyOff) {
-          weekly_offs_count++;
-          if (punch) {
-            const hw = parseFloat(punch.hours_worked) || 0.0;
-            total_overtime_hours += hw;
+        if (!isHoliday && !isWeeklyOff) monthlyWorkingDays++;
+        if (d.isBefore(calcStart, 'day') || d.isAfter(calcEnd, 'day')) continue;
+
+        if (isHoliday || isWeeklyOff) {
+          if (isHoliday) holidays_count++;
+          else weekly_offs_count++;
+          const hoursWorked = parseFloat(punch?.hours_worked) || 0;
+          if (hoursWorked > 0) {
+            offDayHours += hoursWorked;
+            if (holidayWorkPolicy === 'Comp Off') earnedCompOffs++;
           }
         } else {
           // Normal working day
@@ -2135,11 +2299,13 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
             total_working_hours += parseFloat(punch.hours_worked) || 0;
             total_late_mins += parseInt(punch.lateness_mins) || 0;
 
-            if (punch.status === 'Present') present++;
-            else if (punch.status === 'Half-Day' || punch.status === 'Half Day') half_day++;
-            else if (punch.status === 'Absent') absent++;
-            else if (punch.status === 'Leave' || punch.status === 'On-Leave') on_leave++;
-            else if (punch.status === 'Unpaid Leave') unpaid_leave++;
+            const isPresent = punchStatusLower === 'present';
+            const isHalfDayStatus = punchStatusLower === 'half-day' || punchStatusLower === 'half day';
+            if (isPresent) present++;
+            else if (isHalfDayStatus) half_day++;
+            else if (punchStatusLower === 'absent') absent++;
+            else if (['leave', 'on-leave', 'on leave', 'paid leave'].includes(punchStatusLower)) on_leave++;
+            else if (punchStatusLower === 'unpaid leave') unpaid_leave++;
 
             const hw = parseFloat(punch.hours_worked) || 0.0;
             let ot = 0.0;
@@ -2150,9 +2316,8 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
             }
             total_overtime_hours += ot;
 
-            const isHalfDayStatus = punch.status === 'Half-Day' || punch.status === 'Half Day';
             const expectedDayHours = isHalfDayStatus ? (empWorkingHoursPerDay * 0.5) : empWorkingHoursPerDay;
-            if (hw < expectedDayHours && (punch.status === 'Present' || isHalfDayStatus)) {
+            if (hw < expectedDayHours && (isPresent || isHalfDayStatus)) {
               total_less_hours += (expectedDayHours - hw);
             }
           } else {
@@ -2171,41 +2336,24 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         }
       }
       
-      // ── Payroll Calculation ─────────────────────────────────────────────────────
-      // Enterprise standard: Full monthly salary minus deductions for absent days.
-      // Divisor = total working days in active period (excludes weekly offs & holidays).
-      // Per-day rate = base_salary / divisor.
-      // Paid days = present + (0.5 × half_day) + on_leave (approved paid leave).
-      // Absent deduction = absent_days × per_day_rate (no pay for missed working days).
-      
       const absentDays = absent + (0.5 * half_day);
-      const totalDaysInMonth = monthEnd.diff(monthStart, 'days') + 1;
-      let divisor = totalDaysInMonth;
+      const paidWorkingDays = present + (0.5 * half_day) + on_leave;
+      let divisor = total_days;
+      let salaryDays = paidWorkingDays + weekly_offs_count + holidays_count;
       if (calculationMethod === 'Fixed Days') {
-        divisor = fixedWorkingDays || 26;
+        divisor = Math.max(1, fixedWorkingDays);
+        // Start with a full fixed-month salary, then remove missed scheduled time.
+        salaryDays = divisor - Math.max(0, monthlyWorkingDays - paidWorkingDays);
       } else if (calculationMethod === 'Working Days') {
-        divisor = Math.max(1, totalDaysInMonth - weekly_offs_count - holidays_count);
+        divisor = Math.max(1, monthlyWorkingDays);
+        salaryDays = paidWorkingDays;
       }
-      
-      const hasVerifiedActivity = (present + (0.5 * half_day) + on_leave) > 0;
-      const salary_days = calculationMethod === 'Working Days'
-        ? (present + (0.5 * half_day) + on_leave)
-        : (hasVerifiedActivity ? (present + (0.5 * half_day) + on_leave + weekly_offs_count + holidays_count) : 0);
-      const prorated_salary_days = Math.min(divisor, salary_days);
 
+      const prorated_salary_days = paidWorkingDays > 0 ? Math.max(0, Math.min(divisor, salaryDays)) : 0;
       const base = parseFloat(emp.base_salary) || 0;
-      // Per-day salary rate based on full month divisor
       const perDayRate = base / divisor;
-      // Salary = (paid_days / divisor) × monthly_base
-      let prorated_salary = parseFloat((perDayRate * prorated_salary_days).toFixed(2));
-
-      // If employee has zero verified attendance and no approved leaves → zero salary
-      // Used as a flag to skip commissions/bonuses for completely absent employees
+      const prorated_salary = payrollAmount(perDayRate * prorated_salary_days);
       const salaryOverrideZero = prorated_salary_days === 0;
-      if (salaryOverrideZero) {
-        absent = divisor; // all working days marked absent for display
-        prorated_salary = 0;
-      }
       
       let commissions = 0;
       if (hr_sales_commissions) {
@@ -2329,19 +2477,21 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
       }
 
       const hourlyRate = base / divisor / empWorkingHoursPerDay;
-      const overtimePay = salaryOverrideZero ? 0 : parseFloat((total_overtime_hours * hourlyRate * (holidayOvertimeMultiplier || 1.5)).toFixed(2));
-      const less_hours_debit = salaryOverrideZero ? 0 : parseFloat((total_less_hours * hourlyRate).toFixed(2));
+      if (holidayWorkPolicy === 'Paid Overtime') total_overtime_hours += offDayHours;
+      const overtimePay = payrollAmount(total_overtime_hours * hourlyRate * holidayOvertimeMultiplier);
+      const less_hours_debit = salaryOverrideZero ? 0 : payrollAmount(total_less_hours * hourlyRate);
       
       const payStructure = emp.payStructure || {};
-      const components = payStructure.components || [];
+      const components = (payStructure.components || []).filter(c => c.is_active !== false);
 
       let basic = prorated_salary; 
-      const basicComp = components.find(c => c.name.toLowerCase().includes('basic'));
+      const basicComp = components.find(c => c.nature === 'Earning' && /\bbasic\b/i.test(c.name));
       if (basicComp) {
         const type = basicComp.type;
         const formula = basicComp.formula || '';
         if (type === 'Percentage') {
-          const pct = parseFloat(formula.replace(/%/g, '').trim()) || 50.0;
+          const configuredPct = parseFloat(formula.replace(/%/g, '').trim());
+          const pct = Number.isFinite(configuredPct) ? configuredPct : 50;
           basic = prorated_salary * (pct / 100.0);
         } else if (type === 'Formula') {
           basic = evalFormula(formula, prorated_salary, prorated_salary);
@@ -2351,26 +2501,29 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         }
       }
 
-      let extraEarnings = 0;
-      let extraDeductions = 0;
+      basic = salaryOverrideZero ? 0 : payrollAmount(basic);
+      let extraEarningsCents = 0;
+      let extraDeductionsCents = 0;
       const breakdown: any = { payment_status: 'Unpaid', payment_method: 'Cash' };
+      const salaryComponents: Array<{ name: string; nature: string; amount: number }> = [];
 
       const fixedEarningsComps = [];
       const fixedDeductionsComps = [];
 
       for (const comp of components) {
-        if (basicComp && comp.id === basicComp.id) {
-          breakdown[comp.name] = parseFloat(basic.toFixed(2));
+        if (comp === basicComp) {
+          breakdown[comp.name] = basic;
           continue;
         }
 
         if (comp.type === 'Fixed') {
           const fixedAmt = parseFloat(String(comp.formula || '').replace(/[^0-9.]/g, '')) || 0.0;
           if (fixedAmt > 0) {
-            const val = salaryOverrideZero ? 0 : parseFloat(fixedAmt.toFixed(2));
+            const val = salaryOverrideZero ? 0 : payrollAmount(fixedAmt);
             breakdown[comp.name] = val;
-            if (comp.nature === 'Earning') extraEarnings += val;
-            else if (comp.nature === 'Deduction') extraDeductions += val;
+            salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
+            if (comp.nature === 'Earning') extraEarningsCents += payrollCents(val);
+            else if (comp.nature === 'Deduction') extraDeductionsCents += payrollCents(val);
           } else {
             if (comp.nature === 'Earning') fixedEarningsComps.push(comp);
             else fixedDeductionsComps.push(comp);
@@ -2381,38 +2534,47 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         let val = 0;
         if (!salaryOverrideZero) {
           if (comp.type === 'Percentage') {
-            const pct = parseFloat(comp.formula.replace(/%/g, '').trim()) || 0.0;
+            const pct = parseFloat(String(comp.formula || '').replace(/%/g, '').trim()) || 0.0;
             val = basic * (pct / 100.0);
           } else if (comp.type === 'Formula') {
             val = evalFormula(comp.formula, prorated_salary, basic);
           }
         }
 
-        val = parseFloat(val.toFixed(2));
+        val = payrollAmount(val);
         breakdown[comp.name] = val;
+        salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
 
         if (comp.nature === 'Earning') {
-          extraEarnings += val;
+          extraEarningsCents += payrollCents(val);
         } else if (comp.nature === 'Deduction') {
-          extraDeductions += val;
+          extraDeductionsCents += payrollCents(val);
         }
       }
 
       if (fixedEarningsComps.length > 0) {
-        const allocatedEarningsSoFar = basic + extraEarnings;
-        const remainingProrated = Math.max(0, prorated_salary - allocatedEarningsSoFar);
-        const valPerComp = parseFloat((remainingProrated / fixedEarningsComps.length).toFixed(2));
-
-        for (const comp of fixedEarningsComps) {
-          const val = salaryOverrideZero ? 0 : valPerComp;
+        fixedEarningsComps.sort((a, b) => Number(a.id) - Number(b.id));
+        const remainingCents = Math.max(0, payrollCents(prorated_salary) - payrollCents(basic) - extraEarningsCents);
+        const centsPerComponent = Math.floor(remainingCents / fixedEarningsComps.length);
+        const remainder = remainingCents % fixedEarningsComps.length;
+        for (const [index, comp] of fixedEarningsComps.entries()) {
+          const cents = centsPerComponent + (index < remainder ? 1 : 0);
+          const val = cents / 100;
           breakdown[comp.name] = val;
-          extraEarnings += val;
+          salaryComponents.push({ name: comp.name, nature: comp.nature, amount: val });
+          extraEarningsCents += cents;
         }
       }
 
       for (const comp of fixedDeductionsComps) {
         breakdown[comp.name] = 0.00;
+        salaryComponents.push({ name: comp.name, nature: comp.nature, amount: 0 });
       }
+      commissions = payrollAmount(commissions);
+      loan_deduction = payrollAmount(loan_deduction);
+      penalties = payrollAmount(penalties);
+      empArrears = payrollAmount(empArrears);
+      empBonuses = payrollAmount(empBonuses);
       if (less_hours_debit > 0) {
         breakdown['Shortage Hours Deduction'] = less_hours_debit;
       }
@@ -2429,37 +2591,36 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         breakdown['Bonus'] = empBonuses;
       }
 
-      const absent_deduction_amount = salaryOverrideZero ? 0 : ((base / divisor) * absentDays);
+      const requiredHours = payrollAmount((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay);
 
       breakdown.attendance_analytics = {
+        salary_days: prorated_salary_days,
         total_working_hours,
         total_overtime_hours,
         total_late_mins,
         total_less_hours,
         weekdays_count: weekly_offs_count,
         holidays_count,
-        required_hours: Math.round((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay),
+        required_hours: requiredHours,
         completed_hours: parseFloat(total_working_hours.toFixed(2)),
         overtime_addition_amount: overtimePay,
+        earned_comp_offs: earnedCompOffs,
         late_deduction_amount: 0.00,
-        absent_deduction_amount: parseFloat(absent_deduction_amount.toFixed(2)),
+        absent_deduction_amount: payrollAmount(perDayRate * absentDays),
         less_hours_debit_amount: less_hours_debit,
         unpaid_leave_count: unpaid_leave,
-        unpaid_leave_deduction_amount: parseFloat(((base / divisor) * unpaid_leave).toFixed(2))
+        unpaid_leave_deduction_amount: payrollAmount(perDayRate * unpaid_leave)
       };
 
-      const unpaid_leave_deduction_amount = parseFloat(((base / divisor) * unpaid_leave).toFixed(2));
-
-      let gross_earnings = 0;
-      if (components.length > 0) {
-        gross_earnings = basic + extraEarnings;
-      } else {
-        gross_earnings = prorated_salary;
-      }
-
-      const gross = gross_earnings + commissions + overtimePay + empBonuses + empArrears;
-      const total_deductions = loan_deduction + penalties + extraDeductions + less_hours_debit;
-      const net = gross - total_deductions;
+      breakdown.payroll_calculation = {
+        basic_earning: basic,
+        salary_components: salaryComponents,
+        penalty_deduction: penalties
+      };
+      const grossCents = payrollCents(basic) + extraEarningsCents +
+        payrollCents(commissions) + payrollCents(overtimePay) + payrollCents(empBonuses) + payrollCents(empArrears);
+      const deductionCents = payrollCents(loan_deduction) + payrollCents(penalties) +
+        extraDeductionsCents + payrollCents(less_hours_debit);
 
       results.push({
         employee_id: emp.id,
@@ -2468,18 +2629,18 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         base_salary: base,
         total_days, present, half_day, absent, on_leave,
         unpaid_leave,
-        unpaid_leave_deduction_amount,
+        unpaid_leave_deduction_amount: breakdown.attendance_analytics.unpaid_leave_deduction_amount,
         salary_days: prorated_salary_days, 
         prorated_salary,
         commissions, bonuses: empBonuses, arrears: empArrears,
         overtime_pay: overtimePay,
-        earned_comp_offs: 0,
-        gross_pay: gross,
+        earned_comp_offs: earnedCompOffs,
+        gross_pay: grossCents / 100,
         loan_deduction,
         penalty_deduction: penalties,
-        statutory_deductions: extraDeductions,
-        total_deductions: total_deductions,
-        net_pay: net,
+        statutory_deductions: extraDeductionsCents / 100,
+        total_deductions: deductionCents / 100,
+        net_pay: (grossCents - deductionCents) / 100,
         components_breakdown: breakdown,
         
         total_working_hours,
@@ -2488,11 +2649,11 @@ const activeDaysInPeriod = calcEnd.diff(calcStart, 'days') + 1;
         total_less_hours,
         weekdays_count: weekly_offs_count,
         holidays_count,
-        required_hours: Math.round((activeDaysInPeriod - weekly_offs_count - holidays_count) * empWorkingHoursPerDay),
+        required_hours: requiredHours,
         completed_hours: parseFloat(total_working_hours.toFixed(2)),
         overtime_addition_amount: overtimePay,
         late_deduction_amount: 0.00,
-        absent_deduction_amount: parseFloat(absent_deduction_amount.toFixed(2)),
+        absent_deduction_amount: breakdown.attendance_analytics.absent_deduction_amount,
         less_hours_debit_amount: less_hours_debit,
         unpaid_leave_count: unpaid_leave
       });
@@ -2533,9 +2694,9 @@ exports.runPayroll = async (req, res) => {
     if (!previewData || !previewData.success) throw new Error('Preview failed');
     const details = previewData.data;
     
-    const totalGross = details.reduce((sum, d) => sum + d.gross_pay, 0);
-    const totalDeductions = details.reduce((sum, d) => sum + d.total_deductions, 0);
-    const totalNet = details.reduce((sum, d) => sum + d.net_pay, 0);
+    const totalGross = details.reduce((sum, d) => sum + payrollCents(d.gross_pay), 0) / 100;
+    const totalDeductions = details.reduce((sum, d) => sum + payrollCents(d.total_deductions), 0) / 100;
+    const totalNet = details.reduce((sum, d) => sum + payrollCents(d.net_pay), 0) / 100;
     
     const run = await hr_payroll_runs.create({
       pay_period,
@@ -2667,15 +2828,15 @@ exports.runPayroll = async (req, res) => {
           });
         }
         
-        const currentYear = moment().year();
+        const payPeriodYear = Number(pay_period.slice(0, 4));
         let balance = await hr_leave_balances.findOne({
-          where: { employee_id: d.employee_id, leave_type_id: leaveType.id, year: currentYear }
+          where: { employee_id: d.employee_id, leave_type_id: leaveType.id, year: payPeriodYear }
         });
         if (!balance) {
           await hr_leave_balances.create({
             employee_id: d.employee_id,
             leave_type_id: leaveType.id,
-            year: currentYear,
+            year: payPeriodYear,
             allocated_quota: d.earned_comp_offs,
             used_quota: 0.0,
             outlet_id: req.user.outlet_id
@@ -3381,6 +3542,7 @@ exports.savePayrollSettings = async (req, res) => {
     }
     
     const settingsObj = record.settings || {};
+    const existingSchedule = settingsObj.pay_schedule || {};
     settingsObj.pay_schedule = {
       calculation_method: calculation_method || 'Actual Days',
       fixed_working_days: parseInt(fixed_working_days) || 26,
@@ -3389,8 +3551,8 @@ exports.savePayrollSettings = async (req, res) => {
       pay_date_value: parseInt(pay_date_value) || 1,
       first_month: first_month || '',
       first_date: first_date || null,
-      holiday_work_policy: holiday_work_policy || 'Normal Pay',
-      holiday_overtime_multiplier: parseFloat(holiday_overtime_multiplier) || 1.5
+      holiday_work_policy: holiday_work_policy || existingSchedule.holiday_work_policy || 'Normal Pay',
+      holiday_overtime_multiplier: parseFloat(holiday_overtime_multiplier ?? existingSchedule.holiday_overtime_multiplier) || 1.5
     };
     
     await record.update({ settings: settingsObj });
@@ -3528,6 +3690,7 @@ exports.bulkRevise = async (req, res) => {
 
 exports.createBonusOrArrear = async (req: any, res: any) => {
   try {
+    const currency = await loadCurrency(req.propertyDb, req.user.outlet_id);
     const { hr_arrears, hr_employees } = req.propertyDb.models;
     const { employee_id, amount, reason, payment_month, type, payment_mode, payment_method } = req.body;
     if (!employee_id) return res.status(400).json({ success: false, message: 'Employee is required' });
@@ -3551,13 +3714,14 @@ exports.createBonusOrArrear = async (req: any, res: any) => {
       created_by: req.user?.id || 1
     });
 
-    return res.json({ success: true, data: arrear, message: `${type || 'Arrear/Bonus'} of ₹${amt.toFixed(2)} recorded successfully.` });
+    return res.json({ success: true, data: arrear, message: `${type || 'Arrear/Bonus'} of ${currency.format(amt)} recorded successfully.` });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
 
 exports.bulkBonus = async (req: any, res: any) => {
+  const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
   const transaction = await req.propertyDb.transaction();
   try {
     const { hr_employees, hr_arrears, expenses, expense_categories, cash_ledger } = req.propertyDb.models;
@@ -3656,7 +3820,7 @@ exports.bulkBonus = async (req: any, res: any) => {
     return res.json({ 
       success: true, 
       message: isInstant
-        ? `Instant Bonuses of ₹${totalBonusPaid.toFixed(2)} paid and debited from ledger for ${employees.length} employee(s).`
+        ? `Instant Bonuses of ${currency.format(totalBonusPaid)} paid and debited from ledger for ${employees.length} employee(s).`
         : `Bonuses created for ${employees.length} employee(s) and sent for approval.` 
     });
   } catch (err) {
@@ -4718,6 +4882,7 @@ exports.createPenalty = async (req: any, res: any) => {
 
     const emp = await hr_employees.findByPk(employee_id);
     const outletId = req.user?.outlet_id || emp?.outlet_id || 1;
+    const currency = await loadCurrency((req as any).propertyDb, outletId);
     const pDate = penalty_date || moment().format('YYYY-MM-DD');
     const period = pay_period || moment(pDate).format('YYYY-MM');
 
@@ -4733,7 +4898,7 @@ exports.createPenalty = async (req: any, res: any) => {
       created_by: req.user?.id || 1
     });
 
-    return res.json({ success: true, data: penalty, message: `Penalty of ₹${amt.toFixed(2)} recorded successfully and queued for salary deduction.` });
+    return res.json({ success: true, data: penalty, message: `Penalty of ${currency.format(amt)} recorded successfully and queued for salary deduction.` });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -4747,6 +4912,244 @@ exports.deletePenalty = async (req: any, res: any) => {
     if (!penalty) return res.status(404).json({ success: false, message: 'Penalty not found' });
     await penalty.destroy();
     return res.json({ success: true, message: 'Penalty removed successfully' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ==========================================
+// RESIGNATION REQUESTS & AUTO-TERMINATION
+// ==========================================
+async function ensureResignationTable(db: any) {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS hr_resignations (
+        id SERIAL PRIMARY KEY,
+        outlet_id INTEGER NOT NULL,
+        employee_id INTEGER NOT NULL,
+        email_title VARCHAR(255) NOT NULL,
+        email_body TEXT NOT NULL,
+        preferred_last_date DATE,
+        status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+        approved_termination_date DATE,
+        hr_remarks TEXT,
+        approved_by INTEGER,
+        approved_at TIMESTAMP WITH TIME ZONE,
+        cancelled_by INTEGER,
+        cancelled_at TIMESTAMP WITH TIME ZONE,
+        cancel_reason TEXT,
+        auto_terminated_at TIMESTAMP WITH TIME ZONE,
+        created_by INTEGER,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+    `);
+  } catch (_) {}
+}
+
+async function processDueResignationTerminations(db: any, outletId?: any): Promise<number> {
+  if (!db || !db.models || !db.models.hr_resignations || !db.models.hr_employees) return 0;
+  await ensureResignationTable(db);
+  const today = moment().format('YYYY-MM-DD');
+  const where: any = {
+    status: 'APPROVED',
+    auto_terminated_at: null,
+    approved_termination_date: { [Op.lte]: today }
+  };
+  if (outletId) where.outlet_id = outletId;
+
+  const dueList = await db.models.hr_resignations.findAll({ where }).catch(() => []);
+  let count = 0;
+  for (const resig of dueList) {
+    const emp = await db.models.hr_employees.findByPk(resig.employee_id).catch(() => null);
+    const termDate = resig.approved_termination_date || today;
+    if (emp && String(emp.status || '').toLowerCase() !== 'terminated') {
+      await emp.update({
+        status: 'Terminated',
+        terminated_date: termDate,
+        termination_reason: `Resignation Approved: ${resig.email_title || 'Employee Resignation'}`
+      });
+      if (db.models.hr_attendance) {
+        await db.models.hr_attendance.destroy({
+          where: {
+            employee_id: emp.id,
+            punch_date: { [Op.gte]: termDate }
+          }
+        }).catch(() => {});
+      }
+      count++;
+    }
+    await resig.update({
+      status: 'COMPLETED',
+      auto_terminated_at: new Date()
+    });
+  }
+  return count;
+}
+
+exports.processDueResignationTerminations = processDueResignationTerminations;
+
+exports.getResignations = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    await processDueResignationTerminations(req.propertyDb, req.user?.outlet_id);
+    const { hr_resignations, hr_employees } = req.propertyDb.models;
+    if (!hr_resignations) return res.json({ success: true, data: [] });
+
+    const where: any = {};
+    if (req.user?.outlet_id) where.outlet_id = req.user.outlet_id;
+    const rows = await hr_resignations.findAll({
+      where,
+      order: [['id', 'DESC']]
+    });
+
+    const empIds = Array.from(new Set(rows.map((r: any) => r.employee_id).filter(Boolean)));
+    const emps = empIds.length > 0 && hr_employees
+      ? await hr_employees.findAll({
+          where: { id: empIds },
+          attributes: ['id', 'full_name', 'employee_code', 'department', 'contact_email', 'status', 'terminated_date']
+        })
+      : [];
+    const empMap = new Map<number, any>();
+    for (const e of emps) empMap.set(e.id, e.toJSON ? e.toJSON() : e);
+
+    const enriched = rows.map((r: any) => {
+      const plain = r.toJSON ? r.toJSON() : r;
+      return { ...plain, employee: empMap.get(plain.employee_id) || null };
+    });
+
+    return res.json({ success: true, data: enriched });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.approveResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations, hr_employees, property_info } = req.propertyDb.models;
+    const { id } = req.params;
+    const { termination_date, hr_remarks } = req.body || {};
+
+    if (!termination_date || !moment(termination_date, 'YYYY-MM-DD', true).isValid()) {
+      return res.status(400).json({ success: false, message: 'Valid termination_date (YYYY-MM-DD) is required to approve resignation.' });
+    }
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+    if (String(resig.status).toUpperCase() !== 'PENDING') {
+      return res.status(400).json({ success: false, message: `Cannot approve: resignation is already ${resig.status}.` });
+    }
+
+    await resig.update({
+      status: 'APPROVED',
+      approved_termination_date: termination_date,
+      hr_remarks: hr_remarks || null,
+      approved_by: req.user?.id || 1,
+      approved_at: new Date()
+    });
+
+    // Immediately auto-terminate if termination_date <= today
+    await processDueResignationTerminations(req.propertyDb, resig.outlet_id);
+    await resig.reload();
+
+    // Notify employee via outlet email if configured
+    const emp = hr_employees ? await hr_employees.findByPk(resig.employee_id).catch(() => null) : null;
+    if (emp?.contact_email && String(emp.contact_email).trim() !== '') {
+      try {
+        const { sendMail } = require('../../services/email.service');
+        const propInfo = property_info
+          ? await property_info.findOne({ where: { outlet_id: resig.outlet_id } }).catch(() => null)
+          : null;
+        const companyName = propInfo?.property_name || 'Human Resources';
+        await sendMail({
+          db: req.propertyDb,
+          outlet_id: resig.outlet_id,
+          to: emp.contact_email,
+          fromName: companyName,
+          subject: `Resignation Approved - Last Working / Termination Date: ${termination_date} | ${companyName}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 10px;">
+              <h2 style="margin: 0 0 12px 0; color: #1E3A8A;">Resignation Request Approved</h2>
+              <p>Dear <strong>${emp.full_name}</strong> (${emp.employee_code}),</p>
+              <p>Your resignation request (<em>${resig.email_title}</em>) has been approved by HR.</p>
+              <p><strong>Scheduled Termination / Last Working Date:</strong> ${termination_date}</p>
+              ${hr_remarks ? `<p><strong>HR Remarks:</strong> ${hr_remarks}</p>` : ''}
+              <p style="color: #475569; font-size: 12.5px; margin-top: 20px;"><strong>HR Department - ${companyName}</strong></p>
+            </div>
+          `
+        });
+      } catch (_) {}
+    }
+
+    return res.json({
+      success: true,
+      data: resig,
+      message: resig.status === 'COMPLETED'
+        ? `Resignation approved and employee auto-terminated effective ${termination_date}.`
+        : `Resignation approved. Employee will be auto-terminated on ${termination_date}.`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.rejectResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations } = req.propertyDb.models;
+    const { id } = req.params;
+    const { hr_remarks } = req.body || {};
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+    if (String(resig.status).toUpperCase() !== 'PENDING') {
+      return res.status(400).json({ success: false, message: `Cannot reject: resignation is already ${resig.status}.` });
+    }
+
+    await resig.update({
+      status: 'REJECTED',
+      hr_remarks: hr_remarks || null
+    });
+
+    return res.json({ success: true, data: resig, message: 'Resignation request rejected.' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.cancelResignation = async (req: any, res: any) => {
+  try {
+    await ensureResignationTable(req.propertyDb);
+    const { hr_resignations, hr_employees } = req.propertyDb.models;
+    const { id } = req.params;
+    const { cancel_reason } = req.body || {};
+
+    const resig = await hr_resignations.findByPk(id);
+    if (!resig) return res.status(404).json({ success: false, message: 'Resignation request not found.' });
+
+    const currentStatus = String(resig.status || '').toUpperCase();
+    if (!['PENDING', 'APPROVED'].includes(currentStatus)) {
+      return res.status(400).json({ success: false, message: `Cannot cancel resignation in status ${resig.status}.` });
+    }
+
+    // Check if employee is already terminated
+    const emp = hr_employees ? await hr_employees.findByPk(resig.employee_id).catch(() => null) : null;
+    if (resig.auto_terminated_at || (emp && String(emp.status || '').toLowerCase() === 'terminated')) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot cancel: employee has already been terminated (${resig.approved_termination_date || emp?.terminated_date || ''}).`
+      });
+    }
+
+    await resig.update({
+      status: 'CANCELLED',
+      cancelled_by: req.user?.id || null,
+      cancelled_at: new Date(),
+      cancel_reason: cancel_reason || 'Cancelled before termination date'
+    });
+
+    return res.json({ success: true, data: resig, message: 'Resignation request cancelled successfully.' });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }

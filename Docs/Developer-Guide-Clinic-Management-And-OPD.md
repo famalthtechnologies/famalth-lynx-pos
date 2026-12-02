@@ -4,7 +4,7 @@ This document provides deep technical specifications for full-stack engineers, b
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architectural Overview & Data Flow](#1-architectural-overview--data-flow)
 2. [Database Schemas & Entity Relationships](#2-database-schemas--entity-relationships)
 3. [Appointment Lifecycle & State Machine](#3-appointment-lifecycle--state-machine)
@@ -201,7 +201,7 @@ Located in `backend/controllers/clinic/clinic.controller.ts`:
 export const sendToBillingDraft = async (req: Request, res: Response) => {
   const { id } = req.params;
   const appointment = await propertyDb.models.clinic_appointments.findByPk(id);
-  
+
   // Transform prescribed_medicines into sales_items
   const saleItems = appointment.prescribed_medicines.map((m: any) => ({
     item_id: m.item_id,

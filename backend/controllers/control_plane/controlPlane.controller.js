@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ControlPlaneController = void 0;
+const currency_1 = require("../../utils/currency");
 const sequelize_1 = require("sequelize");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const propertyDb_1 = __importDefault(require("../../db/propertyDb"));
@@ -689,7 +690,9 @@ class ControlPlaneController {
             invalidateLicenseCache();
             (0, socketHub_service_1.broadcastQuotaUpdated)(tenantId, license);
             // Notify client of payment receipt & license extension
-            MasterTenant.findByPk(tenantId).then(async (t) => {
+            const tenant = await MasterTenant.findByPk(tenantId).catch(() => null);
+            const currencyCode = tenant?.custom_metadata?.currency;
+            Promise.resolve(tenant).then(async (t) => {
                 if (t) {
                     const latestInv = await MasterInvoice.findOne({
                         where: { tenant_id: tenantId },
@@ -700,7 +703,7 @@ class ControlPlaneController {
             }).catch((e) => console.error('[FIND TENANT ERROR]', e.message));
             return res.json({
                 success: true,
-                message: `Payment of ₹${amount || license.subscription_amount} approved. License auto-extended to ${new Date(license.valid_till).toLocaleDateString()}.`,
+                message: `Payment of ${(0, currency_1.currencyFromSettings)({ base_currency_code: currencyCode }).format(amount || license.subscription_amount)} approved. License auto-extended to ${new Date(license.valid_till).toLocaleDateString()}.`,
                 data: license,
             });
         }

@@ -4,7 +4,7 @@ This technical document details the architecture, relational database schemas, R
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Logistics State Machine](#1-architecture--logistics-state-machine)
 2. [Database Schemas & Entity Relationships](#2-database-schemas--entity-relationships)
 3. [Transport REST API Reference (`/api/transport/*`)](#3-transport-rest-api-reference-apitransport)

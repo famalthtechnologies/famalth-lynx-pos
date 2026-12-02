@@ -1,10 +1,10 @@
-# 📡 Master REST API Endpoint Reference
+# Master REST API Endpoint Reference
 
-This document is the **complete, exhaustive HTTP REST API reference** for all 41 Express route modules (53 documented API subsystem sections) in the backend server.
+This document is the **complete, exhaustive HTTP REST API reference**for all 41 Express route modules (53 documented API subsystem sections) in the backend server.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Base URL, Headers & Authentication](#1-base-url-headers--authentication)
 2. [Public & System Recovery APIs (`/api/public`)](#2-public--system-recovery-apis-apipublic)
 3. [Authentication APIs (`/api/auth`)](#3-authentication-apis-apiauth)

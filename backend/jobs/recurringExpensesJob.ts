@@ -1,3 +1,4 @@
+import { loadCurrency } from '../utils/currency';
 import cron from 'node-cron';
 import { Op } from 'sequelize';
 const { toOutletDateYmd } = require('../utils/timezoneHelper');
@@ -195,7 +196,8 @@ export async function processRecurringExpenses(db: any): Promise<void> {
       const remindDateStr = remindDate.toISOString().split('T')[0];
 
       if (todayStr >= remindDateStr) {
-        const noteTitle = `💸 Recurring Expense: ${item.description || 'Bill'} (₹${item.amount})`;
+        const currency = await loadCurrency(db, item.outlet_id);
+        const noteTitle = `💸 Recurring Expense: ${item.description || 'Bill'} (${currency.format(item.amount)})`;
 
         const existingNotes: any[] = await db.query(
           `
@@ -224,7 +226,7 @@ export async function processRecurringExpenses(db: any): Promise<void> {
               replacements: {
                 outlet_id: item.outlet_id,
                 title: noteTitle,
-                content: `Scheduled recurring expense of ₹${item.amount} due on ${item.next_generation_date}. Frequency: ${item.frequency}.`,
+                content: `Scheduled recurring expense of ${currency.format(item.amount)} due on ${item.next_generation_date}. Frequency: ${item.frequency}.`,
                 reminder_date: item.next_generation_date
               },
               type: db.QueryTypes.INSERT

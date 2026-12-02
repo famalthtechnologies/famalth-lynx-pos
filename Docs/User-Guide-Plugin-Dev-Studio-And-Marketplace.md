@@ -4,7 +4,7 @@ This guide explains how store owners and managers can browse, install, and confi
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [What Are Plugins?](#1-what-are-plugins)
 2. [Browsing & Installing Plugins in the Marketplace](#2-browsing--installing-plugins-in-the-marketplace)
 3. [Managing Installed Plugins & Settings](#3-managing-installed-plugins--settings)
@@ -26,7 +26,7 @@ Plugins extend the POS and ERP system with new integrations and automations with
 
 ## 2. Browsing & Installing Plugins in the Marketplace
 
-1. Navigate to **Settings** $\rightarrow$ **Plugin Marketplace** (`plugin_marketplace_screen.dart`).
+1. Navigate to **Settings**$\rightarrow$ **Plugin Marketplace** (`plugin_marketplace_screen.dart`).
 2. Filter plugins by category:
    - **All Plugins**
    - **Payment & Finance**
@@ -48,11 +48,11 @@ Plugins extend the POS and ERP system with new integrations and automations with
 
 ## 3. Managing Installed Plugins & Settings
 
-1. In the **Installed Plugins** tab:
+1. In the **Installed Plugins**tab:
    - View all active plugins for your branch.
-   - Toggle **Enabled / Disabled** with one click.
-   - Click **Configure** to edit webhook URLs or notification phone numbers.
-   - Click **Uninstall** to safely remove a plugin.
+   - Toggle **Enabled / Disabled**with one click.
+   - Click **Configure**to edit webhook URLs or notification phone numbers.
+   - Click **Uninstall**to safely remove a plugin.
 
 ---
 
@@ -60,13 +60,13 @@ Plugins extend the POS and ERP system with new integrations and automations with
 
 If you have custom requirements (e.g. sending a custom webhook to an internal ERP or triggering an LED alert when a large order arrives), you can build your own plugin directly inside the POS app:
 
-1. Open **Settings** $\rightarrow$ **Developer Ecosystem** $\rightarrow$ **Plugin Dev Studio** (`plugin_dev_studio_screen.dart`).
+1. Open **Settings**$\rightarrow$ **Developer Ecosystem**$\rightarrow$ **Plugin Dev Studio** (`plugin_dev_studio_screen.dart`).
 2. Fill in the metadata:
    - **Plugin ID**: e.g., `plg_custom_warehouse_alert`
    - **Plugin Name**: *Warehouse High-Value Order Webhook*
    - **Version**: `1.0.0`
    - **Category**: *Custom Automation*
-   - **Language**: Select **TypeScript** or **JavaScript**.
+   - **Language**: Select **TypeScript**or **JavaScript**.
 3. Use the integrated code editor to write hook handlers.
 
 ### Example Plugin Code:

@@ -91,14 +91,17 @@ class _RiderConsoleScreenState extends State<RiderConsoleScreen> with WidgetsBin
     _currentUser = await UserProfiledata.load();
     setState(() => _isLoading = false);
 
-    // Initialize currency from local preferences or fallback to INR
+    // Restore the outlet currency before loading rider data.
     try {
       final cachedSymbol = await LocalPreferences.getBaseCurrencySymbol();
       final cachedCode = await LocalPreferences.getBaseCurrencyCode();
       if (cachedSymbol != null && cachedSymbol.isNotEmpty) {
-        CurrencyService.setCurrency(cachedSymbol, cachedCode);
-      } else {
-        CurrencyService.setCurrency('₹', 'INR');
+        CurrencyService.setCurrency(
+          cachedSymbol,
+          cachedCode,
+          await LocalPreferences.getCurrencySymbolPosition(),
+          await LocalPreferences.getCurrencyDecimals(),
+        );
       }
     } catch (_) {}
 
@@ -115,6 +118,8 @@ class _RiderConsoleScreenState extends State<RiderConsoleScreen> with WidgetsBin
             CurrencyService.setCurrency(
               sysRes['data']['base_currency_symbol'].toString(),
               sysRes['data']['base_currency_code']?.toString(),
+              sysRes['data']['currency_symbol_position']?.toString(),
+              int.tryParse('${sysRes['data']['currency_decimals']}'),
             );
           }
         }

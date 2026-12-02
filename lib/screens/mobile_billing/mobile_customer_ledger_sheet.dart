@@ -1,3 +1,4 @@
+import '../../core/printing/pos_invoice_printer.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
+import '../../core/currency/currency_service.dart';
 
 class MobileCustomerLedgerSheet extends StatefulWidget {
   const MobileCustomerLedgerSheet({super.key});
@@ -146,10 +148,10 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Current Due: ₹${due.toStringAsFixed(2)}',
+                            Text('Current Due: ${CurrencyService.format(due)}',
                                 style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
                             if (adv > 0)
-                              Text('Advance: ₹${adv.toStringAsFixed(2)}',
+                              Text('Advance: ${CurrencyService.format(adv)}',
                                   style: const TextStyle(color: Color(0xFF059669), fontSize: 11.5, fontWeight: FontWeight.w600)),
                           ],
                         ),
@@ -161,8 +163,8 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                     controller: amountCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                    decoration: const InputDecoration(
-                      labelText: 'Repayment Amount (₹)',
+                    decoration: InputDecoration(
+                      labelText: 'Repayment Amount (${CurrencyService.code})',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -197,7 +199,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                         border: Border.all(color: const Color(0xFFA7F3D0)),
                       ),
                       child: Text(
-                        'Will be adjusted from Customer Advance Held (Available: ₹${adv.toStringAsFixed(2)})',
+                        'Will be adjusted from Customer Advance Held (Available: ${CurrencyService.format(adv)})',
                         style: const TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.w500),
                       ),
                     ),
@@ -238,7 +240,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                         }
                         if (paymentMode == 'ADVANCE' && amt > adv + 0.009) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Amount cannot exceed available advance (₹${adv.toStringAsFixed(2)})')),
+                            SnackBar(content: Text('Amount cannot exceed available advance (${CurrencyService.format(adv)})')),
                           );
                           return;
                         }
@@ -267,8 +269,8 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(paymentMode == 'ADVANCE'
-                                  ? 'Advance of ₹${amt.toStringAsFixed(2)} adjusted against dues!'
-                                  : 'Repayment of ₹${amt.toStringAsFixed(2)} recorded successfully!'),
+                                  ? 'Advance of ${CurrencyService.format(amt)} adjusted against dues!'
+                                  : 'Repayment of ${CurrencyService.format(amt)} recorded successfully!'),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -340,8 +342,8 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Credit Due: ₹${due.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11.5, fontWeight: FontWeight.w600)),
-                            Text('Advance: ₹${adv.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 11.5, fontWeight: FontWeight.w600)),
+                            Text('Credit Due: ${CurrencyService.format(due)}', style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11.5, fontWeight: FontWeight.w600)),
+                            Text('Advance: ${CurrencyService.format(adv)}', style: const TextStyle(color: Color(0xFF059669), fontSize: 11.5, fontWeight: FontWeight.w600)),
                           ],
                         ),
                         if (saleNo != null) ...[
@@ -357,8 +359,8 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                     decoration: InputDecoration(
-                      labelText: 'Adjustment Amount (₹)',
-                      helperText: 'Max available: ₹${maxAdjust.toStringAsFixed(2)}',
+                      labelText: 'Adjustment Amount (${CurrencyService.code})',
+                      helperText: 'Max available: ${CurrencyService.format(maxAdjust)}',
                       border: const OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -393,7 +395,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                         final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
                         if (amt <= 0 || amt > adv + 0.009) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(amt <= 0 ? 'Enter a valid amount' : 'Cannot exceed available advance (₹${adv.toStringAsFixed(2)})')),
+                            SnackBar(content: Text(amt <= 0 ? 'Enter a valid amount' : 'Cannot exceed available advance (${CurrencyService.format(adv)})')),
                           );
                           return;
                         }
@@ -411,7 +413,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                           Navigator.pop(dialogCtx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Advance of ₹${amt.toStringAsFixed(2)} adjusted successfully!'),
+                              content: Text('Advance of ${CurrencyService.format(amt)} adjusted successfully!'),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -479,8 +481,8 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                     controller: amountCtrl,
                     keyboardType: TextInputType.number,
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                    decoration: const InputDecoration(
-                      labelText: 'Advance Amount (₹)',
+                    decoration: InputDecoration(
+                      labelText: 'Advance Amount (${CurrencyService.code})',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -552,7 +554,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                           Navigator.pop(dialogCtx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Customer advance of ₹${amt.toStringAsFixed(2)} added successfully!'),
+                              content: Text('Customer advance of ${CurrencyService.format(amt)} added successfully!'),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -638,7 +640,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                     children: [
                       const Text('Total Credit Due', style: TextStyle(color: textMuted, fontSize: 11)),
                       const SizedBox(height: 4),
-                      Text('₹${_totalCreditOutstanding.toStringAsFixed(2)}',
+                      Text('${CurrencyService.format(_totalCreditOutstanding)}',
                           style: const TextStyle(color: Color(0xFFDC2626), fontSize: 18, fontWeight: FontWeight.bold)),
                     ],
                   ),
@@ -651,7 +653,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                     children: [
                       const Text('Total Advances Held', style: TextStyle(color: textMuted, fontSize: 11)),
                       const SizedBox(height: 4),
-                      Text('₹${_totalAdvancesHeld.toStringAsFixed(2)}',
+                      Text('${CurrencyService.format(_totalAdvancesHeld)}',
                           style: const TextStyle(color: Color(0xFF059669), fontSize: 18, fontWeight: FontWeight.bold)),
                     ],
                   ),
@@ -736,7 +738,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                                             borderRadius: BorderRadius.circular(6),
                                             border: Border.all(color: const Color(0xFFFECACA)),
                                           ),
-                                          child: Text('Due: ₹${due.toStringAsFixed(2)}',
+                                          child: Text('Due: ${CurrencyService.format(due)}',
                                               style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold, fontSize: 11)),
                                         ),
                                     ],
@@ -747,7 +749,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                                   ],
                                   if (adv > 0) ...[
                                     const SizedBox(height: 4),
-                                    Text('Advance Available: ₹${adv.toStringAsFixed(2)}',
+                                    Text('Advance Available: ${CurrencyService.format(adv)}',
                                         style: const TextStyle(color: Color(0xFF059669), fontSize: 11.5, fontWeight: FontWeight.w600)),
                                   ],
                                   const Divider(height: 16, color: borderSubtle),
@@ -803,7 +805,7 @@ class _MobileCustomerLedgerSheetState extends State<MobileCustomerLedgerSheet> {
                                         ),
                                         icon: const Icon(Icons.auto_fix_high_rounded, size: 14),
                                         label: Text(
-                                          'Adjust Advance (₹${math.min(due, adv).toStringAsFixed(2)})',
+                                          'Adjust Advance (${CurrencyService.format(math.min(due, adv))})',
                                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                                         ),
                                         onPressed: () => _openAdjustAdvanceDialog(c),
@@ -990,13 +992,13 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
     final safeName = name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
 
     final balStr = _closingBalance > 0.009
-        ? 'Rs. ${_closingBalance.toStringAsFixed(2)} Dr (Outstanding Due)'
+        ? '${CurrencyService.format(_closingBalance)} Dr (Outstanding Due)'
         : (_closingBalance < -0.009
-            ? 'Rs. ${_closingBalance.abs().toStringAsFixed(2)} Cr (Advance Available)'
-            : 'Rs. 0.00 (Settled)');
+            ? '${CurrencyService.format(_closingBalance.abs())} Cr (Advance Available)'
+            : '${CurrencyService.format(0.00)} (Settled)');
 
     try {
-      final doc = pw.Document();
+      final doc = await PosInvoicePrinter.createDocument();
       final dateNowStr = DateFormat('dd-MMM-yyyy hh:mm a').format(DateTime.now());
 
       doc.addPage(
@@ -1044,14 +1046,14 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text('Total Invoiced', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
-                      pw.Text('Rs. ${_totalDebit.toStringAsFixed(2)}', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                      pw.Text('${PosInvoicePrinter.formatMoney(_totalDebit)}', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
                     ],
                   ),
                   pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text('Total Paid', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
-                      pw.Text('Rs. ${_totalCredit.toStringAsFixed(2)}', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                      pw.Text('${PosInvoicePrinter.formatMoney(_totalCredit)}', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
                     ],
                   ),
                   pw.Column(
@@ -1085,14 +1087,14 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                 final credit = double.tryParse((t['credit'] ?? 0).toString()) ?? 0.0;
                 final bal = double.tryParse((t['running_balance'] ?? 0).toString()) ?? 0.0;
                 final balLabel = bal > 0.009
-                    ? 'Rs. ${bal.toStringAsFixed(2)} Dr'
-                    : (bal < -0.009 ? 'Rs. ${bal.abs().toStringAsFixed(2)} Cr' : 'Rs. 0.00');
+                    ? '${PosInvoicePrinter.formatMoney(bal)} Dr'
+                    : (bal < -0.009 ? '${PosInvoicePrinter.formatMoney(bal.abs())} Cr' : '${PosInvoicePrinter.formatMoney(0.00)}');
                 return [
                   dateStr,
                   ref,
                   type,
-                  debit > 0 ? 'Rs. ${debit.toStringAsFixed(2)}' : '-',
-                  credit > 0 ? 'Rs. ${credit.toStringAsFixed(2)}' : '-',
+                  debit > 0 ? '${PosInvoicePrinter.formatMoney(debit)}' : '-',
+                  credit > 0 ? '${PosInvoicePrinter.formatMoney(credit)}' : '-',
                   balLabel,
                 ];
               }).toList(),
@@ -1125,14 +1127,14 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
     final phone = rawPhone.length == 10 ? '91$rawPhone' : rawPhone;
 
     final balStr = _closingBalance > 0.009
-        ? '₹${_closingBalance.toStringAsFixed(2)} Dr (Outstanding Due)'
+        ? '${CurrencyService.format(_closingBalance)} Dr (Outstanding Due)'
         : (_closingBalance < -0.009
-            ? '₹${_closingBalance.abs().toStringAsFixed(2)} Cr (Advance Available)'
-            : '₹0.00 (Settled)');
+            ? '${CurrencyService.format(_closingBalance.abs())} Cr (Advance Available)'
+            : '${CurrencyService.format(0.00)} (Settled)');
 
     final msg = 'Dear $name,\nHere is your account statement summary:\n'
-        '• Total Invoiced: ₹${_totalDebit.toStringAsFixed(2)}\n'
-        '• Total Paid: ₹${_totalCredit.toStringAsFixed(2)}\n'
+        '• Total Invoiced: ${CurrencyService.format(_totalDebit)}\n'
+        '• Total Paid: ${CurrencyService.format(_totalCredit)}\n'
         '• Net Balance: $balStr\n\n'
         'Thank you for your business!';
 
@@ -1174,7 +1176,7 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Adjust ₹${maxAlloc.toStringAsFixed(2)} against invoice $saleNo from customer advance?',
+            Text('Adjust ${CurrencyService.format(maxAlloc)} against invoice $saleNo from customer advance?',
                 style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A))),
             const SizedBox(height: 10),
             Container(
@@ -1187,10 +1189,10 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Invoice Due: ₹${billDue.toStringAsFixed(2)}',
+                  Text('Invoice Due: ${CurrencyService.format(billDue)}',
                       style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 2),
-                  Text('Advance Available: ₹${availableAdv.toStringAsFixed(2)}',
+                  Text('Advance Available: ${CurrencyService.format(availableAdv)}',
                       style: const TextStyle(color: Color(0xFF059669), fontSize: 12, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -1223,7 +1225,7 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('₹${maxAlloc.toStringAsFixed(2)} adjusted from advance against $saleNo!'),
+                      content: Text('${CurrencyService.format(maxAlloc)} adjusted from advance against $saleNo!'),
                       backgroundColor: const Color(0xFF059669),
                     ),
                   );
@@ -1298,14 +1300,14 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Total Invoiced', style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
-                    Text('₹${_totalDebit.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    Text('${CurrencyService.format(_totalDebit)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                   ],
                 ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Total Paid', style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
-                    Text('₹${_totalCredit.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
+                    Text('${CurrencyService.format(_totalCredit)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
                   ],
                 ),
                 Column(
@@ -1315,8 +1317,8 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                         style: const TextStyle(color: Color(0xFF64748B), fontSize: 11)),
                     Text(
                       isDr
-                          ? '₹${_closingBalance.toStringAsFixed(2)} Dr'
-                          : (isCr ? '₹${_closingBalance.abs().toStringAsFixed(2)} Cr' : '₹0.00 Settled'),
+                          ? '${CurrencyService.format(_closingBalance)} Dr'
+                          : (isCr ? '${CurrencyService.format(_closingBalance.abs())} Cr' : '${CurrencyService.format(0.00)} Settled'),
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14.5,
@@ -1355,8 +1357,17 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                           // 4) Customer advance / extra payment -> GREEN (ADVANCE RECEIVED, not labelled CREDIT)
                           final isSubscription = vType.contains('SUBSCRIPTION') || mode == 'SUBSCRIPTION';
                           final isAdvanceOrPayment = debit <= 0.009 && credit > 0.009;
-                          final double remainingDue = math.max(0.0, debit - credit);
-                          final isUnpaidDue = !isSubscription && !isAdvanceOrPayment && remainingDue > 0.009;
+                          final double? backendBalDue = t['balance_due'] != null
+                              ? double.tryParse(t['balance_due'].toString())
+                              : null;
+                          final double advAdjusted = double.tryParse((t['advance_adjusted'] ?? 0).toString()) ?? 0.0;
+                          final bool backendSettled = t['is_settled'] == true;
+                          final double remainingDue = backendSettled
+                              ? 0.0
+                              : (backendBalDue != null
+                                  ? math.max(0.0, backendBalDue)
+                                  : math.max(0.0, debit - credit));
+                          final isUnpaidDue = !isSubscription && !isAdvanceOrPayment && !backendSettled && remainingDue > 0.009;
                           final isFullyPaidSale = !isSubscription && !isAdvanceOrPayment && !isUnpaidDue;
                           final double availAdv = double.tryParse((widget.customer['total_advance'] ?? 0).toString()) ?? (_closingBalance < -0.009 ? _closingBalance.abs() : 0.0);
 
@@ -1374,7 +1385,7 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                                   ? 'DUE'
                                   : (isAdvanceOrPayment
                                       ? (vType.contains('REPAY') ? 'REPAYMENT' : 'ADVANCE RECEIVED')
-                                      : 'PAID'));
+                                      : (advAdjusted > 0.009 ? 'ADJUSTED' : 'PAID')));
 
                           return Row(
                             children: [
@@ -1442,12 +1453,12 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                                 children: [
                                   if (isUnpaidDue) ...[
                                     Text(
-                                      '+₹${remainingDue.toStringAsFixed(2)}',
+                                      '+${CurrencyService.format(remainingDue)}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFDC2626)),
                                     ),
                                     if (credit > 0.009)
                                       Text(
-                                        'Paid: ₹${credit.toStringAsFixed(2)}',
+                                        'Paid: ${CurrencyService.format(credit)}',
                                         style: const TextStyle(color: Color(0xFF059669), fontSize: 9.5, fontWeight: FontWeight.bold),
                                       ),
                                     if (availAdv > 0.009) ...[
@@ -1479,29 +1490,29 @@ class _CustomerStatementSheetState extends State<_CustomerStatementSheet> {
                                     ],
                                   ] else if (isSubscription) ...[
                                     Text(
-                                      '₹${debit > 0 ? debit.toStringAsFixed(2) : credit.toStringAsFixed(2)}',
+                                      '${CurrencyService.format(debit > 0 ? debit : credit)}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                                     ),
                                   ] else if (isFullyPaidSale) ...[
                                     Text(
-                                      '₹${(debit > 0 ? debit : credit).toStringAsFixed(2)}',
+                                      '${CurrencyService.format((debit > 0 ? debit : credit))}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                                     ),
                                   ] else if (isAdvanceOrPayment) ...[
                                     Text(
-                                      '+₹${credit.toStringAsFixed(2)}',
+                                      '+${CurrencyService.format(credit)}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF059669)),
                                     ),
                                   ] else ...[
                                     Text(
-                                      '₹0.00',
+                                      '${CurrencyService.format(0.00)}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF64748B)),
                                     ),
                                   ],
                                   Text(
                                     bal > 0.009
-                                        ? 'Bal: ₹${bal.toStringAsFixed(2)} Dr'
-                                        : (bal < -0.009 ? 'Bal: ₹${bal.abs().toStringAsFixed(2)} Cr' : 'Bal: ₹0.00 Settled'),
+                                        ? 'Bal: ${CurrencyService.format(bal)} Dr'
+                                        : (bal < -0.009 ? 'Bal: ${CurrencyService.format(bal.abs())} Cr' : 'Bal: ${CurrencyService.format(0.00)} Settled'),
                                     style: TextStyle(
                                       color: bal > 0.009
                                           ? const Color(0xFFDC2626)

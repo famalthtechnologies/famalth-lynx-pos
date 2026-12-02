@@ -4,7 +4,7 @@ This guide is written for **Store Owners, Multi-Branch Franchise Operators, IT A
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & Why Tiered Storage Matters](#1-overview--why-tiered-storage-matters)
 2. [Hierarchical Storage Directory Layout](#2-hierarchical-storage-directory-layout)
 3. [Enterprise Tier (Admin Console & System Backups)](#3-enterprise-tier-admin-console--system-backups)
@@ -27,22 +27,22 @@ Famalth Lynx solves this using a **Two-Tier Storage Architecture**:
 
 ```mermaid
 flowchart TD
-    Root["📁 backend/storage/ (Root Storage Volume)"]
-    
-    Root --> AdminTier["🏢 enterprise/ (Admin Console Tier)"]
-    Root --> OutletTier["🏪 outlets/ (Multi-Tenant Branch Tier)"]
-    
-    AdminTier --> A_Backups["💾 backups/ (.fambak, .posbak)"]
-    AdminTier --> A_Exports["📊 exports/ (Global audit spreadsheets)"]
-    AdminTier --> A_Snapshots["🛡️ system_snapshots/ (Disaster recovery)"]
-    
-    OutletTier --> OA["🏪 OUTLET_A/"]
-    OutletTier --> OB["🏪 OUTLET_B/"]
-    OutletTier --> ON["🏪 <OUTLET_CODE>/ (Auto-Created)"]
-    
-    OA --> OA_B["💾 backups/"]
-    OA --> OA_U["🖼️ uploads/"]
-    OA --> OA_E["📑 exports/"]
+    Root["backend/storage/ (Root Storage Volume)"]
+
+    Root --> AdminTier["enterprise/ (Admin Console Tier)"]
+    Root --> OutletTier["outlets/ (Multi-Tenant Branch Tier)"]
+
+    AdminTier --> A_Backups["backups/ (.fambak, .posbak)"]
+    AdminTier --> A_Exports["exports/ (Global audit spreadsheets)"]
+    AdminTier --> A_Snapshots["system_snapshots/ (Disaster recovery)"]
+
+    OutletTier --> OA["OUTLET_A/"]
+    OutletTier --> OB["OUTLET_B/"]
+    OutletTier --> ON["<OUTLET_CODE>/ (Auto-Created)"]
+
+    OA --> OA_B["backups/"]
+    OA --> OA_U["uploads/"]
+    OA --> OA_E["exports/"]
 ```
 
 ---
@@ -55,7 +55,7 @@ Every Famalth Lynx installation (whether on a local server PC or hosted in cloud
 backend/
 └── storage/                                       <── Famalth Lynx Root Storage Volume
     │
-    ├── enterprise/                                <── ADMIN CONSOLE DEDICATED TIER
+    ├── enterprise/ <── ADMIN CONSOLE DEDICATED TIER
     │   ├── backups/                               <── Complete System Backups (.fambak, .posbak)
     │   │   ├── enterprise_backup_all_*.fambak
     │   │   └── system_full_backup_*.posbak
@@ -63,12 +63,12 @@ backend/
     │   └── system_snapshots/                      <── Bare-metal disaster recovery snapshots
     │
     └── outlets/                                   <── MULTI-TENANT OUTLET TIER
-        ├── OUTLET_A/                              <── OUTLET_A dedicated folder
+        ├── OUTLET_A/ <── OUTLET_A dedicated folder
         │   ├── backups/                           <── OUTLET_A backups (.fambak, .posbak, .enc)
         │   ├── uploads/                           <── OUTLET_A item images & document receipts
         │   └── exports/                           <── OUTLET_A closing reports & sales CSVs
         │
-        ├── OUTLET_B/                              <── OUTLET_B dedicated folder
+        ├── OUTLET_B/ <── OUTLET_B dedicated folder
         │   ├── backups/
         │   ├── uploads/
         │   └── exports/
@@ -120,9 +120,9 @@ Famalth Lynx uses three purpose-built backup file formats:
 
 | Format | File Extension | Structure & Purpose | Typical Use Case |
 | :--- | :--- | :--- | :--- |
-| **Famalth Enterprise Archive** | `.fambak` | Gzip-compressed, multi-table JSON archive with embedded schema manifest, table metadata, and media references. | Selective outlet migration, scheduled cloud snapshots, and pre-restore inspection. Supported directly in the Setup Wizard for 1-click restore. |
-| **Standard POS Snapshot** | `.posbak` | Fast, lightweight binary snapshot of operational transactions, open tables, and daily cash ledgers. | Quick end-of-day shift backup taken by cashiers before closing the counter. |
-| **Encrypted Raw Dump** | `.enc` | AES-256 encrypted raw PostgreSQL pg_dump binary with cryptographic salt and initialization vector (IV). | Bare-metal server disaster recovery sent to private off-site Google Drive. |
+| **Famalth Enterprise Archive**| `.fambak` | Gzip-compressed, multi-table JSON archive with embedded schema manifest, table metadata, and media references. | Selective outlet migration, scheduled cloud snapshots, and pre-restore inspection. Supported directly in the Setup Wizard for 1-click restore. |
+| **Standard POS Snapshot**| `.posbak` | Fast, lightweight binary snapshot of operational transactions, open tables, and daily cash ledgers. | Quick end-of-day shift backup taken by cashiers before closing the counter. |
+| **Encrypted Raw Dump**| `.enc` | AES-256 encrypted raw PostgreSQL pg_dump binary with cryptographic salt and initialization vector (IV). | Bare-metal server disaster recovery sent to private off-site Google Drive. |
 
 ### Restoring Local Backups with Security Email OTP:
 To prevent unauthorized staff from wiping a branch database:
@@ -159,9 +159,9 @@ To prevent servers from running out of disk space, Famalth Lynx includes an auto
 
 ```mermaid
 flowchart LR
-    A["🟢 Normal Usage (< 80%)"] --> B["🟡 Warning Alert (80% - 95%)"]
-    B --> C["🟠 Critical Alert (95% - 99%)"]
-    C --> D["🔴 Storage Frozen (100%)"]
+    A["Normal Usage (< 80%)"] --> B["Warning Alert (80% - 95%)"]
+    B --> C["Critical Alert (95% - 99%)"]
+    C --> D["Storage Frozen (100%)"]
 ```
 
 ### Quota Thresholds:
@@ -175,10 +175,10 @@ flowchart LR
 ## 9. Frequently Asked Questions (FAQ)
 
 #### Q1: Where is the `storage/` directory located on Windows?
-> **A:** On a standard Windows installation, it is located at `C:\FamalthLynx\backend\storage\` (or `C:\Program Files\Famalth Technologies\Famalth Lynx\backend\storage\`).
+> **A:**On a standard Windows installation, it is located at `C:\FamalthLynx\backend\storage\` (or `C:\Program Files\Famalth Technologies\Famalth Lynx\backend\storage\`).
 
 #### Q2: Can I back up the entire `storage/` folder to an external USB drive?
-> **A:** Yes! Copying the entire `backend/storage/` folder to an external drive creates a 100% complete, portable snapshot of all branch files, images, and backups.
+> **A:**Yes! Copying the entire `backend/storage/` folder to an external drive creates a 100% complete, portable snapshot of all branch files, images, and backups.
 
 #### Q3: Does deleting an outlet delete its storage folder automatically?
-> **A:** No. As a data protection safeguard, when an outlet is deactivated, its `storage/outlets/<OUTLET_CODE>/` directory is preserved on the hard drive for audit compliance. Only a SuperAdmin can manually delete the folder.
+> **A:**No. As a data protection safeguard, when an outlet is deactivated, its `storage/outlets/<OUTLET_CODE>/` directory is preserved on the hard drive for audit compliance. Only a SuperAdmin can manually delete the folder.

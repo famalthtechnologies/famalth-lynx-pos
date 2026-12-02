@@ -12,9 +12,13 @@ class ControlPlaneNotificationService {
     /**
      * Helper to format currency
      */
-    static formatCurrency(amount, symbol = '₹') {
-        const num = Number(amount) || 0;
-        return `${symbol}${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    static formatCurrency(amount, currency) {
+        const candidate = (currency || 'INR').trim().toUpperCase();
+        const code = /^[A-Z]{3}$/.test(candidate) ? candidate : 'INR';
+        return new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en-US', {
+            style: 'currency',
+            currency: code,
+        }).format(Number(amount) || 0);
     }
     /**
      * Helper to safely extract recipient email
@@ -306,15 +310,15 @@ class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Plan Subscription Amount:</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal, tenant.custom_metadata?.currency)}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount, tenant.custom_metadata?.currency)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
                   <td style="padding: 10px 0 4px 0; font-size: 14.5px; font-weight: 700; color: #0f172a;">Total Payable:</td>
-                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount)}</td>
+                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
                 </tr>
               </table>
             </div>
@@ -391,7 +395,7 @@ class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Renewal Amount:</td>
-                  <td style="padding: 6px 0; font-weight: 700; color: #047857;">${this.formatCurrency(totalAmount)}</td>
+                  <td style="padding: 6px 0; font-weight: 700; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
                 </tr>
               </table>
             </div>
@@ -520,15 +524,15 @@ class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Base Subscription Price:</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal, tenant.custom_metadata?.currency)}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount, tenant.custom_metadata?.currency)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
                   <td style="padding: 10px 0 4px 0; font-size: 14px; font-weight: 700; color: #0f172a;">Total Plan Amount:</td>
-                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount)}</td>
+                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
                 </tr>
               </table>
             </div>
@@ -563,8 +567,7 @@ class ControlPlaneNotificationService {
             const clientCode = tenant.client_code || '';
             const numDays = Number(extendDays) || 0;
             const meta = tenant.custom_metadata || {};
-            const currencySym = meta.currency === 'USD' ? '$' : meta.currency === 'EUR' ? '€' : meta.currency === 'GBP' ? '£' : '₹';
-            const formattedAmount = this.formatCurrency(amount, currencySym);
+            const formattedAmount = this.formatCurrency(amount, meta.currency);
             const newExpiryStr = new Date(targetValidTill).toLocaleDateString('en-GB', {
                 day: 'numeric',
                 month: 'short',

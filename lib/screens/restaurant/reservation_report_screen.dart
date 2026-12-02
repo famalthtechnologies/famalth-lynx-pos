@@ -34,6 +34,23 @@ class ReservationQuotationHelper {
     return cleanNoSep;
   }
 
+  static bool isCancelled(Map<String, dynamic> reservation) {
+    final status = reservation['status']?.toString().toLowerCase();
+    return status == 'cancelled' || status == 'rejected';
+  }
+
+  static double _amount(Map<String, dynamic> reservation, String field) =>
+      double.tryParse('${reservation[field]}') ?? 0;
+
+  static double refundedAdvance(Map<String, dynamic> reservation) =>
+      _amount(reservation, 'advance_refunded');
+
+  static double pendingAdvanceRefund(Map<String, dynamic> reservation) =>
+      _amount(reservation, 'advance_refund_pending');
+
+  static double balanceDue(Map<String, dynamic> reservation, double totalCost) =>
+      isCancelled(reservation) ? 0 : totalCost - _amount(reservation, 'advance_paid');
+
   static Future<Uint8List> buildQuotationPdf(Map<String, dynamic> r) async {
     final pdf = await PosInvoicePrinter.createDocument();
     final customer = (r['customer_name'] ?? 'Guest').toString();
@@ -46,7 +63,9 @@ class ReservationQuotationHelper {
     final bookingAmt = double.tryParse((r['booking_amount'] ?? 0).toString()) ?? 0;
     final advancePaid = double.tryParse((r['advance_paid'] ?? 0).toString()) ?? 0;
     final totalCost = double.tryParse((r['total_cost'] ?? (hallCharges + itemsTotal + bookingAmt)).toString()) ?? 0;
-    final balanceDue = totalCost - advancePaid;
+    final cancelled = isCancelled(r);
+    final refunded = refundedAdvance(r);
+    final refundPending = pendingAdvanceRefund(r);
     final rawTime = (r['reservation_time'] ?? '').toString();
     final dt = DateTime.tryParse(rawTime)?.toLocal();
     final dateFmt = dt != null ? DateFormat('dd MMM yyyy, hh:mm a').format(dt) : rawTime;
@@ -103,8 +122,8 @@ class ReservationQuotationHelper {
                   return [
                     (m['item_name'] ?? 'Item').toString(),
                     q.toStringAsFixed(q % 1 == 0 ? 0 : 1),
-                    rate.toStringAsFixed(2),
-                    amt.toStringAsFixed(2),
+                    PosInvoicePrinter.formatMoney(rate),
+                    PosInvoicePrinter.formatMoney(amt),
                   ];
                 }).toList(),
               ),
@@ -121,7 +140,11 @@ class ReservationQuotationHelper {
                   pw.Divider(),
                   _pdfRow('Estimated Total Cost', totalCost, bold: true),
                   _pdfRow('Advance Paid', advancePaid),
-                  _pdfRow('Balance Payable', balanceDue, bold: true),
+                  if (cancelled) ...[
+                    _pdfRow('Advance Refunded', refunded, bold: true),
+                    if (refundPending > 0) _pdfRow('Refund Pending', refundPending),
+                  ] else
+                    _pdfRow('Balance Payable', balanceDue(r, totalCost), bold: true),
                 ],
               ),
             ),
@@ -144,7 +167,7 @@ class ReservationQuotationHelper {
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
           pw.Text(label, style: style),
-          pw.Text('Rs. ${val.toStringAsFixed(2)}', style: style),
+          pw.Text(PosInvoicePrinter.formatMoney(val), style: style),
         ],
       ),
     );
@@ -171,7 +194,9 @@ class ReservationQuotationHelper {
     final itemsTotal = double.tryParse((r['items_total'] ?? 0).toString()) ?? 0;
     final totalCost = double.tryParse((r['total_cost'] ?? (hallCharges + itemsTotal)).toString()) ?? 0;
     final advancePaid = double.tryParse((r['advance_paid'] ?? 0).toString()) ?? 0;
-    final balanceDue = totalCost - advancePaid;
+    final cancelled = isCancelled(r);
+    final refunded = refundedAdvance(r);
+    final refundPending = pendingAdvanceRefund(r);
     final rawTime = (r['reservation_time'] ?? '').toString();
     final dt = DateTime.tryParse(rawTime)?.toLocal();
     final dateFmt = dt != null ? DateFormat('dd MMM yyyy, hh:mm a').format(dt) : rawTime;
@@ -242,8 +267,8 @@ class ReservationQuotationHelper {
                       padding: const EdgeInsets.symmetric(vertical: 3),
                       child: Row(
                         children: [
-                          Expanded(child: Text('${m['item_name'] ?? 'Item'} (${q.toStringAsFixed(q % 1 == 0 ? 0 : 1)} × ₹${rate.toStringAsFixed(2)})', style: const TextStyle(fontSize: 12.5))),
-                          Text('₹${amt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
+                          Expanded(child: Text('${m['item_name'] ?? 'Item'} (${q.toStringAsFixed(q % 1 == 0 ? 0 : 1)} × ${CurrencyService.format(rate)})', style: const TextStyle(fontSize: 12.5))),
+                          Text('${CurrencyService.format(amt)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
                         ],
                       ),
                     );
@@ -264,7 +289,12 @@ class ReservationQuotationHelper {
                       const Divider(height: 14),
                       _previewRow('Total Booking Cost', totalCost, bold: true, color: const Color(0xFF0B5CAD)),
                       _previewRow('Advance Paid', advancePaid, color: Colors.green.shade700),
-                      _previewRow('Balance Payable', balanceDue, bold: true, color: Colors.deepOrange),
+                      if (cancelled) ...[
+                        _previewRow('Advance Refunded', refunded, bold: true, color: Colors.green.shade700),
+                        if (refundPending > 0)
+                          _previewRow('Refund Pending', refundPending, color: Colors.deepOrange),
+                      ] else
+                        _previewRow('Balance Payable', balanceDue(r, totalCost), bold: true, color: Colors.deepOrange),
                     ],
                   ),
                 ),
@@ -301,7 +331,7 @@ class ReservationQuotationHelper {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: st),
-          Text('₹${val.toStringAsFixed(2)}', style: st),
+          Text('${CurrencyService.format(val)}', style: st),
         ],
       ),
     );
@@ -373,8 +403,13 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
     final rows = _filterReservations(ctrl.reservations);
 
     final totalPax = rows.fold<int>(0, (s, r) => s + (int.tryParse((r['guest_count'] ?? 0).toString()) ?? 0));
-    final totalCost = rows.fold<double>(0, (s, r) => s + (double.tryParse((r['total_cost'] ?? 0).toString()) ?? 0));
+    double cost(Map<String, dynamic> r) => double.tryParse('${r['total_cost']}') ?? 0;
+    final totalCost = rows.fold<double>(0, (sum, r) => sum + cost(r));
     final totalAdv = rows.fold<double>(0, (s, r) => s + (double.tryParse((r['advance_paid'] ?? 0).toString()) ?? 0));
+    final totalBalance = rows.fold<double>(0,
+        (sum, r) => sum + ReservationQuotationHelper.balanceDue(r, cost(r)));
+    final totalRefunded = rows.fold<double>(0,
+        (sum, r) => sum + ReservationQuotationHelper.refundedAdvance(r));
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
@@ -486,7 +521,9 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
               _kpi('Total Pax', '$totalPax', Colors.indigo),
               _kpi('Estimated Total', CurrencyService.format(totalCost), Colors.teal),
               _kpi('Advance Paid', CurrencyService.format(totalAdv), Colors.green),
-              _kpi('Balance Due', CurrencyService.format(totalCost - totalAdv), Colors.orange),
+              _kpi('Balance Due', CurrencyService.format(totalBalance), Colors.orange),
+              if (rows.any(ReservationQuotationHelper.isCancelled))
+                _kpi('Advance Refunded', CurrencyService.format(totalRefunded), Colors.green),
             ],
           ),
           const SizedBox(height: 12),
@@ -508,6 +545,7 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
                         DataColumn(label: Text('Items', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Total Cost', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Advance', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Advance Refunded', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Quotation', style: TextStyle(fontWeight: FontWeight.bold))),
                       ],
@@ -516,12 +554,14 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
                         final dtStr = dt != null ? DateFormat('dd-MMM-yyyy hh:mm a').format(dt) : '—';
                         final hall = double.tryParse((r['hall_charges'] ?? 0).toString()) ?? 0;
                         final itemsT = double.tryParse((r['items_total'] ?? 0).toString()) ?? 0;
-                        final tot = double.tryParse((r['total_cost'] ?? 0).toString()) ?? 0;
+                        final tot = cost(r);
                         final adv = double.tryParse((r['advance_paid'] ?? 0).toString()) ?? 0;
 
                         final st = (r['status'] ?? 'Pending').toString();
                         final stLower = st.toLowerCase();
-                        final isCancelled = stLower == 'cancelled' || stLower == 'rejected';
+                        final isCancelled = ReservationQuotationHelper.isCancelled(r);
+                        final refunded = ReservationQuotationHelper.refundedAdvance(r);
+                        final refundPending = ReservationQuotationHelper.pendingAdvanceRefund(r);
                         final isCompletedOrSeated = stLower == 'completed' || stLower == 'seated';
                         final isUpcoming = !isCancelled && !isCompletedOrSeated;
 
@@ -555,6 +595,20 @@ class _ReservationReportScreenState extends State<ReservationReportScreen> {
                           DataCell(Text(CurrencyService.format(itemsT))),
                           DataCell(Text(CurrencyService.format(tot), style: const TextStyle(fontWeight: FontWeight.bold))),
                           DataCell(Text(CurrencyService.format(adv), style: const TextStyle(color: Colors.green))),
+                          DataCell(
+                            isCancelled
+                                ? Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(CurrencyService.format(refunded)),
+                                      if (refundPending > 0)
+                                        Text('Pending ${CurrencyService.format(refundPending)}',
+                                            style: const TextStyle(fontSize: 11, color: Colors.deepOrange)),
+                                    ],
+                                  )
+                                : const Text('—'),
+                          ),
                           DataCell(
                             Column(
                               mainAxisAlignment: MainAxisAlignment.center,

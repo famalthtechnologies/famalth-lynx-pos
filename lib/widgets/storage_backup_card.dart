@@ -1,3 +1,4 @@
+import '../core/currency/currency_service.dart';
 import 'dart:async';
 import '../core/auth/control_plane_storage.dart';
 import '../screens/recovery/backup_service.dart';
@@ -601,7 +602,7 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
         'code': 'ADDON_25GB',
         'name': 'Famalth Lynx +25 GB',
         'storage': '+25 GB Storage',
-        'price': '₹99 / month',
+        'price': '${CurrencyService.format(99)} / month',
         'desc': 'Ideal for busy stores backing up 2+ years of sales & invoices',
         'color': const Color(0xFF0284C7),
       },
@@ -609,7 +610,7 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
         'code': 'ADDON_50GB',
         'name': 'Famalth Lynx +50 GB',
         'storage': '+50 GB Storage',
-        'price': '₹189 / month',
+        'price': '${CurrencyService.format(189)} / month',
         'desc': 'Popular for multi-terminal branches with extensive item photos & reports',
         'color': const Color(0xFF7C3AED),
       },
@@ -617,7 +618,7 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
         'code': 'ADDON_100GB',
         'name': 'Famalth Lynx +100 GB',
         'storage': '+100 GB Storage',
-        'price': '₹349 / month',
+        'price': '${CurrencyService.format(349)} / month',
         'desc': 'Enterprise capacity with high-frequency snapshots and audit trails',
         'color': const Color(0xFF059669),
       },
@@ -1682,7 +1683,7 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
                             children: [
                               Text('Monthly Add-on Revenue', style: TextStyle(fontSize: 11, color: Colors.grey.shade500, fontWeight: FontWeight.w600)),
                               const SizedBox(height: 4),
-                              Text('₹${_adminOverview!['monthlyRecurringRevenue'] ?? 0} / mo', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
+                              Text('${CurrencyService.format(_adminOverview!['monthlyRecurringRevenue'])} / mo', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
                               Text('Active Recurring Plans', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500)),
                             ],
                           ),

@@ -1,10 +1,10 @@
-# 🪟 Node.js Backend to Windows EXE Compilation & Packaging Guide
+# Node.js Backend to Windows EXE Compilation & Packaging Guide
 
 This technical guide details the complete procedure for packaging the Node.js Express backend into a standalone Windows executable (`server.exe`). This obscures the source code, prevents end-user modification, and allows the POS system to run offline on local Windows hardware.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Why Compile to a Windows EXE?](#1-why-compile-to-a-windows-exe)
 2. [Project Structure Overview](#2-project-structure-overview)
 3. [Installing Compilation Tools (`pkg`)](#3-installing-compilation-tools-pkg)
@@ -29,12 +29,12 @@ Packaging the Node.js backend into a native Windows executable (`.exe`) ensures:
 
 ```text
 pms_backend/
-├── controllers/       # Business logic controllers
-├── routes/            # Express route groups
-├── models/            # Sequelize database models
-├── services/          # Tax, print, and AI service helpers
-├── server.js          # Main HTTP server entrypoint
-├── package.json       # Dependencies & pkg asset declarations
+├── controllers/ # Business logic controllers
+├── routes/ # Express route groups
+├── models/ # Sequelize database models
+├── services/ # Tax, print, and AI service helpers
+├── server.js # Main HTTP server entrypoint
+├── package.json # Dependencies & pkg asset declarations
 └── node_modules/      # Installed vendor libraries
 ```
 
@@ -146,9 +146,9 @@ This produces `server.exe` ready for Windows execution.
 ### Production Directory Layout:
 ```text
 FamalthLynx/
-├── FamalthLynx.exe         # Flutter Windows desktop UI
-├── server.exe              # Compiled Node.js backend
-├── server_config.json      # Local API connection config
+├── FamalthLynx.exe # Flutter Windows desktop UI
+├── server.exe # Compiled Node.js backend
+├── server_config.json # Local API connection config
 └── start.bat               # Automated startup script
 ```
 

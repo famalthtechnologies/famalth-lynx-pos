@@ -390,6 +390,10 @@ export const pushQrToUsbMobile = async (req: Request, res: Response) => {
             ? await (req as any).propertyDb.models.property_info.findOne({ where: { outlet_id } }).catch(() => null)
             : null;
 
+        if ((settings?.base_currency_code || propInfo?.currency_code || 'INR').toUpperCase() !== 'INR') {
+            return res.status(400).json({ success: false, message: 'UPI payments require an INR outlet.' });
+        }
+
         const custom = safeParseJson(settings?.custom_settings);
         const gateways = safeParseJson(custom.payment_gateways);
         const upi = safeParseJson(gateways.upi);

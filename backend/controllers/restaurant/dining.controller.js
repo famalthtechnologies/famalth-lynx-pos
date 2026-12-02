@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.diningAiAssistant = exports.bookTablePublic = exports.payCustomerDiningBill = exports.getPublicDiningTables = exports.resolveWaiterCall = exports.getActiveWaiterCalls = exports.callTableWaiter = exports.placeCustomerDiningOrder = exports.registerCustomerDiningProfile = exports.verifyCustomerDiningOtp = exports.requestCustomerDiningOtp = exports.getTableDiningInfo = exports.diningWaiterCalls = void 0;
+const currency_1 = require("../../utils/currency");
 const sequelize_1 = require("sequelize");
 const { sendOtpEmail } = require('../../modules/emailService');
 const numberingHelper = require('../inventory/numberingSettingsV2.controller');
@@ -70,47 +71,23 @@ const getTableDiningInfo = async (req, res) => {
             branding = await req.propertyDb.models.app_branding.findOne({ where: { outlet_id } });
         }
         let allowNegativeStock = false;
-        let baseCurrencySymbol = '₹';
-        let baseCurrencyCode = 'INR';
+        let currency = (0, currency_1.currencyFromSettings)({
+            base_currency_symbol: propInfo?.currency_symbol,
+            base_currency_code: propInfo?.currency_code
+        });
         let billingTaxMode = 'GST';
         let enablePaymentGateway = false;
         let paymentGatewayProvider = 'SANDBOX';
         let merchantUpiId = '';
-        if (propInfo && propInfo.currency_symbol) {
-            baseCurrencySymbol = propInfo.currency_symbol;
-        }
-        if (propInfo && propInfo.currency_code) {
-            baseCurrencyCode = propInfo.currency_code;
-        }
         if (req.propertyDb && req.propertyDb.models.system_settings) {
             let sysSettings = null;
             if (outlet_id) {
                 sysSettings = await req.propertyDb.models.system_settings.findOne({ where: { outlet_id } });
             }
-            if (!sysSettings) {
-                sysSettings = await req.propertyDb.models.system_settings.findOne({ order: [['id', 'ASC']] });
-            }
             if (sysSettings) {
                 if (sysSettings.allow_negative_stock)
                     allowNegativeStock = true;
-                const isKenya = String(sysSettings.billing_country || '').trim().toLowerCase() === 'kenya';
-                let rawSym = (sysSettings.base_currency_symbol || '').trim();
-                let rawCode = (sysSettings.base_currency_code || '').trim();
-                // If KSh was assigned by migration default and country is not Kenya, discard it
-                if (rawSym === 'KSh' && !isKenya) {
-                    rawSym = '';
-                    rawCode = '';
-                }
-                if (rawSym) {
-                    baseCurrencySymbol = rawSym;
-                }
-                else if (String(sysSettings.billing_country || '').toLowerCase() === 'india') {
-                    baseCurrencySymbol = '₹';
-                    baseCurrencyCode = 'INR';
-                }
-                if (rawCode) {
-                    baseCurrencyCode = rawCode;
-                }
+                currency = (0, currency_1.currencyFromSettings)(sysSettings);
                 if (sysSettings.billing_tax_mode)
                     billingTaxMode = sysSettings.billing_tax_mode;
                 enablePaymentGateway = sysSettings.enable_payment_gateway === true || sysSettings.enable_payment_gateway === 1 || String(sysSettings.enable_payment_gateway) === 'true';
@@ -561,9 +538,11 @@ const getTableDiningInfo = async (req, res) => {
                     property_name: propInfo ? propInfo.property_name : (outlet ? outlet.outlet_name : 'Restaurant'),
                     address: propInfo ? (propInfo.address_line1 || '') + (propInfo.city ? ', ' + propInfo.city : '') : '',
                     phone: propInfo ? (propInfo.contact_number || propInfo.mobile || '') : '',
-                    currency: baseCurrencySymbol,
-                    currency_symbol: baseCurrencySymbol,
-                    currency_code: baseCurrencyCode,
+                    currency: currency.symbol,
+                    currency_symbol: currency.symbol,
+                    currency_code: currency.code,
+                    currency_symbol_position: currency.position,
+                    currency_decimals: currency.decimals,
                     tax_mode: billingTaxMode,
                     logo_url: branding ? (branding.logo_path || branding.home_bg_image_path || '') : '',
                     wifi_ssid: propInfo?.wifi_ssid || '',
@@ -1382,6 +1361,7 @@ const diningAiAssistant = async (req, res) => {
                 outlet_id = Number(tb.outlet_id);
         }
         // Load outlet AI config from outlet_settings (fallback to env GEMINI_API_KEY)
+        const currency = await (0, currency_1.loadCurrency)(propertyDb, outlet_id);
         let apiKey = (process.env.GEMINI_API_KEY || '').trim();
         let modelName = 'gemini-2.5-flash';
         let baseUrl = 'https://generativelanguage.googleapis.com';
@@ -1423,7 +1403,7 @@ const diningAiAssistant = async (req, res) => {
             catch (_) { }
         }
         const menuContext = menuRows
-            .map((m) => `ID:${m.id} | ${m.item_name} | ₹${Number(m.price || 0).toFixed(2)}${m.category ? ` | ${m.category}` : ''}`)
+            .map((m) => `ID:${m.id} | ${m.item_name} | ${currency.format(Number(m.price || 0))}${m.category ? ` | ${m.category}` : ''}`)
             .join('\n');
         const favContext = favoriteDishes.length > 0
             ? favoriteDishes.map((f) => `${f.item_name} (ordered ${f.order_count}x)`).join(', ')

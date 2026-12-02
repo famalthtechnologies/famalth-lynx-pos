@@ -59,6 +59,47 @@ export const createDispatch = async (req: Request, res: Response) => {
             notes: notes || ''
         }, { bypassOutletFilter: true });
 
+        // Validate stock availability when allow_negative_stock is disabled
+        const sourceSettings = models.system_settings
+            ? await models.system_settings.findOne({
+                where: { outlet_id: source_outlet_id },
+                bypassOutletFilter: true
+            }).catch(() => null)
+            : null;
+        const allowNegStock = Boolean(sourceSettings?.allow_negative_stock);
+
+        if (!allowNegStock && models.stock_ledger) {
+            const requestedByCode = new Map<string, number>();
+            for (const it of items) {
+                const code = String(it.item_code || '').trim();
+                const q = parseFloat(it.transfer_qty) || 0;
+                if (code) requestedByCode.set(code, (requestedByCode.get(code) || 0) + q);
+            }
+            for (const [code, reqQty] of requestedByCode.entries()) {
+                const lastLedger = await models.stock_ledger.findOne({
+                    where: { outlet_id: source_outlet_id, item_code: code },
+                    order: [['id', 'DESC']],
+                    bypassOutletFilter: true
+                });
+                let avail = lastLedger && lastLedger.balance !== null ? parseFloat(lastLedger.balance || 0) : NaN;
+                if (isNaN(avail) && models.item_master) {
+                    const im = await models.item_master.findOne({
+                        where: { outlet_id: source_outlet_id, item_code: code },
+                        attributes: ['opening_balance'],
+                        bypassOutletFilter: true
+                    });
+                    avail = im?.opening_balance ? parseFloat(im.opening_balance) : 0;
+                }
+                if (isNaN(avail)) avail = 0;
+                if (avail - reqQty < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Insufficient stock for item ${code}. Available: ${avail}, Requested: ${reqQty}. Negative stock is disabled.`
+                    });
+                }
+            }
+        }
+
         // Create Items & Debit Stock Ledger for Source Outlet
         for (const item of items) {
             const qty = parseFloat(item.transfer_qty) || 0;

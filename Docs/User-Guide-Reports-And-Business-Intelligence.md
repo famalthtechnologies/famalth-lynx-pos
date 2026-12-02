@@ -1,10 +1,10 @@
-# 📊 Reports, Analytics & Business Intelligence User Guide
+# Reports, Analytics & Business Intelligence User Guide
 
 This user guide is written for **store owners, general managers, accountants, cashier supervisors, and auditors**. Learn how to generate, analyze, filter, and export all 26+ built-in financial, inventory, tax, cashier audit, and marketing reports step-by-step without technical complexity!
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of the Reports Suite](#1-overview-of-the-reports-suite)
 2. [Sales, Revenue & Payment Reports](#2-sales-revenue--payment-reports)
    - [Retail Sales & Tax Split Report](#retail-sales--tax-split-report)
@@ -34,16 +34,16 @@ This user guide is written for **store owners, general managers, accountants, ca
 
 ## 1. Overview of the Reports Suite
 
-Access all analytical tools from the left sidebar under **Reports** and **Stock View**:
+Access all analytical tools from the left sidebar under **Reports**and **Stock View**:
 
 ```text
 Reports Hub
-├── 📈 Sales & Payments (Sales Report, Payment Analysis, Credit Analysis)
-├── 📦 Stock & Audits (Stock Balance, Stock Ledger, Damage Summary, Transfers)
-├── 🌙 Day End Operations (Cashier Handover, Day Closing, Night Audit)
-├── 🏷️ Marketing & Schemes (Brand Analysis, Scheme Report, Loyalty Report)
-├── 🚚 Procurement & Vendors (Purchase Report, Supplier Payments, Return Reports)
-└── 👥 Staff & Commissions (Commission Report, Operations Intelligence)
+├── Sales & Payments (Sales Report, Payment Analysis, Credit Analysis)
+├── Stock & Audits (Stock Balance, Stock Ledger, Damage Summary, Transfers)
+├── Day End Operations (Cashier Handover, Day Closing, Night Audit)
+├── Marketing & Schemes (Brand Analysis, Scheme Report, Loyalty Report)
+├── Procurement & Vendors (Purchase Report, Supplier Payments, Return Reports)
+└──  Staff & Commissions (Commission Report, Operations Intelligence)
 ```
 
 ---
@@ -82,12 +82,12 @@ Reports Hub
 
 ### Stock Transfer Progress Dashboard
 - **Screen**: `Reports > Transfer Progress Dashboard`
-- Track goods in transit between your Central Warehouse and Retail Branch Outlets with live status indicators (Requested ➔ Dispatched ➔ In Transit ➔ Received).
+- Track goods in transit between your Central Warehouse and Retail Branch Outlets with live status indicators (Requested -> Dispatched -> In Transit -> Received).
 
 ### Monthly Stock Closing Snapshot Report
 - **Screen**: `Reports > Monthly Stock Closing Report`
 - Automated month-end inventory archive (`monthlyStockClosingJob.ts`) capturing exact Opening Stock, Monthly Inward (Purchases), Monthly Outward (Sales & Damages), and Closing Stock quantities & valuation for every item.
-- Includes a **"Run Closing Now"** button for administrators to generate or refresh an on-demand month-end snapshot for audit and ITR tax valuation.
+- Includes a **"Run Closing Now"**button for administrators to generate or refresh an on-demand month-end snapshot for audit and ITR tax valuation.
 
 ---
 
@@ -136,9 +136,9 @@ Reports Hub
 ## 8. Exporting to PDF, Excel & Direct WhatsApp Sharing
 
 - Every report screen features **1-Click Export buttons**:
-  - 📄 **Export PDF**: Generates certified vector PDF reports with your store logo and header.
-  - 📊 **Export Excel / CSV**: Exports clean tabular data for external accountant auditing in Microsoft Excel or Google Sheets.
-  - 📱 **Send to WhatsApp**: Directly message the daily sales summary to the business owner's mobile phone!
+  - **Export PDF**: Generates certified vector PDF reports with your store logo and header.
+  - **Export Excel / CSV**: Exports clean tabular data for external accountant auditing in Microsoft Excel or Google Sheets.
+  - **Send to WhatsApp**: Directly message the daily sales summary to the business owner's mobile phone!
 
 ---
 

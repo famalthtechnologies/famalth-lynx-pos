@@ -4,7 +4,7 @@ This guide covers the technical architecture, data schemas, REST APIs, and state
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & System Flow](#1-architecture--system-flow)
 2. [Data Models & Schema Enhancements (Seat, Client Tag, Sub-Table)](#2-data-models--schema-enhancements-seat-client-tag-sub-table)
 3. [Dining REST API Reference](#3-dining-rest-api-reference)
@@ -188,7 +188,7 @@ Content-Type: application/json
 POST /api/public/dining/book-table
 Content-Type: application/json
 ```
-Allows guests to book a dining table slot online; feeds the **Today Bookings**, **Upcoming Bookings**, and **Today Reserved Tables** banner on the Restaurant Dashboard.
+Allows guests to book a dining table slot online; feeds the **Today Bookings**, **Upcoming Bookings**, and **Today Reserved Tables**banner on the Restaurant Dashboard.
 
 ### 5. Dining AI Chat & Voice Waiter Assistant
 ```http

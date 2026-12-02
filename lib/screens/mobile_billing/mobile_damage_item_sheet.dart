@@ -725,7 +725,7 @@ class _MobileDamageItemSheetState extends State<MobileDamageItemSheet> {
                             controller: _rateCtrl,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
-                              labelText: 'Loss Cost Rate (₹)',
+                              labelText: 'Loss Cost Rate (${CurrencyService.code})',
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: borderSubtle)),

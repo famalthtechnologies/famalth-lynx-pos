@@ -4,7 +4,7 @@ This guide explains how to add domestic and international vendors, record initia
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Adding Vendors (Domestic & International)](#1-adding-vendors-domestic--international)
 2. [Entering Vendor Opening Balances](#2-entering-vendor-opening-balances)
 3. [Tax-Inclusive Purchase Orders & Whole Number Rounding](#3-tax-inclusive-purchase-orders--whole-number-rounding)
@@ -15,7 +15,7 @@ This guide explains how to add domestic and international vendors, record initia
 
 ## 1. Adding Vendors (Domestic & International)
 
-1. Navigate to **Purchases** $\rightarrow$ **Supplier Master** (or **Vendors**).
+1. Navigate to **Purchases**$\rightarrow$ **Supplier Master** (or **Vendors**).
 2. Click **+ Add Vendor**.
 3. Fill in the required details:
    - **Company / Vendor Name**: (e.g. *Metro Food Supplies Ltd*).
@@ -30,22 +30,22 @@ This guide explains how to add domestic and international vendors, record initia
 
 When migrating to Famalth Lynx with existing supplier debt:
 
-1. In the **Add / Edit Vendor** form, locate **Opening Balance**.
+1. In the **Add / Edit Vendor**form, locate **Opening Balance**.
 2. Enter the outstanding amount you owe the vendor (e.g., `₹45,000` or `$1,200.00`).
 3. Select the balance date.
 4. Click **Save Vendor**.
 
 ### What happens in the background:
-- An opening payable balance is created in the **Chart of Accounts (COA)** under Accounts Payable.
+- An opening payable balance is created in the **Chart of Accounts (COA)**under Accounts Payable.
 - An opening bill (`OPN-...`) is automatically generated so you can make payments against it directly.
 
 ---
 
 ## 3. Tax-Inclusive Purchase Orders & Whole Number Rounding
 
-When entering purchase orders or Goods Receiving Notes (GRN) with **VAT / Tax Inclusive** pricing:
+When entering purchase orders or Goods Receiving Notes (GRN) with **VAT / Tax Inclusive**pricing:
 - The system automatically calculates gross amounts and taxes.
-- The **Net Payable Amount** is rounded to the nearest integer without fractional cents/paise (e.g., ₹1,450.48 $\rightarrow$ **₹1,450**; $520.80 $\rightarrow$ **$521**).
+- The **Net Payable Amount**is rounded to the nearest integer without fractional cents/paise (e.g., ₹1,450.48 $\rightarrow$ **₹1,450**; $520.80 $\rightarrow$ **$521**).
 - Prevents rounding mismatch disputes on vendor commercial invoices.
 
 ---
@@ -54,8 +54,8 @@ When entering purchase orders or Goods Receiving Notes (GRN) with **VAT / Tax In
 
 To ensure every supplier payment is credited to the correct bank or cash account:
 
-1. Go to **Settings** $\rightarrow$ **Payment Methods**.
-2. Click **Add Payment Method** or **Edit** an existing one (e.g. *HDFC Current Account*, *Chase Bank*, *Petty Cash Safe*).
+1. Go to **Settings**$\rightarrow$ **Payment Methods**.
+2. Click **Add Payment Method**or **Edit**an existing one (e.g. *HDFC Current Account*, *Chase Bank*, *Petty Cash Safe*).
 3. Under **Linked COA Account**, select the corresponding balance sheet asset account:
    - *1010 - Main Cash on Hand*
    - *1020 - Primary Commercial Bank A/c*
@@ -66,8 +66,8 @@ To ensure every supplier payment is credited to the correct bank or cash account
 
 ## 5. Paying Suppliers with Custom Payment Modes
 
-1. Open **Purchases** $\rightarrow$ **Supplier Payments**.
+1. Open **Purchases**$\rightarrow$ **Supplier Payments**.
 2. Select the vendor and pending bill.
-3. In the **Payment Method** dropdown, all your customized payment channels (Bank Transfer, Company Cheque, M-Pesa, Corporate Card) are available.
+3. In the **Payment Method**dropdown, all your customized payment channels (Bank Transfer, Company Cheque, M-Pesa, Corporate Card) are available.
 4. Enter the paid amount and reference number.
 5. Click **Record Payment**. The vendor sub-ledger and your bank ledger are updated in real time.

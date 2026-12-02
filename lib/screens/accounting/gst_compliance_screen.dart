@@ -618,7 +618,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           b2b.isEmpty
               ? _buildEmptyPlaceholder('No registered B2B sales with GSTIN found in this period.')
               : _buildTable(
-                  headers: ['Invoice No', 'Date', 'Customer GSTIN', 'Customer Name', 'Taxable (₹)', 'CGST', 'SGST', 'IGST', 'Total (₹)'],
+                  headers: ['Invoice No', 'Date', 'Customer GSTIN', 'Customer Name', 'Taxable (${CurrencyService.code})', 'CGST', 'SGST', 'IGST', 'Total (${CurrencyService.code})'],
                   rows: b2b.map((inv) => [
                     inv['invoice_no']?.toString() ?? '',
                     inv['invoice_date']?.toString() ?? '',
@@ -640,7 +640,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           b2cs.isEmpty
               ? _buildEmptyPlaceholder('No retail B2CS transactions in this period.')
               : _buildTable(
-                  headers: ['Tax Rate', 'Supply Type', 'Invoices Count', 'Taxable Value (₹)', 'CGST (₹)', 'SGST (₹)', 'IGST (₹)'],
+                  headers: ['Tax Rate', 'Supply Type', 'Invoices Count', 'Taxable Value (${CurrencyService.code})', 'CGST (${CurrencyService.code})', 'SGST (${CurrencyService.code})', 'IGST (${CurrencyService.code})'],
                   rows: b2cs.map((item) => [
                     '${item['tax_rate']}%',
                     item['supply_type']?.toString() ?? 'INTRA',
@@ -660,7 +660,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           hsn.isEmpty
               ? _buildEmptyPlaceholder('No HSN mapped items found.')
               : _buildTable(
-                  headers: ['HSN Code', 'Description', 'UQC', 'Total Qty', 'Total Value (₹)', 'Taxable (₹)', 'Rate'],
+                  headers: ['HSN Code', 'Description', 'UQC', 'Total Qty', 'Total Value (${CurrencyService.code})', 'Taxable (${CurrencyService.code})', 'Rate'],
                   rows: hsn.map((item) => [
                     item['hsn_code']?.toString() ?? '',
                     item['description']?.toString() ?? '',
@@ -709,7 +709,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           _buildSectionHeader('3.1 Details of Outward Supplies and inward supplies liable to reverse charge'),
           const SizedBox(height: 10),
           _buildTable(
-            headers: ['Nature of Supplies', 'Total Taxable (₹)', 'Integrated Tax (₹)', 'Central Tax (₹)', 'State/UT Tax (₹)'],
+            headers: ['Nature of Supplies', 'Total Taxable (${CurrencyService.code})', 'Integrated Tax (${CurrencyService.code})', 'Central Tax (${CurrencyService.code})', 'State/UT Tax (${CurrencyService.code})'],
             rows: [
               [
                 '(a) Outward taxable supplies',
@@ -726,7 +726,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           _buildSectionHeader('4.0 Eligible Input Tax Credit (ITC) from Inward Purchases'),
           const SizedBox(height: 10),
           _buildTable(
-            headers: ['Details', 'Integrated Tax (₹)', 'Central Tax (₹)', 'State/UT Tax (₹)'],
+            headers: ['Details', 'Integrated Tax (${CurrencyService.code})', 'Central Tax (${CurrencyService.code})', 'State/UT Tax (${CurrencyService.code})'],
             rows: [
               [
                 '(A) (5) All other ITC (Inward purchases from registered suppliers)',
@@ -799,7 +799,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           records.isEmpty
               ? _buildEmptyPlaceholder('No inward purchase bills recorded for this period.')
               : _buildTable(
-                  headers: ['PO / Invoice No', 'Date', 'Supplier Name', 'Supplier GSTIN', 'Bill Value (₹)', 'Taxable (₹)', 'ITC CGST', 'ITC SGST', '2B Status'],
+                  headers: ['PO / Invoice No', 'Date', 'Supplier Name', 'Supplier GSTIN', 'Bill Value (${CurrencyService.code})', 'Taxable (${CurrencyService.code})', 'ITC CGST', 'ITC SGST', '2B Status'],
                   rows: records.map((r) => [
                     r['invoice_no']?.toString() ?? '',
                     r['invoice_date']?.toString() ?? '',

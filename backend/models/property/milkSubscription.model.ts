@@ -31,6 +31,11 @@ module.exports = (sequelize, DataTypes) => {
             allowNull: false,
             defaultValue: 'DAILY_QTY'
         },
+        source_module: {
+            type: DataTypes.STRING(20),
+            allowNull: false,
+            defaultValue: 'RETAIL'
+        },
         total_allowed_services: {
             type: DataTypes.INTEGER,
             allowNull: false,

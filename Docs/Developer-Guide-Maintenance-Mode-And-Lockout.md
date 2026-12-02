@@ -4,7 +4,7 @@ This document provides deep technical details on the **Maintenance Middleware En
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture Overview & Interception Pipeline](#1-architecture-overview--interception-pipeline)
 2. [Maintenance Middleware Implementation (`maintenance.middleware.ts`)](#2-maintenance-middleware-implementation-maintenancemiddlewarets)
 3. [Whitelist Exemption Matrix & Role Bypass Rules](#3-whitelist-exemption-matrix--role-bypass-rules)
@@ -20,13 +20,13 @@ This document provides deep technical details on the **Maintenance Middleware En
 ```mermaid
 flowchart TD
     Req["Incoming HTTP Request"] --> M["maintenanceMiddleware (Express)"]
-    
+
     M -->|"Path in Whitelist\n(/control-plane, /health, /api/system/maintenance)"| Pass["next() ──> Route Handler"]
     M -->|"Role in Whitelist\n(SUPER_ADMIN, DEVELOPER, OWNER)"| Pass
     M -->|"Header x-control-plane: true"| Pass
-    
+
     M -->|"Maintenance Active & Not Whitelisted"| Err["HTTP 503 Service Unavailable\n{ success: false, maintenance: true, title, message, remainingMinutes }"]
-    
+
     Err --> Flutter["Flutter ApiClient Interceptor"]
     Flutter --> Dialog["Non-Dismissible Maintenance Lockout Dialog\n(WillPopScope = false, modal barrier, timer)"]
 ```
@@ -61,7 +61,7 @@ export function maintenanceMiddleware(req: Request, res: Response, next: NextFun
   const user = (req as any).user;
   const role = String(user?.role || '').toUpperCase();
   const allowedBypassRoles = [
-    'SUPER_ADMIN', 'ENTERPRISE_ADMIN', 'OWNER', 
+    'SUPER_ADMIN', 'ENTERPRISE_ADMIN', 'OWNER',
     'DEVELOPER', 'RESELLER_ADMIN', 'RESELLER', 'SUPPORT_AGENT', 'RM'
   ];
 
@@ -105,12 +105,12 @@ export function maintenanceMiddleware(req: Request, res: Response, next: NextFun
 
 | Request Type / Role | Access Status During Maintenance | Reason |
 | :--- | :--- | :--- |
-| **Store Cashier / POS Billing** | 🔴 **BLOCKED (503 Lockout)** | Prevents writing sales to database while schema or sync is executing. |
-| **Floor Captain / Waiter KOT** | 🔴 **BLOCKED (503 Lockout)** | Prevents creating new kitchen orders during migration. |
-| **Customer QR Self-Ordering** | 🔴 **BLOCKED (503 Notice)** | Displays maintenance message on mobile browser. |
-| **Control Plane Staff / SuperAdmin** | 🟢 **ALLOWED (Bypass)** | Needed to execute migrations, inspect logs, and manage tenants. |
-| **Health Checks (`/health`)** | 🟢 **ALLOWED (Bypass)** | Load balancers (Render, AWS, Nginx) do not kill backend containers. |
-| **Static Assets (`/canvaskit`, `/assets`)** | 🟢 **ALLOWED (Bypass)** | Browser clients must load UI assets for modal display. |
+| **Store Cashier / POS Billing**| **BLOCKED (503 Lockout)**| Prevents writing sales to database while schema or sync is executing. |
+| **Floor Captain / Waiter KOT**| **BLOCKED (503 Lockout)**| Prevents creating new kitchen orders during migration. |
+| **Customer QR Self-Ordering**| **BLOCKED (503 Notice)**| Displays maintenance message on mobile browser. |
+| **Control Plane Staff / SuperAdmin**| **ALLOWED (Bypass)**| Needed to execute migrations, inspect logs, and manage tenants. |
+| **Health Checks (`/health`)**| **ALLOWED (Bypass)**| Load balancers (Render, AWS, Nginx) do not kill backend containers. |
+| **Static Assets (`/canvaskit`, `/assets`)**| **ALLOWED (Bypass)**| Browser clients must load UI assets for modal display. |
 
 ---
 

@@ -1,22 +1,22 @@
-# 🔌 Developer Guide: Plugins, Workflows & Automation Architecture
+# Developer Guide: Plugins, Workflows & Automation Architecture
 
 This technical document details the plugin sandboxing framework, event-driven workflow automation engine, WhatsApp BullMQ queue worker, and developer ecosystem API key architecture.
 
 ---
 
-## 🏗️ System Architecture Overview
+## System Architecture Overview
 
 ```text
 Extensibility & Automation Layer
-├── 🧩 Plugin Marketplace & Sandboxed Execution Engine (`/api/v1/plugins`)
-├── ⚡ Event-Driven Workflow Automation Engine (`/api/v1/workflows`)
-├── 📱 WhatsApp Cloud API & Async BullMQ Queue (`/api/whatsapp`)
-└── 🔑 Developer API Token & Outbound Webhook Subsystem (`/api/v1/developer`)
+├── Plugin Marketplace & Sandboxed Execution Engine (`/api/v1/plugins`)
+├── Event-Driven Workflow Automation Engine (`/api/v1/workflows`)
+├── WhatsApp Cloud API & Async BullMQ Queue (`/api/whatsapp`)
+└──  Developer API Token & Outbound Webhook Subsystem (`/api/v1/developer`)
 ```
 
 ---
 
-## 🧩 Plugin Marketplace & Sandbox Lifecycle
+## Plugin Marketplace & Sandbox Lifecycle
 
 The plugin subsystem (`backend/services/plugin_manager.service.ts`) enables third-party developers to extend the POS with custom integrations (payment gateways, accounting exports, loyalty providers):
 
@@ -40,9 +40,9 @@ The plugin subsystem (`backend/services/plugin_manager.service.ts`) enables thir
 
 ---
 
-## ⚡ Event-Driven Workflow Automation Engine
+## Event-Driven Workflow Automation Engine
 
-The workflow engine executes user-defined **Trigger ➔ Condition ➔ Action** rules:
+The workflow engine executes user-defined **Trigger -> Condition -> Action**rules:
 
 ```mermaid
 flowchart LR
@@ -62,7 +62,7 @@ flowchart LR
 
 ---
 
-## 📱 WhatsApp Cloud API & Async BullMQ Queue
+## WhatsApp Cloud API & Async BullMQ Queue
 
 Transactional messages (e-invoices, POs, OTPs, promotional campaigns) are dispatched asynchronously to guarantee sub-millisecond POS checkout without waiting for HTTP network calls:
 
@@ -73,11 +73,11 @@ sequenceDiagram
     participant Redis as BullMQ Redis Queue
     participant Worker as Background Queue Worker
     participant Meta as Meta WhatsApp Cloud API
-    
+
     POS->>API: Sale Done -> Send E-Receipt to Customer
     API->>Redis: Enqueue Job SEND_WHATSAPP_INVOICE (Priority: HIGH)
     API-->>POS: HTTP 200 OK (Job Enqueued, Checkout completes instantly)
-    
+
     loop Worker Loop
         Redis->>Worker: Dequeue Job
         Worker->>Meta: POST https://graph.facebook.com/v18.0/...
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ---
 
-## 🔑 Developer Ecosystem: API Keys & Webhooks
+## Developer Ecosystem: API Keys & Webhooks
 
 External systems (custom eCommerce websites, ERPs, mobile apps) can integrate using scoped Developer API Keys:
 
@@ -109,7 +109,7 @@ Receiving servers can verify this signature to guarantee authenticity.
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 - `GET /api/v1/plugins/marketplace` - Fetch available plugin directory.
 - `POST /api/v1/plugins/install` - Download and register plugin sandbox.

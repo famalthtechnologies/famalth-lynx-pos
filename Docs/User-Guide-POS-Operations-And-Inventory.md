@@ -1,10 +1,10 @@
-# 🛒 POS Operations, Barcode Labeling & Inventory User Guide
+# POS Operations, Barcode Labeling & Inventory User Guide
 
 This user guide is written for **cashiers, store supervisors, purchase officers, and warehouse inventory staff**. Learn how to bill customers lightning-fast, design and print custom barcode price stickers, create purchase orders, receive vendor stock (GRN), transfer stock between branches, write off damaged goods, and process vendor returns.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Enterprise POS & Fast Counter Billing](#1-enterprise-pos--fast-counter-billing)
 2. [Custom Barcode Designer & Label Sticker Printing](#2-custom-barcode-designer--label-sticker-printing)
 3. [Purchase Orders (PO) to Suppliers](#3-purchase-orders-po-to-suppliers)
@@ -18,18 +18,18 @@ This user guide is written for **cashiers, store supervisors, purchase officers,
 
 ## 1. Enterprise POS & Fast Counter Billing
 
-The **Enterprise POS** screen is optimized for high-speed scanning and checkout:
+The **Enterprise POS**screen is optimized for high-speed scanning and checkout:
 
 ```text
 Operations
-├── 💻 Enterprise POS Billing Screen
-├── 🏷️ Item Barcode Manager & Label Designer
-├── 📝 Purchase Order (PO)
-├── 📦 Goods Receiving (GRN)
-├── 🚚 Stock Transfer & Dispatch
-├── 📥 Stock Receive & Approval Center
-├── ⚠️ Damage Items Entry
-└── 🔄 Supplier Return & Refund
+├── Enterprise POS Billing Screen
+├── Item Barcode Manager & Label Designer
+├── Purchase Order (PO)
+├── Goods Receiving (GRN)
+├── Stock Transfer & Dispatch
+├── Stock Receive & Approval Center
+├── Damage Items Entry
+└──  Supplier Return & Refund
 ```
 
 ### Step-by-Step Counter Checkout Workflow:
@@ -80,10 +80,10 @@ Order fresh inventory from wholesale vendors before stock runs dry:
 3. Choose the target **Store / Warehouse Location**.
 4. **Add Items**:
    - Manually search and select items.
-   - Or click **Auto-suggest Low Stock** to automatically load all items that have fallen below their reorder threshold.
+   - Or click **Auto-suggest Low Stock**to automatically load all items that have fallen below their reorder threshold.
 5. Review quantities, vendor unit cost, tax rates, and delivery due date.
 6. Click **Save & Submit PO**.
-7. Click **Export PDF / Send to Supplier** to email or WhatsApp the purchase order directly.
+7. Click **Export PDF / Send to Supplier**to email or WhatsApp the purchase order directly.
 
 ---
 
@@ -92,12 +92,12 @@ Order fresh inventory from wholesale vendors before stock runs dry:
 When physical delivery boxes arrive at your warehouse:
 
 1. Go to **Operations > Receive from Vendor (GRN)**.
-2. Select the vendor and link the original **Purchase Order (PO)** number.
+2. Select the vendor and link the original **Purchase Order (PO)**number.
 3. Verify received physical quantities against the vendor's delivery invoice:
    - Enter **Received Qty**.
    - If any boxes arrived damaged, enter **Rejected Qty**.
-   - Enter **Batch Number** and **Expiry Date** (for food, pharma, or cosmetics).
-   - Enter any **Freight / Shipping Charges** to calculate accurate landed cost.
+   - Enter **Batch Number**and **Expiry Date** (for food, pharma, or cosmetics).
+   - Enter any **Freight / Shipping Charges**to calculate accurate landed cost.
 4. Click **Complete Goods Inward (GRN)**.
 5. System stock balances increase immediately across all sales terminals!
 
@@ -158,8 +158,8 @@ Return defective goods back to the vendor for a credit note or cash refund:
 ## 8. Stock Balance & Inventory Auditing
 
 Audit your physical stock anytime:
-- **Stock Balance**: Go to **Stock View > Stock Balance** to check live quantity on hand, total inventory valuation, and minimum stock alerts.
-- **Stock Ledger**: Go to **Reports > Stock Ledger Report** to inspect the full timeline of any item (every purchase, sale, transfer, return, and adjustment).
+- **Stock Balance**: Go to **Stock View > Stock Balance**to check live quantity on hand, total inventory valuation, and minimum stock alerts.
+- **Stock Ledger**: Go to **Reports > Stock Ledger Report**to inspect the full timeline of any item (every purchase, sale, transfer, return, and adjustment).
 
 ---
 

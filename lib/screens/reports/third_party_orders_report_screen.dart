@@ -1,3 +1,4 @@
+import '../../core/currency/currency_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/api/api_client.dart';
@@ -952,7 +953,7 @@ class _ThirdPartyOrdersReportScreenState extends State<ThirdPartyOrdersReportScr
     final phone = order['customerPhone'] ?? '-';
     final email = order['customerEmail'] ?? '-';
     final total = order['totalAmount'] ?? 0;
-    final currency = order['currency'] ?? 'INR';
+    final currency = order['currency'] ?? CurrencyService.code;
     final source = (order['sourceTag'] ?? 'EXTERNAL').toString().toUpperCase();
     final items = (order['lineItems'] as List?) ?? [];
 
@@ -1465,7 +1466,7 @@ class _ThirdPartyOrdersReportScreenState extends State<ThirdPartyOrdersReportScr
                           final orderNum = o['orderNumber'] ?? o['externalOrderId'] ?? 'N/A';
                           final customer = o['customerName'] ?? 'Guest';
                           final amount = o['totalAmount'] ?? 0;
-                          final currency = o['currency'] ?? 'INR';
+                          final currency = o['currency'] ?? CurrencyService.code;
                           final date = o['createdAt']?.toString().split('T').first ?? '';
 
                           final lineItems = (o['lineItems'] is List) ? (o['lineItems'] as List) : [];

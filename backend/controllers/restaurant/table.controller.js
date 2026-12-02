@@ -612,7 +612,36 @@ const listReservations = async (req, res) => {
                 }
             }
         }
-        res.json({ success: true, data: reservations });
+        const cancelledIds = reservations
+            .filter((r) => ['cancelled', 'rejected'].includes(String(r.status).toLowerCase()))
+            .map((r) => r.id);
+        const refunds = cancelledIds.length && models.sales_refunds
+            ? await models.sales_refunds.findAll({
+                where: { outlet_id, reservation_id: { [sequelize_1.Op.in]: cancelledIds } },
+                attributes: ['reservation_id', 'amount_paid', 'amount_pending']
+            })
+            : [];
+        const refundsByReservation = new Map();
+        for (const refund of refunds) {
+            const amounts = refundsByReservation.get(refund.reservation_id) || { refunded: 0, pending: 0 };
+            // amount_pending stores the original refund total, including any payments.
+            const paid = Math.round(Number(refund.amount_paid || 0) * 100);
+            const approved = Math.round(Number(refund.amount_pending || 0) * 100);
+            amounts.refunded += paid;
+            amounts.pending += Math.max(0, approved - paid);
+            refundsByReservation.set(refund.reservation_id, amounts);
+        }
+        res.json({
+            success: true,
+            data: reservations.map((r) => {
+                const amounts = refundsByReservation.get(r.id);
+                return {
+                    ...r.toJSON(),
+                    advance_refunded: (amounts?.refunded || 0) / 100,
+                    advance_refund_pending: (amounts?.pending || 0) / 100
+                };
+            })
+        });
     }
     catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -768,7 +797,8 @@ const updateReservationStatus = async (req, res) => {
         const { status, cancellation_reason, remarks } = req.body;
         const reservation = await req.propertyDb.models.table_reservations.findOne({
             where: { id, outlet_id },
-            transaction: t
+            transaction: t,
+            lock: t.LOCK.UPDATE
         });
         if (!reservation)
             throw new Error('Reservation not found');

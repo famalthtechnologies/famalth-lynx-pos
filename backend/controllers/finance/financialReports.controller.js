@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const currency_1 = require("../../utils/currency");
 const { Op, Sequelize } = require('sequelize');
 const { getOutletDateBounds } = require('../../utils/timezoneHelper');
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
@@ -1081,6 +1082,7 @@ exports.getBalanceSheet = async (req, res) => {
     try {
         const reqOutlet = req.query.outlet_id || req.query.outletId;
         const scope = await resolveOutletScope(req, reqOutlet);
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, scope.targetOutletId || req.user.outlet_id);
         const { startDateStr, endDateStr } = parseDateBoundsFromQuery(req);
         // Cash in Hand (Physical Cash ONLY)
         const cashWhere = {
@@ -1173,7 +1175,7 @@ exports.getBalanceSheet = async (req, res) => {
         const nonCurrentAssetItems = [];
         fixedAssetDetails.forEach(f => {
             nonCurrentAssetItems.push({
-                name: `${f.name} (Gross: ₹${f.gross.toFixed(2)} - Dep: ₹${f.depreciation.toFixed(2)})`,
+                name: `${f.name} (Gross: ${currency.format(f.gross)} - Dep: ${currency.format(f.depreciation)})`,
                 category: f.category,
                 grossAmount: f.gross,
                 depreciation: f.depreciation,

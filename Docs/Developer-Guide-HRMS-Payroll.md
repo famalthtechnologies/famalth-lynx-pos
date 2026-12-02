@@ -1,10 +1,10 @@
-# 👥 Developer Guide: HRMS & Payroll Architecture
+# Developer Guide: HRMS & Payroll Architecture
 
 This technical document details the data structures, attendance punch algorithms, salary structure computations, and REST endpoints powering the Human Resource Management System (HRMS) and Automated Payroll engine.
 
 ---
 
-## 🏛️ System Architecture Overview
+## System Architecture Overview
 
 The HRMS subsystem is modularized into:
 1. **Masters Management**: Departments, Designations, Work Shifts, Leave Quotas, and Salary Components.
@@ -14,7 +14,7 @@ The HRMS subsystem is modularized into:
 
 ---
 
-## 🗄️ Relational Database Schema & Entities
+## Relational Database Schema & Entities
 
 ### 1. `HrmsShift`
 - `id` (PK, Integer)
@@ -60,24 +60,24 @@ The HRMS subsystem is modularized into:
 
 ---
 
-## ⏱️ Attendance Calculation Algorithms
+## Attendance Calculation Algorithms
 
 ```mermaid
 flowchart TD
     A["Punch In Event"] --> B{"Punch In Time <= Shift Start + Grace Period?"}
     B -- Yes --> C["Mark Status: ON_TIME"]
     B -- No --> D["Mark Status: LATE_ARRIVAL"]
-    
+
     C --> E["Punch Out Event"]
     D --> E
-    
+
     E --> F["Compute Total Working Hours = Punch Out - Punch In"]
     F --> G{"Total Hours >= Full Day Min Hours?"}
     G -- Yes --> H["Status: PRESENT"]
     G -- No --> I{"Total Hours >= Half Day Min Hours?"}
     I -- Yes --> J["Status: HALF_DAY"]
     I -- No --> K["Status: ABSENT / LOP"]
-    
+
     H --> L{"Total Hours > Shift Scheduled Hours?"}
     L -- Yes --> M["Record Overtime = Total Hours - Shift Hours"]
     L -- No --> N["Overtime = 0.0"]
@@ -85,7 +85,7 @@ flowchart TD
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/hrms` (Requires JWT & Property Context):
 

@@ -4,7 +4,7 @@ This technical guide provides architecture specifications, directory resolution 
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Storage Architecture Overview & Security Invariants](#1-storage-architecture-overview--security-invariants)
 2. [Volume Hierarchy & Directory Layout](#2-volume-hierarchy--directory-layout)
 3. [Path Resolution Engine (`StorageQuotaService`)](#3-path-resolution-engine-storagequotaservice)
@@ -24,12 +24,12 @@ The storage subsystem in Famalth Lynx enforces strict multi-tenant filesystem pa
 ```mermaid
 flowchart TD
     Req["Incoming API Request\n(JWT contains outlet_code & role)"] --> Auth["downloadAuthMiddleware / outletMiddleware"]
-    
+
     Auth --> IsAdmin{"Is Role SUPER_ADMIN\nor Enterprise Console?"}
-    
+
     IsAdmin -->|Yes| EnterprisePath["Resolves: backend/storage/enterprise/\n(backups, exports, system_snapshots)"]
     IsAdmin -->|No| TenantPath["Resolves: backend/storage/outlets/<OUTLET_CODE>/\n(backups, uploads, exports)"]
-    
+
     EnterprisePath --> IO["Direct I/O Stream"]
     TenantPath --> IO
 ```
@@ -47,7 +47,7 @@ flowchart TD
 backend/
 └── storage/                                       <── Famalth Lynx Root Storage Volume
     │
-    ├── enterprise/                                <── ADMIN CONSOLE DEDICATED TIER
+    ├── enterprise/ <── ADMIN CONSOLE DEDICATED TIER
     │   ├── backups/                               <── Complete System Backups (.fambak, .posbak)
     │   │   ├── enterprise_backup_all_*.fambak
     │   │   └── system_full_backup_*.posbak
@@ -55,12 +55,12 @@ backend/
     │   └── system_snapshots/                      <── Bare-metal disaster recovery snapshots
     │
     └── outlets/                                   <── MULTI-TENANT OUTLET TIER
-        ├── OUTLET_A/                              <── OUTLET_A dedicated folder
+        ├── OUTLET_A/ <── OUTLET_A dedicated folder
         │   ├── backups/                           <── OUTLET_A backups (.fambak, .posbak, .enc)
         │   ├── uploads/                           <── OUTLET_A item images & document receipts
         │   └── exports/                           <── OUTLET_A closing reports & sales CSVs
         │
-        ├── OUTLET_B/                              <── OUTLET_B dedicated folder
+        ├── OUTLET_B/ <── OUTLET_B dedicated folder
         │   ├── backups/
         │   ├── uploads/
         │   └── exports/
@@ -133,11 +133,11 @@ public static getTenantStoragePaths(outletCode: string) {
 
 | Feature / Resource | Enterprise Tier (`storage/enterprise/`) | Outlet Tier (`storage/outlets/<CODE>/`) |
 | :--- | :--- | :--- |
-| **Target Audience** | SuperAdmin / Reseller / Enterprise Console | Store Cashier / Branch Manager |
-| **Backup Scope** | Global multi-tenant database & all outlet tables | Single outlet operational tables |
-| **Export Scope** | Cross-branch consolidation & franchise royalty | Daily sales closing & GST reports |
-| **Media Attachments** | Global branding assets & system splash templates | Store-specific item images & supplier GRN bills |
-| **Access Control** | SuperAdmin JWT / Console Header | Scoped JWT matching `outlet_code` |
+| **Target Audience**| SuperAdmin / Reseller / Enterprise Console | Store Cashier / Branch Manager |
+| **Backup Scope**| Global multi-tenant database & all outlet tables | Single outlet operational tables |
+| **Export Scope**| Cross-branch consolidation & franchise royalty | Daily sales closing & GST reports |
+| **Media Attachments**| Global branding assets & system splash templates | Store-specific item images & supplier GRN bills |
+| **Access Control**| SuperAdmin JWT / Console Header | Scoped JWT matching `outlet_code` |
 
 ---
 

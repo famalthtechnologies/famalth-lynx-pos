@@ -5,6 +5,7 @@ import '../../controllers/inventory/bom_controller.dart';
 import '../../controllers/inventory/item_controller.dart';
 import '../../models/inventory/item_model.dart';
 import '../../models/inventory/bom_model.dart';
+import '../../core/currency/currency_service.dart';
 
 class BOMSetupDialog extends StatefulWidget {
   final Item parentItem;
@@ -136,7 +137,7 @@ class _BOMSetupDialogState extends State<BOMSetupDialog> {
       if (newCost != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Updated item cost in master to Rs. ${newCost.toStringAsFixed(2)}'),
+            content: Text('Updated item cost in master to ${CurrencyService.format(newCost)}'),
             backgroundColor: Colors.green,
           ),
         );
@@ -204,7 +205,7 @@ class _BOMSetupDialogState extends State<BOMSetupDialog> {
                                      item.itemCode.toLowerCase().contains(filter.toLowerCase())))
                                 .toList();
                           },
-                          itemAsString: (item) => '[${item.itemCode}] ${item.itemName}${item.brand.isNotEmpty ? ' (${item.brand})' : ''} (Rs. ${item.rate.toStringAsFixed(2)})',
+                          itemAsString: (item) => '[${item.itemCode}] ${item.itemName}${item.brand.isNotEmpty ? ' (${item.brand})' : ''} (${CurrencyService.format(item.rate)})',
                           compareFn: (a, b) => a.id == b.id,
                           popupProps: const PopupProps.menu(
                             showSearchBox: true,
@@ -273,12 +274,12 @@ class _BOMSetupDialogState extends State<BOMSetupDialog> {
                                 return ListTile(
                                   dense: true,
                                   title: Text('${comp.itemName}${comp.brand.isNotEmpty ? ' (${comp.brand})' : ''}'),
-                                  subtitle: Text('${comp.itemCode} | Cost: Rs. ${comp.rate.toStringAsFixed(2)} per ${comp.unit}'),
+                                  subtitle: Text('${comp.itemCode} | Cost: ${CurrencyService.format(comp.rate)} per ${comp.unit}'),
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        '${comp.quantity.toStringAsFixed(2)} ${comp.unit} = Rs. ${comp.cost.toStringAsFixed(2)}',
+                                        '${comp.quantity.toStringAsFixed(2)} ${comp.unit} = ${CurrencyService.format(comp.cost)}',
                                         style: const TextStyle(fontWeight: FontWeight.bold),
                                       ),
                                       IconButton(
@@ -315,7 +316,7 @@ class _BOMSetupDialogState extends State<BOMSetupDialog> {
                           style: TextStyle(fontWeight: FontWeight.bold, color: blueVal),
                         ),
                         Text(
-                          'Rs. ${_compositeCost.toStringAsFixed(2)}',
+                          '${CurrencyService.format(_compositeCost)}',
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,

@@ -1,10 +1,10 @@
-# 🐛 Bug Fixes & Resolutions Changelog (Month-Wise)
+# Bug Fixes & Resolutions Changelog (Month-Wise)
 
-This document maintains a chronological, **month-wise record of all bug fixes, stability patches, concurrency resolutions, and security fixes** implemented across the **Famalth Lynx ERP & POS Suite**.
+This document maintains a chronological, **month-wise record of all bug fixes, stability patches, concurrency resolutions, and security fixes**implemented across the **Famalth Lynx ERP & POS Suite**.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [November 2026](#-november-2026)
    - [HRMS, Attendance & Payroll Fixes](#hrms-attendance--payroll-fixes)
    - [POS Billing, Inventory & Reports Fixes](#pos-billing-inventory--reports-fixes)
@@ -16,7 +16,7 @@ This document maintains a chronological, **month-wise record of all bug fixes, s
 
 ---
 
-## 📅 November 2026
+## November 2026
 
 ### HRMS, Attendance & Payroll Fixes
 - **HRMS Staff Count, Leave Split & Punch Pagination** (`35dd132`): Fixed inaccurate active staff counts on the HRMS overview, resolved leave split calculations across date boundaries, and added proper pagination to attendance punch logs.
@@ -53,7 +53,7 @@ This document maintains a chronological, **month-wise record of all bug fixes, s
 
 ---
 
-## 📅 October 2026
+## October 2026
 
 ### Licensing, Maintenance Lockout & Schema Fixes
 - **Database Migration v127 & TS/JS Sync** (`7ade851`, `868d98e`): Synchronized TypeScript and JavaScript controller/model logic and added migration v127 to resolve missing schema columns and table discrepancies.

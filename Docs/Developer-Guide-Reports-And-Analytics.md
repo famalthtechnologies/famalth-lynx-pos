@@ -1,10 +1,10 @@
-# 📊 Developer Guide: Reports, Analytics & Business Intelligence Engine
+# Developer Guide: Reports, Analytics & Business Intelligence Engine
 
 This technical document details the SQL aggregation queries, indexing architectures, read-replica offloading, vector PDF rendering pipelines, and background cache warming workers governing the Reports and Analytics subsystem.
 
 ---
 
-## 🏗️ Analytics Architecture & Data Flow
+## Analytics Architecture & Data Flow
 
 ```mermaid
 flowchart TD
@@ -20,13 +20,13 @@ flowchart TD
 
 ---
 
-## 🗄️ Core SQL Aggregations & Query Performance
+## Core SQL Aggregations & Query Performance
 
 All reports use parameterized date ranges (`start_date`, `end_date`), outlet scoping (`outlet_code`), and composite database indexes:
 
 ### 1. Sales & Tax Aggregation
 ```sql
-SELECT 
+SELECT
   DATE(s.created_at) as sale_date,
   COUNT(s.id) as total_bills,
   SUM(s.subtotal) as gross_amount,
@@ -34,7 +34,7 @@ SELECT
   SUM(s.tax_amount) as total_tax,
   SUM(s.total_amount) as net_revenue
 FROM sales_headers s
-WHERE s.outlet_code = $1 
+WHERE s.outlet_code = $1
   AND s.created_at BETWEEN $2 AND $3
   AND s.status = 'COMPLETED'
 GROUP BY DATE(s.created_at)
@@ -43,7 +43,7 @@ ORDER BY sale_date DESC;
 
 ### 2. Stock Balance & Valuation
 ```sql
-SELECT 
+SELECT
   i.item_code,
   i.item_name,
   i.unit,
@@ -60,14 +60,14 @@ ORDER BY s.quantity ASC;
 
 ---
 
-## ⏰ Background Analytics Refresh Worker (`analyticsRefreshJob.ts`)
+## Background Analytics Refresh Worker (`analyticsRefreshJob.ts`)
 
 - **Trigger**: Hourly via Node-Cron.
 - **Function**: Pre-computes heavy weekly and monthly sales summaries, brand margin distributions, and customer RFM analytics into `analytics_cache` tables to guarantee instant dashboard load times on POS startup.
 
 ---
 
-## 🧮 Sales Revenue, Net Sales & Round-Off Invariants
+## Sales Revenue, Net Sales & Round-Off Invariants
 
 Implemented in `backend/controllers/report/salesReport.controller.ts` and `lib/screens/reports/sales_report_screen.dart`:
 
@@ -95,7 +95,7 @@ if (order_type) {
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/reports` and `/api/analytics`:
 

@@ -4,7 +4,7 @@ This technical guide documents the modular menu taxonomy, permission-aware navig
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Navigation Architecture & Module Capability Filtering](#1-navigation-architecture--module-capability-filtering)
 2. [Operations Menu Taxonomy & Deduplication](#2-operations-menu-taxonomy--deduplication)
 3. [Permission-Aware Dynamic Menu Router](#3-permission-aware-dynamic-menu-router)
@@ -22,7 +22,7 @@ The navigation tree is dynamically derived at runtime based on two parameters:
 flowchart TD
     A[App Startup / Route Request] --> B[Load Token & Business Module]
     B --> C{Module Capability Check}
-    
+
     C -->|Has Retail| D[Mount Retail Sales, Pos Terminal, Customer App]
     C -->|Has Restaurant| E[Mount Captain Console, Table Setup, Floor Plan, KDS]
     C -->|Core Operations| F[Mount Unified Inventory & Procurement]
@@ -41,13 +41,13 @@ In earlier iterations, both *"Purchase Order"* and *"Vendor Purchase Order"* app
 ### Canonical Operations Menu Map:
 | Section | Menu Label | Target Screen | Required Permission |
 | :--- | :--- | :--- | :--- |
-| **Procurement** | **Purchase Orders** | `PurchaseOrderListScreen` | `PURCHASE_ORDER` |
-| **Procurement** | **Goods Receiving (GRN)** | `ReceivingListScreen` | `STOCK_IN` |
-| **Procurement** | **Supplier Master** | `SupplierMasterScreen` | `SUPPLIER_MASTER` |
-| **Inventory** | **Item Master & Barcodes**| `ItemMasterScreen` | `ITEM_MASTER` |
-| **Inventory** | **Stock Taking & Audit** | `StockTakingScreen` | `STOCK_BALANCE` |
-| **Inventory** | **Stock Transfers** | `StockTransferScreen` | `STOCK_TRANSFER` |
-| **Inventory** | **Modifiers Master** | `ModifierMasterScreen` | `ITEM_MASTER` |
+| **Procurement**| **Purchase Orders**| `PurchaseOrderListScreen` | `PURCHASE_ORDER` |
+| **Procurement**| **Goods Receiving (GRN)**| `ReceivingListScreen` | `STOCK_IN` |
+| **Procurement**| **Supplier Master**| `SupplierMasterScreen` | `SUPPLIER_MASTER` |
+| **Inventory**| **Item Master & Barcodes**| `ItemMasterScreen` | `ITEM_MASTER` |
+| **Inventory**| **Stock Taking & Audit**| `StockTakingScreen` | `STOCK_BALANCE` |
+| **Inventory**| **Stock Transfers**| `StockTransferScreen` | `STOCK_TRANSFER` |
+| **Inventory**| **Modifiers Master**| `ModifierMasterScreen` | `ITEM_MASTER` |
 
 ---
 
@@ -56,7 +56,7 @@ In earlier iterations, both *"Purchase Order"* and *"Vendor Purchase Order"* app
 In [`lib/core/navigation/home_route_helper.dart`](../lib/core/navigation/home_route_helper.dart) and `AppDrawer`:
 - Single source of truth prevents duplicate routes from being rendered.
 - Menu items verify `PermissionService.can(permissionKey)`.
-- If an operator lacks procurement rights, the entire **Purchase Orders** group is hidden gracefully.
+- If an operator lacks procurement rights, the entire **Purchase Orders**group is hidden gracefully.
 
 ---
 
@@ -64,10 +64,10 @@ In [`lib/core/navigation/home_route_helper.dart`](../lib/core/navigation/home_ro
 
 | Role | Operations Menu | POS Billing | Floor Console | KDS | Reports |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ADMIN` | ✅ Full | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| `MANAGER`| ✅ Full | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| `STORE` | ✅ Inventory & PO | ❌ | ❌ | ❌ | ✅ Stock Reports |
-| `RETAIL` | ❌ | ✅ POS | ❌ | ❌ | ✅ Sales Reports |
-| `WAITER` | ❌ | ❌ | ✅ Floor Tables | ❌ | ❌ |
-| `CAPTAIN`| ❌ | ❌ | ✅ Full Floor | ❌ | ❌ |
-| `KDS` | ❌ | ❌ | ❌ | ✅ KDS Live | ❌ |
+| `ADMIN` | Full | Full | Full | Full | Full |
+| `MANAGER`| Full | Full | Full | Full | Full |
+| `STORE` | Inventory & PO | | | | Stock Reports |
+| `RETAIL` | | POS | | | Sales Reports |
+| `WAITER` | | | Floor Tables | | |
+| `CAPTAIN`| | | Full Floor | | |
+| `KDS` | | | | KDS Live | |

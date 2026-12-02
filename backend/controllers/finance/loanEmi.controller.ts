@@ -1,3 +1,4 @@
+import { loadCurrency } from '../../utils/currency';
 const { createLedgerEntry } = require('../../services/cashLedger.service');
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
 
@@ -138,6 +139,7 @@ exports.deleteCapitalAsset = async (req, res) => {
 
 // Record Loan EMI Installment Payment with Principal & Interest Split
 exports.payLoanEmi = async (req, res) => {
+    const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
     const t = await req.propertyDb.transaction();
 
     try {
@@ -192,7 +194,7 @@ exports.payLoanEmi = async (req, res) => {
             voucher_date: dateStr,
             payment_mode: pMode,
             reference_no: `EMI-${loan_name || targetLoan?.loan_name || 'LOAN'}`,
-            narration: narration || `Monthly EMI Payment for ${loan_name || targetLoan?.loan_name || 'Loan'} (Principal: ₹${principalPart}, Interest: ₹${interestPart})`,
+            narration: narration || `Monthly EMI Payment for ${loan_name || targetLoan?.loan_name || 'Loan'} (Principal: ${currency.format(principalPart)}, Interest: ${currency.format(interestPart)})`,
             total_debit: emiTotal,
             total_credit: emiTotal,
             status: 'POSTED',
@@ -251,7 +253,7 @@ exports.payLoanEmi = async (req, res) => {
 
         res.json({
             success: true,
-            message: `EMI Payment of ₹${emiTotal} recorded successfully! Posted Voucher #${autoNo}`,
+            message: `EMI Payment of ${currency.format(emiTotal)} recorded successfully! Posted Voucher #${autoNo}`,
             voucher_no: autoNo
         });
     } catch (error) {

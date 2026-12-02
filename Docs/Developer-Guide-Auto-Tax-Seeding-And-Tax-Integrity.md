@@ -4,7 +4,7 @@ This technical guide documents the automatic multi-country tax seeding engine, i
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & System Flow](#1-architecture--system-flow)
 2. [Multi-Country Fiscal Catalogs](#2-multi-country-fiscal-catalogs)
 3. [Auto-Seeding Engine Implementation](#3-auto-seeding-engine-implementation)
@@ -166,4 +166,4 @@ exports.deleteTaxGroup = async (req: any, res: any) => {
 - **Auto-Seed Banner**: If an outlet has 0 taxes, an interactive prompt offers 1-click configuration for their country.
 - **Dependency Guard Dialog**: When attempting to delete a linked tax group, the UI displays:
   - Error dialog showing exact count of linked items.
-  - Option to open the **Replace & Reassign Dialog** to switch all items to another tax group (e.g. from GST 18% to GST 5%) in one transaction before deleting.
+  - Option to open the **Replace & Reassign Dialog**to switch all items to another tax group (e.g. from GST 18% to GST 5%) in one transaction before deleting.

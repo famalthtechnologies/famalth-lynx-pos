@@ -2,6 +2,7 @@ import '../../controllers/security/user_controller.dart';
 import '../../models/security/app_user_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -413,6 +414,7 @@ class _LoginScreenState extends State<LoginScreen>
       if (!mounted) return;
 
       if (result.success) {
+        TextInput.finishAutofillContext(shouldSave: true);
         if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
           final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
           await AppConfig.saveConfig(AppConfig.baseUrl, updated);
@@ -492,6 +494,7 @@ class _LoginScreenState extends State<LoginScreen>
       if (!mounted) return;
 
       if (result.success) {
+        TextInput.finishAutofillContext(shouldSave: true);
         if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
           final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
           await AppConfig.saveConfig(AppConfig.baseUrl, updated);
@@ -561,6 +564,7 @@ class _LoginScreenState extends State<LoginScreen>
       if (!mounted) return;
 
       if (result.success) {
+        TextInput.finishAutofillContext(shouldSave: true);
         if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
           final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
           await AppConfig.saveConfig(AppConfig.baseUrl, updated);
@@ -1448,40 +1452,49 @@ class _LoginScreenState extends State<LoginScreen>
           const SizedBox(height: 14),
 
           if (!_isPinMode && !_isQrMode) ...[
-            TextFormField(
-              controller: _usernameCtrl,
-              focusNode: _usernameFocus,
-              textInputAction: TextInputAction.next,
-              onFieldSubmitted: (_) => _passwordFocus.requestFocus(),
-              onTapOutside: (_) => FocusScope.of(context).unfocus(),
-              style: TextStyle(color: isDark ? Colors.white : Colors.black),
-              decoration: _enterpriseInputDecoration(
-                labelText: 'Username',
-                prefixIcon: Icons.person_outline_rounded,
-                hintText: 'Enter your operator or cashier ID',
+            AutofillGroup(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: _usernameCtrl,
+                    focusNode: _usernameFocus,
+                    autofillHints: const [AutofillHints.username],
+                    textInputAction: TextInputAction.next,
+                    onFieldSubmitted: (_) => _passwordFocus.requestFocus(),
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    style: TextStyle(color: isDark ? Colors.white : Colors.black),
+                    decoration: _enterpriseInputDecoration(
+                      labelText: 'Username',
+                      prefixIcon: Icons.person_outline_rounded,
+                      hintText: 'Enter your operator or cashier ID',
+                    ),
+                    validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _passwordCtrl,
+                    focusNode: _passwordFocus,
+                    obscureText: _obscure,
+                    autofillHints: const [AutofillHints.password],
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _login(),
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    style: TextStyle(color: isDark ? Colors.white : Colors.black),
+                    decoration: _enterpriseInputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: Icons.lock_outline_rounded,
+                      hintText: 'Enter your password',
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), size: 20),
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
+                    ),
+                    validator: (v) =>
+                        v == null || v.length < 4 ? 'Invalid password' : null,
+                  ),
+                ],
               ),
-              validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
-            ),
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _passwordCtrl,
-              focusNode: _passwordFocus,
-              obscureText: _obscure,
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _login(),
-              onTapOutside: (_) => FocusScope.of(context).unfocus(),
-              style: TextStyle(color: isDark ? Colors.white : Colors.black),
-              decoration: _enterpriseInputDecoration(
-                labelText: 'Password',
-                prefixIcon: Icons.lock_outline_rounded,
-                hintText: 'Enter your password',
-                suffixIcon: IconButton(
-                  icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), size: 20),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                ),
-              ),
-              validator: (v) =>
-                  v == null || v.length < 4 ? 'Invalid password' : null,
             ),
             const SizedBox(height: 14),
             DropdownButtonFormField<String>(

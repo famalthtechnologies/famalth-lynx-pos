@@ -259,6 +259,8 @@ models.hr_employees =
     require('../../models/property/hrEmployee.model')(propertyDb, DataTypes);
 models.hr_offer_letter_templates =
     require('../../models/property/hrOfferLetterTemplate.model')(propertyDb, DataTypes);
+models.hr_resignations =
+    require('../../models/property/hrResignation.model')(propertyDb, DataTypes);
 models.hr_attendance_punches =
     require('../../models/property/hrAttendancePunch.model')(propertyDb, DataTypes);
 models.hr_biometric_devices =

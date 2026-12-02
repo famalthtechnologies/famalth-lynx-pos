@@ -1,3 +1,4 @@
+import { loadCurrency } from '../utils/currency';
 /**
  * FAMALTH LYNX - Model Context Protocol (MCP) & AI Gateway Service
  * 
@@ -195,8 +196,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             properties: {
                 filter: {
                     type: 'string',
-                    enum: ['all', 'low_stock', 'out_of_stock'],
-                    description: "Filter items: 'all', 'low_stock' (stock <= threshold), or 'out_of_stock' (stock <= 0)"
+                    enum: ['all', 'low_stock', 'out_of_stock', 'negative'],
+                    description: "Filter items: 'all', 'low_stock' (0 < stock <= threshold), 'out_of_stock' (stock <= 0, includes negative), or 'negative' (stock < 0)"
                 },
                 threshold: {
                     type: 'number',
@@ -209,6 +210,100 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 limit: {
                     type: 'number',
                     description: 'Maximum items to return (default 50, max 200)'
+                },
+                outletId: {
+                    type: 'number',
+                    description: 'Filter by specific linked outlet ID'
+                }
+            }
+        }
+    },
+    {
+        name: 'get_monthly_stock_closing_report',
+        description: 'Queries the Monthly Stock Closing Report (monthly_stock_closings table) — auto-closing any pending completed months first. Returns opening_qty, total_in, total_out, closing_qty (including negative balances), and closing_value per item for a given monthKey or the latest closed month.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                monthKey: {
+                    type: 'string',
+                    description: "Optional month in YYYY-MM format (e.g. '2026-11'). Omit for the latest closed month, or pass 'ALL' for all closed months."
+                },
+                filter: {
+                    type: 'string',
+                    enum: ['all', 'negative', 'zero', 'positive'],
+                    description: "Optional closing_qty filter: 'all' (default), 'negative' (< 0), 'zero' (== 0), or 'positive' (> 0)"
+                },
+                search: {
+                    type: 'string',
+                    description: 'Optional search by item code, item name, or brand'
+                },
+                limit: {
+                    type: 'number',
+                    description: 'Maximum rows to return (default 200, max 1000)'
+                },
+                outletId: {
+                    type: 'number',
+                    description: 'Filter by specific linked outlet ID'
+                }
+            }
+        }
+    },
+    {
+        name: 'get_stock_balance_report',
+        description: 'Full Stock Balance Report matching the ERP Stock Balance UI: returns opening balance, total qty in, total qty out, live current stock (including negative balances), reorder level, buy rate, selling price, and stock valuation per item.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                filter: {
+                    type: 'string',
+                    enum: ['all', 'negative', 'out_of_stock', 'low_stock', 'in_stock'],
+                    description: "Filter items: 'all' (default), 'negative' (stock < 0), 'out_of_stock' (stock <= 0), 'low_stock' (0 < stock <= reorder_level), or 'in_stock' (stock > 0)"
+                },
+                search: {
+                    type: 'string',
+                    description: 'Optional filter by item name, item code, barcode, brand, or category'
+                },
+                category: {
+                    type: 'string',
+                    description: 'Optional filter by item_group / category'
+                },
+                brand: {
+                    type: 'string',
+                    description: 'Optional filter by brand'
+                },
+                limit: {
+                    type: 'number',
+                    description: 'Maximum rows to return (default 200, max 1000)'
+                },
+                outletId: {
+                    type: 'number',
+                    description: 'Filter by specific linked outlet ID'
+                }
+            }
+        }
+    },
+    {
+        name: 'get_monthly_stock_closing_report',
+        description: 'Queries the Monthly Stock Closing Report (monthly_stock_closings table) — auto-closing any pending completed months first. Returns opening_qty, total_in, total_out, closing_qty (including negative balances), and closing_value per item for a given monthKey or the latest closed month.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                monthKey: {
+                    type: 'string',
+                    description: "Optional month in YYYY-MM format (e.g. '2026-11'). Omit for the latest closed month, or pass 'ALL' for all closed months."
+                },
+                filter: {
+                    type: 'string',
+                    enum: ['all', 'negative', 'zero', 'positive'],
+                    description: "Optional closing_qty filter: 'all' (default), 'negative' (< 0), 'zero' (== 0), or 'positive' (> 0)"
+                },
+                search: {
+                    type: 'string',
+                    description: 'Optional search by item code, item name, or brand'
+                },
+                limit: {
+                    type: 'number',
+                    description: 'Maximum rows to return (default 200, max 1000)'
                 },
                 outletId: {
                     type: 'number',
@@ -345,6 +440,7 @@ export async function toolAnalyzeSales(db: any, outletContext: any = 1, args: an
     }
 
     const outletFilter = `AND outlet_id IN (${effectiveOutletIds.join(',')})`;
+    const currency = await loadCurrency(rawDb, effectiveOutletIds.length === 1 ? effectiveOutletIds[0] : scope.primaryOutletId);
 
     let dateCondition = `sale_date >= CURRENT_DATE`;
     let periodName = "Today";
@@ -452,20 +548,20 @@ export async function toolAnalyzeSales(db: any, outletContext: any = 1, args: an
         : `Linked Cluster [${effectiveOutletIds.map(id => `#${id}`).join(', ')}]`;
 
     const topItemSummary = topItems.length > 0
-        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ₹${i.revenue.toFixed(2)})`).join('\n')
+        ? topItems.map((i, idx) => `${idx + 1}. ${i.name} (${i.quantity} units, ${currency.format(i.revenue)})`).join('\n')
         : 'No line item details recorded for this period.';
 
     const paymentSummary = paymentBreakdown.length > 0
-        ? paymentBreakdown.map(p => `• ${p.mode}: ₹${p.amount.toFixed(2)} (${p.percent}%, ${p.count} bills)`).join('\n')
+        ? paymentBreakdown.map(p => `• ${p.mode}: ${currency.format(p.amount)} (${p.percent}%, ${p.count} bills)`).join('\n')
         : 'No payments recorded.';
 
     const narrative = `📊 SALES REPORT [${periodName.toUpperCase()} - ${scopeLabel}]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-• Total Revenue: ₹${totalRevenue.toFixed(2)}
+• Total Revenue: ${currency.format(totalRevenue)}
 • Total Orders: ${totalOrders}
-• Average Bill Value: ₹${avgOrderValue.toFixed(2)}
+• Average Bill Value: ${currency.format(avgOrderValue)}
 • Total Units Sold: ${totalUnits}
-• Total Discounts Given: ₹${totalDiscounts.toFixed(2)}
+• Total Discounts Given: ${currency.format(totalDiscounts)}
 • Scoped Outlets: ${scopeLabel}
 
 💳 PAYMENT BREAKDOWN:
@@ -684,8 +780,9 @@ export async function toolCreateOrderBill(db: any, outletContext: any = 1, args:
     }
 
     // Format clean ASCII receipt
+    const currency = await loadCurrency(rawDb, targetOutlet);
     const itemsTable = processedItems.map(it => {
-        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ₹${it.unitPrice.toFixed(2).padStart(7)} = ₹${it.lineTotal.toFixed(2).padStart(8)}`;
+        return `${it.itemName.padEnd(20).slice(0, 20)} ${String(it.quantity).padStart(3)} x ${currency.format(it.unitPrice)} = ${currency.format(it.lineTotal)}`;
     }).join('\n');
 
     const formattedReceipt = `🧾 ══════════════════════════════════════════
@@ -703,10 +800,10 @@ ITEM DESCRIPTION     QTY     RATE     TOTAL
 ──────────────────────────────────────────
 ${itemsTable}
 ──────────────────────────────────────────
-Subtotal (${totalQty} items)        : ₹${grossSubTotal.toFixed(2)}
-Discount Applied           : ₹${discountAmount.toFixed(2)}
+Subtotal (${totalQty} items)        : ${currency.format(grossSubTotal)}
+Discount Applied           : ${currency.format(discountAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GRAND TOTAL (NET PAYABLE)  : ₹${netAmount.toFixed(2)}
+GRAND TOTAL (NET PAYABLE)  : ${currency.format(netAmount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Notes: ${notes}
    Thank you for your business! Have a great day!
@@ -757,38 +854,56 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
         targetIds = [reqId];
     }
 
-    let whereClause = `is_active = TRUE AND outlet_id IN (${targetIds.join(',')})`;
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
+    let searchFilter = '';
     const binds: any[] = [];
-
-    if (filter === 'low_stock') {
-        binds.push(threshold);
-        whereClause += ` AND COALESCE(opening_balance, 0) <= $${binds.length} AND COALESCE(opening_balance, 0) > 0`;
-    } else if (filter === 'out_of_stock') {
-        whereClause += ` AND COALESCE(opening_balance, 0) <= 0`;
-    }
-
     if (search) {
         binds.push(`%${search}%`);
-        whereClause += ` AND (item_name ILIKE $${binds.length} OR item_code ILIKE $${binds.length} OR barcode ILIKE $${binds.length})`;
+        searchFilter = ` AND (im.item_name ILIKE $${binds.length} OR im.item_code ILIKE $${binds.length} OR im.barcode ILIKE $${binds.length})`;
+    }
+
+    let stockHaving = '';
+    if (filter === 'low_stock') {
+        binds.push(threshold);
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= $${binds.length} AND (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) > 0`;
+    } else if (filter === 'out_of_stock') {
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) <= 0`;
+    } else if (filter === 'negative') {
+        stockHaving = ` HAVING (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) < 0`;
     }
 
     const itemsSql = `
-        SELECT id, item_code, item_name, barcode, item_group, sub_category, unit, rate, opening_balance, outlet_id
-        FROM item_master
-        WHERE ${whereClause}
-        ORDER BY opening_balance ASC, item_name ASC
+        SELECT
+            im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.outlet_id,
+            (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+        FROM item_master im
+        LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+        WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})${searchFilter}
+        GROUP BY im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.opening_balance, im.outlet_id
+        ${stockHaving}
+        ORDER BY current_stock ASC, im.item_name ASC
         LIMIT ${limit}
     `;
 
-    // Overview statistics for authorized outlets only
+    // Overview statistics for authorized outlets only using live stock_ledger balance
     const statsSql = `
-        SELECT 
+        WITH live_stock AS (
+            SELECT
+                im.id,
+                im.rate,
+                (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS current_stock
+            FROM item_master im
+            LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+            WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})
+            GROUP BY im.id, im.rate, im.opening_balance
+        )
+        SELECT
             COUNT(*) as total_items,
-            COUNT(*) FILTER (WHERE COALESCE(opening_balance, 0) <= ${threshold} AND COALESCE(opening_balance, 0) > 0) as low_stock_count,
-            COUNT(*) FILTER (WHERE COALESCE(opening_balance, 0) <= 0) as out_of_stock_count,
-            COALESCE(SUM(COALESCE(opening_balance, 0) * COALESCE(rate, 0)), 0) as total_valuation
-        FROM item_master
-        WHERE is_active = TRUE AND outlet_id IN (${targetIds.join(',')})
+            COUNT(*) FILTER (WHERE current_stock <= ${threshold} AND current_stock > 0) as low_stock_count,
+            COUNT(*) FILTER (WHERE current_stock <= 0) as out_of_stock_count,
+            COUNT(*) FILTER (WHERE current_stock < 0) as negative_stock_count,
+            COALESCE(SUM(current_stock * COALESCE(rate, 0)), 0) as total_valuation
+        FROM live_stock
     `;
 
     let items: any[] = [];
@@ -808,30 +923,34 @@ export async function toolGetInventoryStatus(db: any, outletContext: any = 1, ar
     const totalItems = Number(stats.total_items || items.length);
     const lowStockCount = Number(stats.low_stock_count || 0);
     const outOfStockCount = Number(stats.out_of_stock_count || 0);
+    const negativeStockCount = Number(stats.negative_stock_count || 0);
     const totalValuation = Number(stats.total_valuation || 0);
 
-    const mappedItems = items.map((it: any) => ({
-        id: it.id,
-        outletId: it.outlet_id,
-        code: it.item_code,
-        name: it.item_name,
-        barcode: it.barcode || '',
-        category: it.item_group || it.sub_category || 'General',
-        unit: it.unit || 'PCS',
-        sellingPrice: Number(it.rate || 0),
-        currentStock: Number(it.opening_balance || 0),
-        status: Number(it.opening_balance || 0) <= 0 ? 'OUT_OF_STOCK' : (Number(it.opening_balance || 0) <= threshold ? 'LOW_STOCK' : 'IN_STOCK')
-    }));
+    const mappedItems = items.map((it: any) => {
+        const curStock = Number(it.current_stock ?? 0);
+        return {
+            id: it.id,
+            outletId: it.outlet_id,
+            code: it.item_code,
+            name: it.item_name,
+            barcode: it.barcode || '',
+            category: it.item_group || it.sub_category || 'General',
+            unit: it.unit || 'PCS',
+            sellingPrice: Number(it.rate || 0),
+            currentStock: curStock,
+            status: curStock < 0 ? 'NEGATIVE_STOCK' : (curStock === 0 ? 'OUT_OF_STOCK' : (curStock <= threshold ? 'LOW_STOCK' : 'IN_STOCK'))
+        };
+    });
 
     const summaryText = `📦 INVENTORY HEALTH SNAPSHOT (Outlets: ${targetIds.map(i => `#${i}`).join(', ')})
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 • Total Active Catalog SKUs: ${totalItems}
 • Low Stock Alert (<= ${threshold} units): ${lowStockCount} items
-• Out of Stock (0 stock): ${outOfStockCount} items
-• Total Inventory Value: ₹${totalValuation.toFixed(2)}
+• Out of Stock (<= 0 stock): ${outOfStockCount} items (${negativeStockCount} negative)
+• Total Inventory Value: ${currency.format(totalValuation)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Showing ${mappedItems.length} items (Filter: ${filter}):
-${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ₹${i.sellingPrice}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
+${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.currentStock} ${i.unit} (Price: ${currency.format(i.sellingPrice)}, Outlet #${i.outletId})`).join('\n')}${mappedItems.length > 10 ? `\n...and ${mappedItems.length - 10} more items.` : ''}`;
 
     return {
         scopedOutlets: targetIds,
@@ -839,11 +958,350 @@ ${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.
             totalItems,
             lowStockCount,
             outOfStockCount,
+            negativeStockCount,
             totalValuation
         },
         count: mappedItems.length,
         items: mappedItems,
         narrative: summaryText
+    };
+}
+
+export async function toolGetStockBalanceReport(db: any, outletContext: any = 1, args: any = {}) {
+    const rawDb = resolveDb(db);
+    const scope = normalizeOutletScope(outletContext);
+    const filter = String(args.filter || 'all').toLowerCase();
+    const limit = Math.min(Math.max(Number(args.limit || 200), 1), 1000);
+    const search = (args.search || '').trim();
+    const category = (args.category || '').trim();
+    const brand = (args.brand || '').trim();
+
+    let targetIds = scope.allowedOutletIds;
+    if (args.outletId !== undefined && args.outletId !== null && args.outletId !== '') {
+        const reqId = Number(args.outletId);
+        if (!scope.allowedOutletIds.includes(reqId)) {
+            throw new Error(`Security Access Denied: Outlet #${reqId} is outside your authorized cluster [${scope.allowedOutletIds.join(', ')}].`);
+        }
+        targetIds = [reqId];
+    }
+
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
+    const binds: any[] = [];
+    let extraWhere = '';
+
+    if (search) {
+        binds.push(`%${search}%`);
+        extraWhere += ` AND (im.item_name ILIKE $${binds.length} OR im.item_code ILIKE $${binds.length} OR im.barcode ILIKE $${binds.length} OR im.brand ILIKE $${binds.length} OR im.item_group ILIKE $${binds.length})`;
+    }
+    if (category) {
+        binds.push(`%${category}%`);
+        extraWhere += ` AND im.item_group ILIKE $${binds.length}`;
+    }
+    if (brand) {
+        binds.push(`%${brand}%`);
+        extraWhere += ` AND im.brand ILIKE $${binds.length}`;
+    }
+
+    const hasClosingTable = await rawDb?.query(`SELECT to_regclass('public.monthly_stock_closings') AS tbl`).then((r: any) => Boolean(r?.[0]?.[0]?.tbl)).catch(() => false);
+    if (hasClosingTable) {
+        try {
+            const { closeCompletedMonthsForOutlet } = require('../jobs/monthlyStockClosingJob');
+            for (const oid of targetIds) {
+                await closeCompletedMonthsForOutlet(rawDb, Number(oid)).catch(() => {});
+            }
+        } catch (_) {}
+    }
+
+    const now = new Date();
+    const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+
+    // Anchor live stock on latest monthly_stock_closings (if available) + current month stock_ledger movements
+    const stockExpr = hasClosingTable
+        ? `(CASE WHEN lm.month_key IS NOT NULL THEN COALESCE(lm.closing_qty, 0) + COALESCE(SUM(CASE WHEN sl.created_at >= '${currentMonthStart}' THEN (sl.qty_in - sl.qty_out) ELSE 0 END), 0) ELSE COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0) END)`
+        : `(COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0))`;
+
+    const closingJoin = hasClosingTable
+        ? `LEFT JOIN LATERAL (
+            SELECT msc.month_key, msc.closing_qty
+            FROM monthly_stock_closings msc
+            WHERE msc.outlet_id = im.outlet_id AND msc.item_code = im.item_code
+            ORDER BY msc.month_key DESC
+            LIMIT 1
+        ) lm ON TRUE`
+        : '';
+
+    let havingClause = '';
+    if (filter === 'negative') {
+        havingClause = ` HAVING ${stockExpr} < 0`;
+    } else if (filter === 'out_of_stock') {
+        havingClause = ` HAVING ${stockExpr} <= 0`;
+    } else if (filter === 'low_stock') {
+        havingClause = ` HAVING ${stockExpr} > 0 AND ${stockExpr} <= COALESCE(im.min_level, 10)`;
+    } else if (filter === 'in_stock') {
+        havingClause = ` HAVING ${stockExpr} > 0`;
+    }
+
+    const reportSql = `
+        SELECT
+            im.id,
+            im.outlet_id,
+            im.item_code AS code,
+            im.barcode,
+            im.item_name AS name,
+            im.brand,
+            im.item_group AS category,
+            im.unit,
+            COALESCE(im.min_level, 0) AS reorder_level,
+            COALESCE(im.rate, 0) AS rate,
+            COALESCE(im.retail_sale_price, 0) AS selling_price,
+            ${hasClosingTable ? 'lm.month_key AS last_closed_month, lm.closing_qty AS last_closing_qty,' : 'NULL AS last_closed_month, NULL AS last_closing_qty,'}
+            COALESCE(im.opening_balance, 0) AS opening_balance,
+            COALESCE(SUM(sl.qty_in), 0) AS qty_in,
+            COALESCE(SUM(sl.qty_out), 0) AS qty_out,
+            ${stockExpr} AS current_stock
+        FROM item_master im
+        ${closingJoin}
+        LEFT JOIN stock_ledger sl
+            ON sl.item_code = im.item_code
+           AND sl.outlet_id = im.outlet_id
+        WHERE im.is_active = TRUE
+          AND im.outlet_id IN (${targetIds.join(',')})${extraWhere}
+        GROUP BY
+            im.id, im.outlet_id, im.item_code, im.barcode, im.item_name,
+            im.brand, im.item_group, im.unit, im.min_level,
+            im.rate, im.retail_sale_price, im.opening_balance${hasClosingTable ? ', lm.month_key, lm.closing_qty' : ''}
+        ${havingClause}
+        ORDER BY current_stock ASC, im.item_name ASC
+        LIMIT ${limit}
+    `;
+
+    const summarySql = `
+        WITH live_stock AS (
+            SELECT
+                im.id,
+                COALESCE(im.min_level, 10) AS reorder_level,
+                COALESCE(im.rate, 0) AS rate,
+                COALESCE(im.retail_sale_price, 0) AS selling_price,
+                ${stockExpr} AS current_stock
+            FROM item_master im
+            ${closingJoin}
+            LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+            WHERE im.is_active = TRUE AND im.outlet_id IN (${targetIds.join(',')})
+            GROUP BY im.id, im.min_level, im.rate, im.retail_sale_price, im.opening_balance${hasClosingTable ? ', lm.month_key, lm.closing_qty' : ''}
+        )
+        SELECT
+            COUNT(*) AS total_items,
+            COUNT(*) FILTER (WHERE current_stock > 0) AS in_stock_count,
+            COUNT(*) FILTER (WHERE current_stock > 0 AND current_stock <= reorder_level) AS low_stock_count,
+            COUNT(*) FILTER (WHERE current_stock = 0) AS zero_stock_count,
+            COUNT(*) FILTER (WHERE current_stock < 0) AS negative_stock_count,
+            COALESCE(SUM(current_stock * rate), 0) AS total_stock_value,
+            COALESCE(SUM(current_stock * selling_price), 0) AS total_selling_value
+        FROM live_stock
+    `;
+
+    let rows: any[] = [];
+    let summaryRow: any = {};
+    if (rawDb) {
+        try {
+            const [rRes, sRes] = await Promise.all([
+                rawDb.query(reportSql, { bind: binds }),
+                rawDb.query(summarySql)
+            ]);
+            rows = rRes[0] || [];
+            summaryRow = sRes[0]?.[0] || {};
+        } catch (err: any) {
+            console.error('[MCP STOCK BALANCE REPORT ERROR]:', err.message);
+        }
+    }
+
+    const items = rows.map((r: any) => {
+        const cur = Number(r.current_stock ?? 0);
+        const reorder = Number(r.reorder_level ?? 0);
+        const rate = Number(r.rate ?? 0);
+        return {
+            id: r.id,
+            outletId: r.outlet_id,
+            code: r.code,
+            barcode: r.barcode || '',
+            name: r.name,
+            brand: r.brand || '',
+            category: r.category || 'General',
+            unit: r.unit || 'PCS',
+            reorderLevel: reorder,
+            rate,
+            sellingPrice: Number(r.selling_price ?? 0),
+            openingBalance: Number(r.opening_balance ?? 0),
+            lastClosedMonth: r.last_closed_month || null,
+            lastClosingQty: r.last_closing_qty !== null && r.last_closing_qty !== undefined ? Number(r.last_closing_qty) : null,
+            qtyIn: Number(r.qty_in ?? 0),
+            qtyOut: Number(r.qty_out ?? 0),
+            currentStock: cur,
+            stockValue: Number((cur * rate).toFixed(2)),
+            status: cur < 0 ? 'NEGATIVE_STOCK' : (cur === 0 ? 'OUT_OF_STOCK' : (cur <= (reorder || 10) ? 'LOW_STOCK' : 'IN_STOCK'))
+        };
+    });
+
+    const narrative = `📊 STOCK BALANCE REPORT (Outlets: ${targetIds.map(i => `#${i}`).join(', ')}, Filter: ${filter})
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+• Total Active SKUs: ${Number(summaryRow.total_items || items.length)}
+• In Stock: ${Number(summaryRow.in_stock_count || 0)} | Low Stock: ${Number(summaryRow.low_stock_count || 0)}
+• Zero Stock: ${Number(summaryRow.zero_stock_count || 0)} | Negative Stock: ${Number(summaryRow.negative_stock_count || 0)}
+• Cost Valuation: ${currency.format(Number(summaryRow.total_stock_value || 0))} | Retail Valuation: ${currency.format(Number(summaryRow.total_selling_value || 0))}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Showing ${items.length} items (sorted lowest stock first):
+${items.slice(0, 15).map(i => `• [${i.status}] ${i.name} (${i.code}${i.brand ? ` | ${i.brand}` : ''}) — Stock: ${i.currentStock} ${i.unit} (In: ${i.qtyIn}, Out: ${i.qtyOut})`).join('\n')}${items.length > 15 ? `\n...and ${items.length - 15} more items.` : ''}`;
+
+    return {
+        scopedOutlets: targetIds,
+        filter,
+        summary: {
+            totalItems: Number(summaryRow.total_items || items.length),
+            inStockCount: Number(summaryRow.in_stock_count || 0),
+            lowStockCount: Number(summaryRow.low_stock_count || 0),
+            zeroStockCount: Number(summaryRow.zero_stock_count || 0),
+            negativeStockCount: Number(summaryRow.negative_stock_count || 0),
+            totalStockValue: Number(summaryRow.total_stock_value || 0),
+            totalSellingValue: Number(summaryRow.total_selling_value || 0)
+        },
+        count: items.length,
+        items,
+        narrative
+    };
+}
+
+export async function toolGetMonthlyStockClosingReport(db: any, outletContext: any = 1, args: any = {}) {
+    const rawDb = resolveDb(db);
+    const scope = normalizeOutletScope(outletContext);
+    const filter = String(args.filter || 'all').toLowerCase();
+    const limit = Math.min(Math.max(Number(args.limit || 200), 1), 1000);
+    const search = (args.search || '').trim();
+    const requestedMonth = String(args.monthKey || '').trim();
+
+    let targetIds = scope.allowedOutletIds;
+    if (args.outletId !== undefined && args.outletId !== null && args.outletId !== '') {
+        const reqId = Number(args.outletId);
+        if (!scope.allowedOutletIds.includes(reqId)) {
+            throw new Error(`Security Access Denied: Outlet #${reqId} is outside your authorized cluster [${scope.allowedOutletIds.join(', ')}].`);
+        }
+        targetIds = [reqId];
+    }
+
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
+    if (rawDb) {
+        try {
+            const { closeCompletedMonthsForOutlet } = require('../jobs/monthlyStockClosingJob');
+            for (const oid of targetIds) {
+                await closeCompletedMonthsForOutlet(rawDb, Number(oid)).catch(() => {});
+            }
+        } catch (_) {}
+    }
+
+    let availableMonths: string[] = [];
+    if (rawDb) {
+        try {
+            const mRes = await rawDb.query(
+                `SELECT DISTINCT month_key FROM monthly_stock_closings WHERE outlet_id IN (${targetIds.join(',')}) ORDER BY month_key DESC`
+            );
+            availableMonths = (mRes[0] || []).map((m: any) => String(m.month_key));
+        } catch (_) {}
+    }
+
+    const effectiveMonth = requestedMonth
+        ? requestedMonth
+        : (availableMonths.length > 0 ? availableMonths[0] : '');
+
+    const binds: any[] = [];
+    let whereSql = `msc.outlet_id IN (${targetIds.join(',')})`;
+    if (effectiveMonth && effectiveMonth.toUpperCase() !== 'ALL') {
+        binds.push(effectiveMonth);
+        whereSql += ` AND msc.month_key = $${binds.length}`;
+    }
+    if (search) {
+        binds.push(`%${search}%`);
+        whereSql += ` AND (msc.item_code ILIKE $${binds.length} OR im.item_name ILIKE $${binds.length} OR im.brand ILIKE $${binds.length})`;
+    }
+    if (filter === 'negative') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) < 0`;
+    } else if (filter === 'zero') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) = 0`;
+    } else if (filter === 'positive') {
+        whereSql += ` AND COALESCE(msc.closing_qty, 0) > 0`;
+    }
+
+    const sql = `
+        SELECT
+            msc.id,
+            msc.outlet_id,
+            msc.item_code AS code,
+            COALESCE(im.item_name, msc.item_code) AS name,
+            COALESCE(im.brand, '') AS brand,
+            COALESCE(im.unit, 'PCS') AS unit,
+            COALESCE(im.item_group, 'General') AS category,
+            msc.month_key,
+            COALESCE(msc.opening_qty, 0) AS opening_qty,
+            COALESCE(msc.total_in, 0) AS total_in,
+            COALESCE(msc.total_out, 0) AS total_out,
+            COALESCE(msc.closing_qty, 0) AS closing_qty,
+            COALESCE(msc.closing_value, 0) AS closing_value,
+            msc.closed_at
+        FROM monthly_stock_closings msc
+        LEFT JOIN item_master im
+            ON im.item_code = msc.item_code
+           AND im.outlet_id = msc.outlet_id
+        WHERE ${whereSql}
+        ORDER BY msc.closing_qty ASC, msc.month_key DESC, COALESCE(im.item_name, msc.item_code) ASC
+        LIMIT ${limit}
+    `;
+
+    let rows: any[] = [];
+    if (rawDb) {
+        try {
+            const res = await rawDb.query(sql, { bind: binds });
+            rows = res[0] || [];
+        } catch (err: any) {
+            console.error('[MCP MONTHLY CLOSING REPORT ERROR]:', err.message);
+        }
+    }
+
+    const items = rows.map((r: any) => {
+        const closingQty = Number(r.closing_qty ?? 0);
+        return {
+            id: r.id,
+            outletId: r.outlet_id,
+            monthKey: r.month_key,
+            code: r.code,
+            name: r.name,
+            brand: r.brand,
+            category: r.category,
+            unit: r.unit,
+            openingQty: Number(r.opening_qty ?? 0),
+            totalIn: Number(r.total_in ?? 0),
+            totalOut: Number(r.total_out ?? 0),
+            closingQty,
+            closingValue: Number(r.closing_value ?? 0),
+            status: closingQty < 0 ? 'NEGATIVE_STOCK' : (closingQty === 0 ? 'ZERO_STOCK' : 'IN_STOCK'),
+            closedAt: r.closed_at
+        };
+    });
+
+    const negativeCount = items.filter(i => i.closingQty < 0).length;
+    const totalValue = items.reduce((s, i) => s + i.closingValue, 0);
+
+    return {
+        scopedOutlets: targetIds,
+        monthKey: effectiveMonth || 'NONE',
+        availableMonths,
+        filter,
+        summary: {
+            totalRows: items.length,
+            negativeCount,
+            totalClosingValue: Number(totalValue.toFixed(2))
+        },
+        items,
+        narrative: `📅 MONTHLY STOCK CLOSING REPORT (Month: ${effectiveMonth || 'N/A'}, Outlets: ${targetIds.map(i => `#${i}`).join(', ')})
+• Rows: ${items.length} | Negative Closing Items: ${negativeCount} | Total Closing Value: ${currency.format(totalValue)}
+${items.slice(0, 15).map(i => `• [${i.monthKey}] ${i.name} (${i.code}) — Opening: ${i.openingQty}, In: ${i.totalIn}, Out: ${i.totalOut}, Closing: ${i.closingQty} ${i.unit}`).join('\n')}`
     };
 }
 
@@ -871,14 +1329,18 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
     }
 
     const searchSql = `
-        SELECT id, item_code, item_name, barcode, item_group, sub_category, unit, rate, opening_balance, outlet_id
-        FROM item_master
-        WHERE is_active = TRUE
-          AND outlet_id IN (${targetIds.join(',')})
-          AND (item_name ILIKE $1 OR item_code ILIKE $1 OR barcode ILIKE $1 OR item_group ILIKE $1)
+        SELECT
+            im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.outlet_id,
+            (COALESCE(im.opening_balance, 0) + COALESCE(SUM(sl.qty_in - sl.qty_out), 0)) AS available_stock
+        FROM item_master im
+        LEFT JOIN stock_ledger sl ON sl.item_code = im.item_code AND sl.outlet_id = im.outlet_id
+        WHERE im.is_active = TRUE
+          AND im.outlet_id IN (${targetIds.join(',')})
+          AND (im.item_name ILIKE $1 OR im.item_code ILIKE $1 OR im.barcode ILIKE $1 OR im.item_group ILIKE $1)
+        GROUP BY im.id, im.item_code, im.item_name, im.barcode, im.item_group, im.sub_category, im.unit, im.rate, im.opening_balance, im.outlet_id
         ORDER BY 
-          CASE WHEN item_name ILIKE $1 THEN 1 ELSE 2 END,
-          item_name ASC
+          CASE WHEN im.item_name ILIKE $1 THEN 1 ELSE 2 END,
+          im.item_name ASC
         LIMIT ${limit}
     `;
 
@@ -901,11 +1363,12 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
         category: r.item_group || r.sub_category || 'General',
         unit: r.unit || 'PCS',
         sellingPrice: Number(r.rate || 0),
-        availableStock: Number(r.opening_balance || 0)
+        availableStock: Number(r.available_stock ?? 0)
     }));
 
+    const currency = await loadCurrency(rawDb, targetIds.length === 1 ? targetIds[0] : scope.primaryOutletId);
     const textOutput = results.length > 0
-        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ₹${r.sellingPrice.toFixed(2)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
+        ? results.map(r => `• ID #${r.id} | ${r.name} (${r.code}) | ${currency.format(r.sellingPrice)} / ${r.unit} | In Stock: ${r.availableStock} (Outlet #${r.outletId})`).join('\n')
         : `No products found matching '${query}' in authorized outlets [${targetIds.join(', ')}].`;
 
     return {
@@ -1083,6 +1546,10 @@ export async function executeTool(db: any, outletContext: any = 1, toolName: str
             return await toolCreateOrderBill(db, outletContext, args);
         case 'get_inventory_status':
             return await toolGetInventoryStatus(db, outletContext, args);
+        case 'get_stock_balance_report':
+            return await toolGetStockBalanceReport(db, outletContext, args);
+        case 'get_monthly_stock_closing_report':
+            return await toolGetMonthlyStockClosingReport(db, outletContext, args);
         case 'search_products':
             return await toolSearchProducts(db, outletContext, args);
         case 'get_order_details':
@@ -1173,6 +1640,11 @@ export async function handleJsonRpc(db: any, outletContext: any = 1, request: an
     }
 
     const scope = normalizeOutletScope(outletContext);
+
+    // JSON-RPC 2.0 Notifications (e.g. notifications/initialized) must not receive an error response
+    if (method && String(method).startsWith('notifications/')) {
+        return null;
+    }
 
     switch (method) {
         case 'initialize':
@@ -1546,6 +2018,8 @@ module.exports = {
     toolAnalyzeSales,
     toolCreateOrderBill,
     toolGetInventoryStatus,
+    toolGetStockBalanceReport,
+    toolGetMonthlyStockClosingReport,
     toolSearchProducts,
     toolGetOrderDetails,
     toolGetCustomerInsights,

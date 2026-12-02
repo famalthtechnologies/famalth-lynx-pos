@@ -1,34 +1,34 @@
-# 🛡️ Developer Guide: Security, Rate Limiting, Anti-DDoS, Caching & Load Balancers
+# Developer Guide: Security, Rate Limiting, Anti-DDoS, Caching & Load Balancers
 
-This document provides a comprehensive technical overview of the production **Security Hardening**, **Multi-Tier Rate Limiting**, **Anti-DDoS Shielding**, **Caching / Idempotency**, and **Load Balancer Integration** built into the backend architecture.
+This document provides a comprehensive technical overview of the production **Security Hardening**, **Multi-Tier Rate Limiting**, **Anti-DDoS Shielding**, **Caching / Idempotency**, and **Load Balancer Integration**built into the backend architecture.
 
 ---
 
-## 🏗️ Architecture Overview
+## Architecture Overview
 
 ```mermaid
 graph TD
     Client["Client Request (Flutter POS / Web / Apps)"]
     LB["Load Balancer / Cloudflare / Nginx (SSL Termination)"]
-    
+
     subgraph Express_Backend["Node.js / Express Security Pipeline"]
         Proxy["trust proxy (1) - Client IP Resolution"]
         SecHeaders["Security Headers (HSTS, CSP, X-Frame-Options)"]
         DDoS["Anti-DDoS Burst Limiter (100 req / 10s)"]
         BodyLimit["Streaming Body Limits (100mb Max)"]
-        
+
         subgraph Route_Rate_Limiters["Route-Specific Rate Limiters"]
             AuthLimit["Login Limiter (10 req / 15m)"]
             ApiLimit["Standard API Limiter (180 req / 1m)"]
             ReportLimit["Heavy Query Limiter (30 req / 1m)"]
         end
-        
+
         Idemp["Idempotency & In-Memory Cache Layer"]
         Ctrl["Business Controllers & Sequelize ORM (Parameterized)"]
     end
-    
+
     DB[(PostgreSQL Database)]
-    
+
     Client --> LB
     LB --> Proxy
     Proxy --> SecHeaders
@@ -42,15 +42,15 @@ graph TD
 
 ---
 
-## 🚦 1. Multi-Tier Rate Limiting Matrix
+## 1. Multi-Tier Rate Limiting Matrix
 
 Implemented in [`backend/middlewares/rateLimit.middleware.ts`](../backend/middlewares/rateLimit.middleware.ts):
 
 | Limiter Name | Target Routes | Window (Time) | Max Requests | Behavior on Exceeded |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ddosBurstLimiter`** | Global (`app.use(ddosBurstLimiter)`) | 10 seconds | 100 req / IP | Drops sudden bot burst floods immediately with HTTP 429 |
-| **`loginLimiter`** | `/api/auth/login`, `/api/auth/pin` | 15 minutes | 10 attempts / IP | Mitigates credential stuffing and brute-force attacks |
-| **`apiLimiter`** | `/api/*` (General POS APIs) | 1 minute | 180 req / IP | Standard operational throughput (3 req/sec continuous) |
+| **`ddosBurstLimiter`**| Global (`app.use(ddosBurstLimiter)`) | 10 seconds | 100 req / IP | Drops sudden bot burst floods immediately with HTTP 429 |
+| **`loginLimiter`**| `/api/auth/login`, `/api/auth/pin` | 15 minutes | 10 attempts / IP | Mitigates credential stuffing and brute-force attacks |
+| **`apiLimiter`**| `/api/*` (General POS APIs) | 1 minute | 180 req / IP | Standard operational throughput (3 req/sec continuous) |
 | **`reportQueryLimiter`**| `/api/reports/*` (Aggregations) | 1 minute | 30 req / IP | Prevents database CPU starvation from heavy analytical joins |
 
 ### Implementation Snippet:
@@ -74,22 +74,22 @@ export const loginLimiter = rateLimit({
 
 ---
 
-## 🛡️ 2. Anti-DDoS Slowloris Socket Protection
+## 2. Anti-DDoS Slowloris Socket Protection
 
-To prevent **Slowloris** and **Slow POST** attacks where malicious actors open hundreds of HTTP connections and transmit data agonizingly slowly to exhaust server socket descriptors:
+To prevent **Slowloris**and **Slow POST**attacks where malicious actors open hundreds of HTTP connections and transmit data agonizingly slowly to exhaust server socket descriptors:
 
 Configured in [`backend/server.ts`](../backend/server.ts):
 
 ```typescript
 // Anti-DDoS Slowloris Socket Protection
-server.keepAliveTimeout = 65000;  // 65s: Synchronized with standard Cloudflare / AWS ALB timeouts
-server.headersTimeout = 66000;    // 66s: Must exceed keepAliveTimeout
-server.requestTimeout = 30000;    // 30s: Drops inactive / hanging requests
+server.keepAliveTimeout = 65000; // 65s: Synchronized with standard Cloudflare / AWS ALB timeouts
+server.headersTimeout = 66000; // 66s: Must exceed keepAliveTimeout
+server.requestTimeout = 30000; // 30s: Drops inactive / hanging requests
 ```
 
 ---
 
-## ⚖️ 3. Load Balancer & Reverse Proxy Topology
+## 3. Load Balancer & Reverse Proxy Topology
 
 When running in cloud environments (e.g., Render, AWS ALB, Nginx, or Kubernetes):
 
@@ -104,7 +104,7 @@ When running in cloud environments (e.g., Render, AWS ALB, Nginx, or Kubernetes)
 
 ---
 
-## ⚡ 4. In-Memory Caching & Idempotency Layer
+## 4. In-Memory Caching & Idempotency Layer
 
 Implemented in [`backend/utils/cache.util.ts`](../backend/utils/cache.util.ts) and [`backend/middlewares/idempotency.middleware.ts`](../backend/middlewares/idempotency.middleware.ts):
 
@@ -113,24 +113,24 @@ Implemented in [`backend/utils/cache.util.ts`](../backend/utils/cache.util.ts) a
 
 ---
 
-## 🔒 5. Production Security Headers & XSS/Clickjacking Mitigation
+## 5. Production Security Headers & XSS/Clickjacking Mitigation
 
 Implemented in [`backend/middlewares/security.middleware.ts`](../backend/middlewares/security.middleware.ts):
 
 | Header | Value | Vulnerability Mitigated |
 | :--- | :--- | :--- |
-| **`X-Frame-Options`** | `SAMEORIGIN` | Mitigates UI redress and **Clickjacking** attacks |
-| **`X-Content-Type-Options`** | `nosniff` | Prevents browsers from executing non-executable MIME types |
-| **`X-XSS-Protection`** | `1; mode=block` | Enables browser reflected cross-site scripting filters |
-| **`Strict-Transport-Security`** | `max-age=31536000; includeSubDomains; preload` | Enforces mandatory **HTTPS (HSTS)** across all subdomains |
-| **`Referrer-Policy`** | `strict-origin-when-cross-origin` | Strips sensitive path data from outbound referrer headers |
-| **`Cross-Origin-Resource-Policy`** | `cross-origin` | Protects assets from unauthorized third-party site embedding |
+| **`X-Frame-Options`**| `SAMEORIGIN` | Mitigates UI redress and **Clickjacking**attacks |
+| **`X-Content-Type-Options`**| `nosniff` | Prevents browsers from executing non-executable MIME types |
+| **`X-XSS-Protection`**| `1; mode=block` | Enables browser reflected cross-site scripting filters |
+| **`Strict-Transport-Security`**| `max-age=31536000; includeSubDomains; preload` | Enforces mandatory **HTTPS (HSTS)**across all subdomains |
+| **`Referrer-Policy`**| `strict-origin-when-cross-origin` | Strips sensitive path data from outbound referrer headers |
+| **`Cross-Origin-Resource-Policy`**| `cross-origin` | Protects assets from unauthorized third-party site embedding |
 
 ---
 
-## 🗄️ 6. Database Parameterization & SQL Injection Defense
+## 6. Database Parameterization & SQL Injection Defense
 
-- All SQL operations in the system execute via **Sequelize ORM** using native parameterized prepared statements:
+- All SQL operations in the system execute via **Sequelize ORM**using native parameterized prepared statements:
   ```typescript
   // Safe parameterized query
   await db.query('SELECT * FROM item_master WHERE outlet_id = :outletId AND item_name ILIKE :search', {
@@ -142,15 +142,15 @@ Implemented in [`backend/middlewares/security.middleware.ts`](../backend/middlew
 
 ---
 
-## 🔄 7. Graceful Process Shutdown & Zero-Downtime Lifecycle
+## 7. Graceful Process Shutdown & Zero-Downtime Lifecycle
 
 ```typescript
 function gracefulShutdown(signal: string): void {
-    console.log(`🛑 [SYSTEM] Received ${signal}. Starting graceful shutdown...`);
+    console.log(` [SYSTEM] Received ${signal}. Starting graceful shutdown...`);
     server.close(async () => {
         if (propertyDb && typeof propertyDb.close === 'function') {
             await propertyDb.close();
-            console.log('💾 PostgreSQL connection pool drained cleanly.');
+            console.log(' PostgreSQL connection pool drained cleanly.');
         }
         process.exit(0);
     });

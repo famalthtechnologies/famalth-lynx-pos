@@ -1,12 +1,12 @@
-# 🛡️ Enterprise Disaster Recovery & Cloud Backup Documentation
+# Enterprise Disaster Recovery & Cloud Backup Documentation
 
-**Module**: Secure Cloud Backup & Bare-Metal Restore System  
-**Version**: 1.0.0  
-**Target Environment**: Local POS, Franchise Outlets, Enterprise Cloud Hub  
+**Module**: Secure Cloud Backup & Bare-Metal Restore System
+**Version**: 1.0.0
+**Target Environment**: Local POS, Franchise Outlets, Enterprise Cloud Hub
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [System Overview & Key Features](#1-system-overview--key-features)
 2. [Cloud Backend (Google Apps Script / Cloud Broker)](#2-cloud-backend-google-apps-script--cloud-broker)
 3. [Client Initialization & Sync Tracker Architecture](#3-client-initialization--sync-tracker-architecture)
@@ -24,7 +24,7 @@ This subsystem provides an enterprise-grade, fully automated disaster recovery (
 - **AES-256-CBC Encryption**: All database backups are encrypted locally before transmission. The cloud only stores `.enc` ciphertext; cloud providers never possess the plaintext database or decryption keys.
 - **Self-Healing State Tracker**: Uses a local write-ahead log (`sync_status.json`) to resume interrupted cloud setups after sudden power outages, internet loss, or hardware reboots.
 - **Automated Retention Policy**: Google Drive automatically purges old backups, keeping only the 3 most recent snapshots to prevent storage bloat.
-- **Blind Recovery**: In the event of catastrophic physical hardware failure, store technicians only need the **Outlet Code** to initiate an automated system rebuild.
+- **Blind Recovery**: In the event of catastrophic physical hardware failure, store technicians only need the **Outlet Code**to initiate an automated system rebuild.
 
 ---
 
@@ -104,7 +104,7 @@ sequenceDiagram
     API->>Cloud: verify_and_get_client(outlet_code)
     Cloud-->>API: { valid: true, property_name, folder_id }
     API-->>UI: Verified! Enable "Recover System" Button
-    
+
     Tech->>UI: Clicks "Execute Bare-Metal Recovery"
     UI->>API: POST /api/recovery/execute
     API->>Cloud: download_config & download_latest_backup
@@ -119,7 +119,7 @@ sequenceDiagram
 ### Phase 1: Verification (Flutter UI)
 1. Launch app on replacement machine and select **Existing Client Setup**.
 2. Enter the registered **Outlet Code** (e.g. `RET_001`).
-3. The system queries the cloud broker. Upon validation, the store name displays and unlocks the **Recover System** action.
+3. The system queries the cloud broker. Upon validation, the store name displays and unlocks the **Recover System**action.
 
 ### Phase 2: Autonomous Rebuild (Node.js Engine)
 1. **Rebuild Identity**: `client.json` is recreated from verified cloud records.
@@ -135,10 +135,10 @@ sequenceDiagram
 
 | Symptom | Probable Cause | Corrective Resolution |
 | :--- | :--- | :--- |
-| **Recovery dialog shows early, but database tables are empty.** | Node.js returned HTTP response before `psql` child process finished. | Ensure `res.json({success: true})` is placed strictly after the database import promise resolves. |
-| **Application crashes in infinite restart loop.** | PM2 or Nodemon is watching `client.json` or `config.json` file writes. | Add `client.json`, `sync_status.json`, and `config.json` to process watcher `--ignore` configurations. |
-| **Backup uploads successfully but file size is 0 KB.** | `pg_dump` failed due to invalid PostgreSQL credentials or empty schema. | Verify PostgreSQL connection credentials in `config.enc` and confirm the database service is running locally. |
-| **Cloud storage folder has multiple duplicate configs.** | Missing overwrite flag during cloud upload. | Ensure the cloud broker executes a soft-delete / trash on existing `config.enc` before creating the replacement. |
+| **Recovery dialog shows early, but database tables are empty.**| Node.js returned HTTP response before `psql` child process finished. | Ensure `res.json({success: true})` is placed strictly after the database import promise resolves. |
+| **Application crashes in infinite restart loop.**| PM2 or Nodemon is watching `client.json` or `config.json` file writes. | Add `client.json`, `sync_status.json`, and `config.json` to process watcher `--ignore` configurations. |
+| **Backup uploads successfully but file size is 0 KB.**| `pg_dump` failed due to invalid PostgreSQL credentials or empty schema. | Verify PostgreSQL connection credentials in `config.enc` and confirm the database service is running locally. |
+| **Cloud storage folder has multiple duplicate configs.**| Missing overwrite flag during cloud upload. | Ensure the cloud broker executes a soft-delete / trash on existing `config.enc` before creating the replacement. |
 
 ---
 

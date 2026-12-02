@@ -1,10 +1,10 @@
 # Developer Guide: Staff PIN Authentication & Quick User Selector Dropdown
 
-This technical guide documents the architectural design, database schemas, REST APIs, and client implementations for the **Staff Quick PIN Authentication** and **Quick User Selection** subsystem.
+This technical guide documents the architectural design, database schemas, REST APIs, and client implementations for the **Staff Quick PIN Authentication**and **Quick User Selection**subsystem.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & System Design](#1-architecture--system-design)
 2. [Database Schema & Migration (Version 113)](#2-database-schema--migration-version-113)
 3. [Backend API Endpoints](#3-backend-api-endpoints)
@@ -54,7 +54,7 @@ sequenceDiagram
 ```sql
 -- Migration Version: 113
 BEGIN;
-ALTER TABLE users 
+ALTER TABLE users
   ADD COLUMN IF NOT EXISTS pin_code VARCHAR(100) DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS show_in_quick_login BOOLEAN DEFAULT TRUE;
 COMMIT;

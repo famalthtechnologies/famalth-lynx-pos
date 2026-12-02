@@ -1,10 +1,10 @@
-# 🌐 Web Deployment Guide (Local & Render Cloud)
+# Web Deployment Guide (Local & Render Cloud)
 
-This guide provides complete, step-by-step instructions for testing the **Retail POS Web Application** locally and deploying it to [Render.com](https://render.com) so users can access the application from any web browser.
+This guide provides complete, step-by-step instructions for testing the **Retail POS Web Application**locally and deploying it to [Render.com](https://render.com) so users can access the application from any web browser.
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 - [Overview & Architecture](#-overview--architecture)
 - [Prerequisites](#-prerequisites)
@@ -17,9 +17,9 @@ This guide provides complete, step-by-step instructions for testing the **Retail
 
 ---
 
-## 🏗️ Overview & Architecture
+## Overview & Architecture
 
-The web application combines the **Flutter Web** user interface with the **Express.js (Node.js)** backend API into a single unified deployment model:
+The web application combines the **Flutter Web**user interface with the **Express.js (Node.js)**backend API into a single unified deployment model:
 
 ```
 [ Web Browser User ] ──(HTTPS)──> [ Express Backend Server on Render ]
@@ -29,12 +29,12 @@ The web application combines the **Flutter Web** user interface with the **Expre
 ```
 
 ### Key Highlights:
-- **Zero Configuration for Users:** When users visit `https://your-app.onrender.com`, the Flutter Web interface loads automatically and connects to the backend on the same domain (`Uri.base.origin`).
-- **Non-Breaking Design:** Desktop (Windows/Linux/macOS) and mobile (Android/iOS) apps continue using offline `server_config.json` without any changes.
+- **Zero Configuration for Users:**When users visit `https://your-app.onrender.com`, the Flutter Web interface loads automatically and connects to the backend on the same domain (`Uri.base.origin`).
+- **Non-Breaking Design:**Desktop (Windows/Linux/macOS) and mobile (Android/iOS) apps continue using offline `server_config.json` without any changes.
 
 ---
 
-## 🛠️ Prerequisites
+## Prerequisites
 
 Before deploying, ensure you have:
 1. [Flutter SDK](https://docs.flutter.dev/get-started/install) installed locally (v3.x+).
@@ -44,7 +44,7 @@ Before deploying, ensure you have:
 
 ---
 
-## 💻 Phase 1: Local Web Testing
+## Phase 1: Local Web Testing
 
 Test the web app on your local machine before deploying to Render.
 
@@ -83,13 +83,13 @@ node server.js
 
 ### Step 4: Verify in Web Browser
 1. Open Google Chrome, Edge, or Safari and go to:
-   - **Web UI:** `http://localhost:3000`
-   - **API Health Check:** `http://localhost:3000/health`
+   - **Web UI:**`http://localhost:3000`
+   - **API Health Check:**`http://localhost:3000/health`
 2. Test user login, registration, dashboard loading, and sales screen.
 
 ---
 
-## ☁️ Phase 2: Deploying to Render.com
+## Phase 2: Deploying to Render.com
 
 ---
 
@@ -107,11 +107,11 @@ Render can automatically build and provision both the PostgreSQL database and th
 
 2. **Deploy on Render:**
    - Log into your [Render Dashboard](https://dashboard.render.com).
-   - Click **New +** → **Blueprint**.
+   - Click **New +**→ **Blueprint**.
    - Connect your GitHub repository (`RetailSale`).
    - Render will detect `render.yaml` and prompt you to create:
-     - **Database:** `retail-sale-db` (PostgreSQL)
-     - **Web Service:** `retail-sale-backend` (using `Dockerfile.web`)
+     - **Database:**`retail-sale-db` (PostgreSQL)
+     - **Web Service:**`retail-sale-backend` (using `Dockerfile.web`)
    - Click **Apply**.
 
 3. **Access Your Live Web App:**
@@ -125,26 +125,26 @@ Render can automatically build and provision both the PostgreSQL database and th
 If you prefer setting up services manually on Render:
 
 #### Step 1: Create PostgreSQL Database on Render
-1. In Render Dashboard, click **New +** → **PostgreSQL**.
-2. **Name:** `retail-sale-db`
-3. **Database Name:** `retailsale_db`
-4. **User:** `retailsale_user`
-5. **Plan:** `Free`
-6. Click **Create Database** and copy the **Internal Database URL**.
+1. In Render Dashboard, click **New +**→ **PostgreSQL**.
+2. **Name:**`retail-sale-db`
+3. **Database Name:**`retailsale_db`
+4. **User:**`retailsale_user`
+5. **Plan:**`Free`
+6. Click **Create Database**and copy the **Internal Database URL**.
 
 #### Step 2: Create Web Service on Render
-1. In Render Dashboard, click **New +** → **Web Service**.
+1. In Render Dashboard, click **New +**→ **Web Service**.
 2. Connect your GitHub repository.
 3. Configure the settings:
 
 | Setting | Value |
 | :--- | :--- |
-| **Name** | `retail-sale-web` |
-| **Language / Runtime** | `Docker` |
-| **Dockerfile Path** | `./Dockerfile.web` |
-| **Docker Context** | `.` |
-| **Branch** | `main` |
-| **Plan** | `Free` |
+| **Name**| `retail-sale-web` |
+| **Language / Runtime**| `Docker` |
+| **Dockerfile Path**| `./Dockerfile.web` |
+| **Docker Context**| `.` |
+| **Branch**| `main` |
+| **Plan**| `Free` |
 
 4. Under **Environment Variables**, add:
 
@@ -161,7 +161,7 @@ If you prefer setting up services manually on Render:
 
 ---
 
-## 🔑 Environment Variables Reference
+## Environment Variables Reference
 
 | Variable | Example / Default | Description |
 | :--- | :--- | :--- |
@@ -174,16 +174,16 @@ If you prefer setting up services manually on Render:
 
 ---
 
-## ❓ Troubleshooting & FAQ
+## Troubleshooting & FAQ
 
 ### Q: The page shows 404 when I refresh a sub-route on the web app.
-**A:** Ensure `server.js` has the SPA catch-all middleware active. `server.js` automatically redirects non-API GET requests back to `index.html` when `backend/public/` exists.
+**A:**Ensure `server.js` has the SPA catch-all middleware active. `server.js` automatically redirects non-API GET requests back to `index.html` when `backend/public/` exists.
 
 ### Q: Does this break the Windows Desktop or Mobile offline apps?
-**A:** **No.** Non-web platforms (Windows, macOS, Linux, Android, iOS) continue reading `server_config.json` and operating offline. The web configuration is strictly isolated inside `if (kIsWeb)` guards.
+**A:** **No.**Non-web platforms (Windows, macOS, Linux, Android, iOS) continue reading `server_config.json` and operating offline. The web configuration is strictly isolated inside `if (kIsWeb)` guards.
 
 ### Q: Why is the first request slow on Render Free Tier?
-**A:** Web services on Render's free tier automatically spin down after 15 minutes of inactivity. The first request after sleep will take 30-50 seconds to start up the container.
+**A:**Web services on Render's free tier automatically spin down after 15 minutes of inactivity. The first request after sleep will take 30-50 seconds to start up the container.
 
 ---
 

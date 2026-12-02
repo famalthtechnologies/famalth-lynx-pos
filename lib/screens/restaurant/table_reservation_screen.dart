@@ -5,6 +5,7 @@ import '../../controllers/restaurant/restaurant_controller.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import 'reservation_report_screen.dart';
+import '../../core/currency/currency_service.dart';
 
 class TableReservationScreen extends StatefulWidget {
   const TableReservationScreen({
@@ -1251,8 +1252,8 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                   controller: _hallRateCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
-                    labelText: 'Rate / Venue (₹)',
-                    helperText: 'Total: ₹${hall.toStringAsFixed(0)}',
+                    labelText: 'Rate / Venue (${CurrencyService.code})',
+                    helperText: 'Total: ${CurrencyService.format(hall)}',
                     isDense: true,
                     border: const OutlineInputBorder(),
                   ),
@@ -1266,8 +1267,8 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                     controller: _perPersonRateCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
-                      labelText: 'Food Rate / Person (₹)',
-                      helperText: '$_guestCount Pax × ₹${_perPersonRate.toStringAsFixed(0)} = ₹${perPersonTot.toStringAsFixed(0)}',
+                      labelText: 'Food Rate / Person (${CurrencyService.code})',
+                      helperText: '$_guestCount Pax × ${CurrencyService.format(_perPersonRate)} = ${CurrencyService.format(perPersonTot)}',
                       isDense: true,
                       border: const OutlineInputBorder(),
                     ),
@@ -1279,8 +1280,8 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                 child: TextField(
                   controller: _bookingAmtCtrl,
                   readOnly: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Booking Amount (Auto ₹)',
+                  decoration: InputDecoration(
+                    labelText: 'Booking Amount (Auto ${CurrencyService.code})',
                     filled: true,
                     fillColor: Color(0xFFF1F5F9),
                     isDense: true,
@@ -1293,7 +1294,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                 child: TextField(
                   controller: _advancePaidCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Advance Paid (₹)', isDense: true, border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: 'Advance Paid (${CurrencyService.code})', isDense: true, border: OutlineInputBorder()),
                   onChanged: (_) => setState(() {}),
                 ),
               ),
@@ -1362,7 +1363,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${m['item_name']}  (@ ₹${r.toStringAsFixed(2)})',
+                        '${m['item_name']}  (@ ${CurrencyService.format(r)})',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                       ),
                     ),
@@ -1389,7 +1390,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                     SizedBox(
                       width: 95,
                       child: Text(
-                        _hasPerPersonCharge ? 'Included (₹0)' : '₹${(q * r).toStringAsFixed(2)}',
+                        _hasPerPersonCharge ? 'Included (${CurrencyService.format(0)})' : '${CurrencyService.format((q * r))}',
                         textAlign: TextAlign.right,
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
@@ -1439,7 +1440,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${ex['item_name']}  (@ ₹${r.toStringAsFixed(2)})',
+                        '${ex['item_name']}  (@ ${CurrencyService.format(r)})',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                       ),
                     ),
@@ -1466,7 +1467,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                     SizedBox(
                       width: 85,
                       child: Text(
-                        '₹${(q * r).toStringAsFixed(2)}',
+                        '${CurrencyService.format((q * r))}',
                         textAlign: TextAlign.right,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                       ),
@@ -1493,16 +1494,16 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
               spacing: 16,
               runSpacing: 6,
               children: [
-                Text('Hall ($_hallCount × ₹${_hallRate.toStringAsFixed(0)}): ₹${hall.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                Text('Hall ($_hallCount × ${CurrencyService.format(_hallRate)}): ${CurrencyService.format(hall)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 if (_pricingMode == 'VENUE_AND_FOOD' && perPersonTot > 0)
-                  Text('Food ($_guestCount × ₹${_perPersonRate.toStringAsFixed(0)}): ₹${perPersonTot.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text('Food ($_guestCount × ${CurrencyService.format(_perPersonRate)}): ${CurrencyService.format(perPersonTot)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 if (itemsTot > 0)
-                  Text('Menu Items: ₹${itemsTot.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text('Menu Items: ${CurrencyService.format(itemsTot)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 if (extraTot > 0)
-                  Text('Extra/Decor: ₹${extraTot.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                Text('Total Cost: ₹${totalCost.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: primaryBlue)),
-                Text('Advance: ₹${advPaid.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green)),
-                Text('Balance: ₹${balance.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.deepOrange)),
+                  Text('Extra/Decor: ${CurrencyService.format(extraTot)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                Text('Total Cost: ${CurrencyService.format(totalCost)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: primaryBlue)),
+                Text('Advance: ${CurrencyService.format(advPaid)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green)),
+                Text('Balance: ${CurrencyService.format(balance)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.deepOrange)),
               ],
             ),
           ),
@@ -1557,7 +1558,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                       child: TextField(
                         controller: rateCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Rate (₹)', isDense: true, border: OutlineInputBorder()),
+                        decoration: InputDecoration(labelText: 'Rate (${CurrencyService.code})', isDense: true, border: OutlineInputBorder()),
                       ),
                     ),
                   ],
@@ -1625,7 +1626,7 @@ class _TableReservationScreenState extends State<TableReservationScreen> {
                         return ListTile(
                           dense: true,
                           title: Text((it['item_name'] ?? '').toString()),
-                          trailing: Text('₹${rate.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          trailing: Text('${CurrencyService.format(rate)}', style: const TextStyle(fontWeight: FontWeight.bold)),
                           onTap: () => Navigator.pop(dCtx, it),
                         );
                       },

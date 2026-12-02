@@ -4,7 +4,7 @@ This technical guide documents the internal architecture of the **Plugin Develop
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Hook Dispatch Sequence](#1-architecture--hook-dispatch-sequence)
 2. [Plugin Runner & Cloud Deployment Safety](#2-plugin-runner--cloud-deployment-safety)
 3. [Supported Lifecycle Hooks & Payload Specs](#3-supported-lifecycle-hooks--payload-specs)

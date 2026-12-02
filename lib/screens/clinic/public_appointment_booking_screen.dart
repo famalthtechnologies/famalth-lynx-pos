@@ -18,6 +18,13 @@ import '../../widgets/app_setup_qr_dialog.dart';
 import '../dashboard/server_config_screen.dart';
 import 'clinic_splash_screen.dart';
 
+String _formatDoctorFee(dynamic amount, dynamic doctor) => CurrencyService.formatFor(
+      amount,
+      symbol: doctor['currency_symbol']?.toString(),
+      position: doctor['currency_symbol_position']?.toString(),
+      decimals: int.tryParse('${doctor['currency_decimals']}'),
+    );
+
 class PublicAppointmentBookingScreen extends StatefulWidget {
   final dynamic initialOutletId;
   final String? initialDoctorName;
@@ -1405,17 +1412,8 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
               ),
               const SizedBox(height: 14),
 
-              // Active Therapy Packages & Subscriptions (filtered strictly for clinic therapy packages)
               (() {
-                final clinicPackages = _patientSubscriptions.where((sub) {
-                  final nameLower = (sub['package_name'] ?? '').toString().toLowerCase();
-                  return !(nameLower.contains('milk') ||
-                      nameLower.contains('rice') ||
-                      nameLower.contains('backpack') ||
-                      nameLower.contains('oil') ||
-                      nameLower.contains('ghee') ||
-                      nameLower.contains('dairy'));
-                }).toList();
+                final clinicPackages = _patientSubscriptions;
 
                 if (clinicPackages.isEmpty) return const SizedBox.shrink();
 
@@ -2300,7 +2298,7 @@ class _DoctorClinicCardState extends State<_DoctorClinicCard> {
                         border: Border.all(color: const Color(0xFF86EFAC)),
                       ),
                       child: Text(
-                        CurrencyService.format(fee),
+                        _formatDoctorFee(fee, doc),
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF16A34A)),
                       ),
                     ),
@@ -3399,7 +3397,7 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                         const SizedBox(height: 4),
                         Text('🏥 Clinic / OPD: ${widget.doctor['clinic_name'] ?? 'Main Clinic'}', style: const TextStyle(fontSize: 12, color: Color(0xFF166534))),
                         const SizedBox(height: 4),
-                        Text(isPack ? '🎟️ Covered by Package: $packName' : '💳 Consultation Fee: ${CurrencyService.format(fee)} ($payStatus)', style: const TextStyle(fontSize: 12, color: Color(0xFF166534))),
+                        Text(isPack ? '🎟️ Covered by Package: $packName' : '💳 Consultation Fee: ${_formatDoctorFee(fee, _selectedDoctor)} ($payStatus)', style: const TextStyle(fontSize: 12, color: Color(0xFF166534))),
                         const SizedBox(height: 4),
                         Text('🔖 Appointment Token: #${res['data']?['token_number'] ?? res['data']?['id'] ?? ''}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
                       ],
@@ -3544,7 +3542,7 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                           return DropdownMenuItem<int>(
                             value: d['id'] as int,
                             child: Text(
-                              '${d['name']} - ${d['speciality']} (${CurrencyService.format(dFee)})',
+                              '${d['name']} - ${d['speciality']} (${_formatDoctorFee(dFee, d)})',
                               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                             ),
                           );
@@ -3935,7 +3933,7 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                             border: Border.all(color: _paymentOption == 'PACKAGE' ? const Color(0xFFD8B4FE) : const Color(0xFF86EFAC)),
                           ),
                           child: Text(
-                            _paymentOption == 'PACKAGE' ? 'Covered by Package' : 'Fee: ${CurrencyService.format(fee)}',
+                            _paymentOption == 'PACKAGE' ? 'Covered by Package' : 'Fee: ${_formatDoctorFee(fee, _selectedDoctor)}',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 11.5,
@@ -3982,7 +3980,7 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                                   final left = int.tryParse('${sub['remaining_sessions']}') ?? (total - done);
                                   return ChoiceChip(
                                     avatar: Icon(Icons.check_circle, size: 14, color: isSel ? Colors.white : const Color(0xFF7C3AED)),
-                                    label: Text('${sub['package_name']} ($left Left) • Free (€0.00)'),
+                                    label: Text('${sub['package_name']} ($left Left) • Free (${_formatDoctorFee(0, _selectedDoctor)})'),
                                     selected: isSel,
                                     selectedColor: const Color(0xFF7C3AED),
                                     backgroundColor: Colors.white,
@@ -4025,7 +4023,7 @@ class _DoctorBookingDialogState extends State<_DoctorBookingDialog> {
                           runSpacing: 6,
                           children: [
                             ChoiceChip(
-                              label: Text(_activePackages.isNotEmpty ? 'Standard Consultation (${CurrencyService.format(rawFee)})' : 'Pay Later at Clinic (Reception Desk)'),
+                              label: Text(_activePackages.isNotEmpty ? 'Standard Consultation (${_formatDoctorFee(rawFee, _selectedDoctor)})' : 'Pay Later at Clinic (Reception Desk)'),
                               selected: _paymentOption == 'PAY_LATER',
                               selectedColor: const Color(0xFF0F766E),
                               labelStyle: TextStyle(

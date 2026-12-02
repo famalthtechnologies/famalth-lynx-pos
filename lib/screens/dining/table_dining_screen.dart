@@ -874,7 +874,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       builder: (modalCtx) {
         return StatefulBuilder(
           builder: (modalCtx, setDialogState) {
-            final currency = _getEffectiveCurrency();
+
             double extraPriceTotal = 0.0;
             selectedModsMap.forEach((name, qty) {
               final mod = availableModifiers.firstWhere((m) => m['name'] == name, orElse: () => {'price': 0.0});
@@ -931,7 +931,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Base: $currency${basePrice.toStringAsFixed(2)} | Item Total: $currency${finalUnitPrice.toStringAsFixed(2)}',
+                              'Base: ${_formatAmount(basePrice)} | Item Total: ${_formatAmount(finalUnitPrice)}',
                               style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                             ),
                           ],
@@ -1013,7 +1013,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                                   ),
                                 ),
                                 Text(
-                                  '+$currency${modPrice.toStringAsFixed(2)}',
+                                  '+${_formatAmount(modPrice)}',
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF16A34A)),
                                 ),
                                 if (isSelected) ...[
@@ -1110,7 +1110,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                           final mod = availableModifiers.firstWhere((m) => m['name'] == name, orElse: () => {'price': 0.0});
                           final double price = mod['price'] as double;
                           final String label = qty > 1 ? '$name (x$qty)' : name;
-                          modDetails.add('$label (+$currency${(price * qty).toStringAsFixed(2)})');
+                          modDetails.add('$label (+${_formatAmount((price * qty))})');
                           modObjects.add({
                             'id': mod['id'],
                             'name': name,
@@ -1137,7 +1137,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                         Navigator.pop(modalCtx);
                       },
                       child: Text(
-                        'Save Customization ($currency${finalUnitPrice.toStringAsFixed(2)})',
+                        'Save Customization (${_formatAmount(finalUnitPrice)})',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                       ),
                     ),
@@ -1155,16 +1155,12 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
     return _cart[itemId]?['qty'] as int? ?? 0;
   }
 
-  String _getEffectiveCurrency() {
-    final resCurrency = _restaurantData?['currency'] ?? _restaurantData?['currency_symbol'];
-    if (resCurrency != null && resCurrency.toString().trim().isNotEmpty) {
-      return resCurrency.toString().trim();
-    }
-    if (CurrencyService.symbol.isNotEmpty) {
-      return CurrencyService.symbol;
-    }
-    return '₹';
-  }
+  String _formatAmount(num amount) => CurrencyService.formatFor(
+        amount,
+        symbol: (_restaurantData?['currency_symbol'] ?? _restaurantData?['currency'])?.toString(),
+        position: _restaurantData?['currency_symbol_position']?.toString(),
+        decimals: int.tryParse('${_restaurantData?['currency_decimals']}'),
+      );
 
   double _getCartSubtotal() {
     double sum = 0.0;
@@ -1544,7 +1540,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       backgroundColor: Colors.transparent,
       builder: (ctx) => _PaymentGatewayBottomSheet(
         amount: amount,
-        currency: _getEffectiveCurrency(),
+        formatAmount: _formatAmount,
         restaurantName: _restaurantData?['property_name'] ?? 'Restaurant',
         tableName: _tableData?['table_name'] ?? '',
         isGatewayEnabled: isGatewayEnabled,
@@ -1682,7 +1678,6 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       );
     }
 
-    final currency = _getEffectiveCurrency();
     final filteredItems = _getFilteredItems();
 
     return Scaffold(
@@ -1728,9 +1723,9 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
                 // 4. CONTENT SLIVERS BASED ON ACTIVE TAB
                 if (_currentMainTab == 0)
-                  ..._buildFoodMenuSlivers(filteredItems, currency)
+                  ..._buildFoodMenuSlivers(filteredItems)
                 else
-                  ..._buildOrderHistorySlivers(currency),
+                  ..._buildOrderHistorySlivers(),
               ],
             ),
 
@@ -1740,7 +1735,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                 left: 16,
                 right: 16,
                 bottom: 16,
-                child: _buildFloatingCartBar(currency),
+                child: _buildFloatingCartBar(),
               ),
           ],
         ),
@@ -2011,7 +2006,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                                               ),
                                               DataCell(
                                                 Text(
-                                                  '${_getEffectiveCurrency()}${price.toStringAsFixed(0)}',
+                                                  '${_formatAmount(price)}',
                                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                                                 ),
                                               ),
@@ -2706,7 +2701,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
   // --- FOOD MENU SLIVERS ---
 
-  List<Widget> _buildFoodMenuSlivers(List<dynamic> filteredItems, String currency) {
+  List<Widget> _buildFoodMenuSlivers(List<dynamic> filteredItems) {
     final int totalCount = filteredItems.length;
     final int visibleCount = totalCount.clamp(0, _displayedItemLimit);
     final visibleItems = filteredItems.take(visibleCount).toList();
@@ -2739,7 +2734,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
                     final item = visibleItems[index];
-                    return _buildFoodItemCard(item, currency);
+                    return _buildFoodItemCard(item);
                   },
                   childCount: visibleItems.length,
                 ),
@@ -2784,7 +2779,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
   // --- ORDER HISTORY & LIVE STATUS SLIVERS ---
 
-  List<Widget> _buildOrderHistorySlivers(String currency) {
+  List<Widget> _buildOrderHistorySlivers() {
     if (_activeOrders.isEmpty) {
       return [
         SliverToBoxAdapter(
@@ -2962,7 +2957,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final bill = _tableBills[index];
-                return _buildTableBillOverviewCard(bill, currency);
+                return _buildTableBillOverviewCard(bill);
               },
               childCount: _tableBills.length,
             ),
@@ -2975,7 +2970,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final kot = _activeOrders[index];
-                return _buildOrderHistoryCard(kot, currency);
+                return _buildOrderHistoryCard(kot);
               },
               childCount: _activeOrders.length,
             ),
@@ -2987,7 +2982,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
   // --- ORDER HISTORY CARD ---
 
   
-  Widget _buildTableBillOverviewCard(dynamic bill, String currency) {
+  Widget _buildTableBillOverviewCard(dynamic bill) {
     final String tag = (bill['client_tag'] ?? 'Bill 1').toString();
     final String custName = (bill['customer_name'] ?? 'Guest').toString();
     final String seatLabel = (bill['sub_table'] ?? (bill['seat'] != null && bill['seat'].toString().isNotEmpty ? 'Seat ${bill['seat']}' : '')).toString();
@@ -3107,7 +3102,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
             children: [
               const Text('Bill Total:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: darkBg)),
               Text(
-                '$currency${total.toStringAsFixed(2)}',
+                '${_formatAmount(total)}',
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF0F172A)),
               ),
             ],
@@ -3133,16 +3128,16 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
     return null;
   }
 
-  Widget _buildOrderHistoryCard(dynamic kot, String currency) {
+  Widget _buildOrderHistoryCard(dynamic kot) {
     try {
-      return _buildOrderHistoryCardInternal(kot, currency);
+      return _buildOrderHistoryCardInternal(kot);
     } catch (e, st) {
       debugPrint('[ORDER_CARD_ERROR] $e\n$st');
-      return _buildSafeFallbackOrderCard(kot, currency, e.toString());
+      return _buildSafeFallbackOrderCard(kot, e.toString());
     }
   }
 
-  Widget _buildSafeFallbackOrderCard(dynamic kot, String currency, String err) {
+  Widget _buildSafeFallbackOrderCard(dynamic kot, String err) {
     final kotNo = (kot is Map ? (kot['kot_no'] ?? kot['id']) : 'Order').toString();
     final rawStatus = (kot is Map ? (kot['status'] ?? 'Pending') : 'Pending').toString();
     final isCancelled = rawStatus.toLowerCase() == 'cancelled' || rawStatus.toLowerCase() == 'rejected';
@@ -3284,7 +3279,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '$currency${lineTotal.toStringAsFixed(2)}',
+                            '${_formatAmount(lineTotal)}',
                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: darkBg),
                           ),
                         ],
@@ -3302,7 +3297,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
               children: [
                 const Text('Order Total:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: darkBg)),
                 Text(
-                  '$currency${kotTotal.toStringAsFixed(2)}',
+                  '${_formatAmount(kotTotal)}',
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: darkBg),
                 ),
               ],
@@ -3313,7 +3308,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
     );
   }
 
-  Widget _buildOrderHistoryCardInternal(dynamic kot, String currency) {
+  Widget _buildOrderHistoryCardInternal(dynamic kot) {
     final kotNo = (kot['kot_no'] ?? kot['id'] ?? '').toString();
     final items = kot['items'] as List<dynamic>? ?? [];
     final rawStatus = (kot['status'] ?? 'Pending').toString();
@@ -3616,12 +3611,12 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '$currency${lineTotal.toStringAsFixed(2)}',
+                                  '${_formatAmount(lineTotal)}',
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: darkBg),
                                 ),
                                 if (qty > 1 && price > 0)
                                   Text(
-                                    '@ $currency${price.toStringAsFixed(2)}',
+                                    '@ ${_formatAmount(price)}',
                                     style: const TextStyle(fontSize: 9.5, color: Color(0xFF64748B)),
                                   ),
                               ],
@@ -3687,7 +3682,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
-                        'Discount: -$currency${cardDiscountAmt.toStringAsFixed(2)}',
+                        'Discount: -${_formatAmount(cardDiscountAmt)}',
                         style: const TextStyle(fontSize: 10.5, color: Color(0xFF16A34A), fontWeight: FontWeight.bold),
                       ),
                     )
@@ -3702,7 +3697,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                         border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
                       child: Text(
-                        'Charges: +$currency${cardChargeAmt.toStringAsFixed(2)}',
+                        'Charges: +${_formatAmount(cardChargeAmt)}',
                         style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569), fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -3738,7 +3733,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
               // Total Amount
               Text(
-                'Total: $currency${kotTotal.toStringAsFixed(2)}',
+                'Total: ${_formatAmount(kotTotal)}',
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: darkBg),
               ),
             ],
@@ -3796,7 +3791,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                       const Icon(Icons.check_circle, size: 14, color: Color(0xFF16A34A)),
                       const SizedBox(width: 5),
                       Text(
-                        'Paid ($currency${kotTotal.toStringAsFixed(2)})',
+                        'Paid (${_formatAmount(kotTotal)})',
                         style: const TextStyle(
                           color: Color(0xFF16A34A),
                           fontWeight: FontWeight.bold,
@@ -3815,7 +3810,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.payment, size: 14),
-                  label: Text('Pay Bill $currency${kotTotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  label: Text('Pay Bill ${_formatAmount(kotTotal)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   onPressed: () {
                     _openPaymentGatewaySheet(
                       context: context,
@@ -5192,7 +5187,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
   // --- ITEM CARD (SWIGGY/ZOMATO STYLE) ---
 
-  Widget _buildFoodItemCard(dynamic item, String currency) {
+  Widget _buildFoodItemCard(dynamic item) {
     final itemId = item['id'] as int;
     final name = item['item_name'] ?? '';
     final desc = (item['description'] ?? '').toString().trim();
@@ -5300,7 +5295,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
                 // Price
                 Text(
-                  '$currency${price.toStringAsFixed(2)}',
+                  '${_formatAmount(price)}',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 15,
@@ -5427,7 +5422,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
   // --- FLOATING BOTTOM CART BAR ---
 
-  Widget _buildFloatingCartBar(String currency) {
+  Widget _buildFloatingCartBar() {
     final count = _getTotalCartItems();
     final subtotal = _getCartSubtotal();
 
@@ -5455,7 +5450,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '$count ${count == 1 ? "ITEM" : "ITEMS"}  •  $currency${subtotal.toStringAsFixed(2)}',
+                  '$count ${count == 1 ? "ITEM" : "ITEMS"}  •  ${_formatAmount(subtotal)}',
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const Text(
@@ -5483,7 +5478,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
   // --- CART BOTTOM SHEET ---
 
   void _showCartBottomSheet() {
-    final currency = _getEffectiveCurrency();
+
 
     showModalBottomSheet(
       context: context,
@@ -5568,7 +5563,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '$currency${price.toStringAsFixed(2)} each',
+                                            '${_formatAmount(price)} each',
                                             style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                           ),
                                         ],
@@ -5617,7 +5612,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                                     ),
                                     const SizedBox(width: 16),
                                     Text(
-                                      '$currency${(price * qty).toStringAsFixed(2)}',
+                                      '${_formatAmount((price * qty))}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: darkBg),
                                     ),
                                   ],
@@ -5711,22 +5706,22 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                           ),
                           child: Column(
                             children: [
-                              _billRow('Sub Total', '$currency${subtotal.toStringAsFixed(2)}'),
+                              _billRow('Sub Total', '${_formatAmount(subtotal)}'),
                               if (taxableAmount > 0 && (taxableAmount - subtotal).abs() > 0.01) ...[
                                 const SizedBox(height: 4),
-                                _billRow('Taxable Value', '$currency${taxableAmount.toStringAsFixed(2)}'),
+                                _billRow('Taxable Value', '${_formatAmount(taxableAmount)}'),
                               ],
                               if (exclusiveTax > 0 || totalTax > 0) ...[
                                 const SizedBox(height: 4),
                                 _billRow(
                                   inclusiveTax > 0 && exclusiveTax > 0
-                                      ? 'Taxes & Levies ($currency${inclusiveTax.toStringAsFixed(2)} incl.)'
+                                      ? 'Taxes & Levies (${_formatAmount(inclusiveTax)} incl.)'
                                       : (inclusiveTax > 0 ? 'Taxes (Included in price)' : 'Taxes & Levies'),
-                                  '$currency${totalTax.toStringAsFixed(2)}',
+                                  '${_formatAmount(totalTax)}',
                                 ),
                               ],
                               const Divider(height: 12),
-                              _billRow('Order Estimate', '$currency${grandTotal.toStringAsFixed(2)}', isBold: true),
+                              _billRow('Order Estimate', '${_formatAmount(grandTotal)}', isBold: true),
                             ],
                           ),
                         ),
@@ -5754,7 +5749,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                         label: _submittingOrder
                             ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                             : Text(
-                                'Send Order to Kitchen ($currency${grandTotal.toStringAsFixed(2)})',
+                                'Send Order to Kitchen (${_formatAmount(grandTotal)})',
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
                         onPressed: _submittingOrder ? null : () => _onCheckoutTapped(grandTotal),
@@ -5836,7 +5831,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
   }
 
   void _showDigitalBillDialog(dynamic kot) {
-    final currency = _getEffectiveCurrency();
+
     final items = kot['items'] as List<dynamic>? ?? [];
     final String billNo = (kot['bill_no'] ?? (kot['sales_header'] is Map ? kot['sales_header']['sale_no'] : '') ?? '').toString();
 
@@ -5914,7 +5909,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       if (discountType == 'PERCENT' || discountType == '%') {
         discountLabel = 'Discount (${discountValue.toStringAsFixed(1)}%)';
       } else {
-        discountLabel = 'Discount ($currency${discountValue.toStringAsFixed(2)})';
+        discountLabel = 'Discount (${_formatAmount(discountValue)})';
       }
     } else if (discount > 0) {
       discountLabel = 'Discount';
@@ -5994,21 +5989,21 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text('$q x $name', style: const TextStyle(fontSize: 12)),
-                      Text('$currency${(p * q).toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      Text('${_formatAmount((p * q))}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     ],
                   ),
                 );
               }),
               const Divider(height: 1),
               const SizedBox(height: 6),
-              _billRow('Sub Total', '$currency${subtotal.toStringAsFixed(2)}'),
+              _billRow('Sub Total', '${_formatAmount(subtotal)}'),
               if (discount > 0) ...[
                 const SizedBox(height: 4),
-                _billRow(discountLabel, '-$currency${discount.toStringAsFixed(2)}', textColor: const Color(0xFF16A34A), valueColor: const Color(0xFF16A34A)),
+                _billRow(discountLabel, '-${_formatAmount(discount)}', textColor: const Color(0xFF16A34A), valueColor: const Color(0xFF16A34A)),
               ],
               if (taxable > 0 && (taxable - subtotal).abs() > 0.01) ...[
                 const SizedBox(height: 4),
-                _billRow('Taxable Value', '$currency${taxable.toStringAsFixed(2)}'),
+                _billRow('Taxable Value', '${_formatAmount(taxable)}'),
               ],
               if (chargeTotal > 0) ...[
                 const SizedBox(height: 4),
@@ -6019,11 +6014,11 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                     if (chAmt <= 0) return const SizedBox.shrink();
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 2),
-                      child: _billRow(chName, '+$currency${chAmt.toStringAsFixed(2)}', textColor: const Color(0xFF475569)),
+                      child: _billRow(chName, '+${_formatAmount(chAmt)}', textColor: const Color(0xFF475569)),
                     );
                   }),
                 ] else ...[
-                  _billRow('Charges', '+$currency${chargeTotal.toStringAsFixed(2)}', textColor: const Color(0xFF475569)),
+                  _billRow('Charges', '+${_formatAmount(chargeTotal)}', textColor: const Color(0xFF475569)),
                 ],
               ],
               if (taxBreakupList.isNotEmpty) ...[
@@ -6035,24 +6030,24 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                   final displayLabel = label.contains('%') || rate <= 0 ? label : '$label (${rate.toStringAsFixed(1)}%)';
                   return Padding(
                     padding: const EdgeInsets.only(top: 3),
-                    child: _billRow(displayLabel, '$currency${amt.toStringAsFixed(2)}'),
+                    child: _billRow(displayLabel, '${_formatAmount(amt)}'),
                   );
                 }),
               ] else if (tax > 0) ...[
                 const SizedBox(height: 4),
                 _billRow(
                   calculatedInclusiveTax > 0 && calculatedExclusiveTax > 0
-                      ? 'Taxes & Levies ($currency${calculatedInclusiveTax.toStringAsFixed(2)} incl.)'
+                      ? 'Taxes & Levies (${_formatAmount(calculatedInclusiveTax)} incl.)'
                       : (calculatedInclusiveTax > 0 ? 'Taxes (Included in price)' : 'Taxes & Levies'),
-                  '$currency${tax.toStringAsFixed(2)}',
+                  '${_formatAmount(tax)}',
                 ),
               ],
               if (roundOff.abs() > 0.001) ...[
                 const SizedBox(height: 4),
-                _billRow('Round Off', '${roundOff < 0 ? "-" : "+"}$currency${roundOff.abs().toStringAsFixed(2)}'),
+                _billRow('Round Off', '${roundOff < 0 ? "-" : "+"}${_formatAmount(roundOff.abs())}'),
               ],
               const Divider(height: 10),
-              _billRow(isBillGenerated ? 'Total Bill' : 'Estimated Total', '$currency${grandTotal.toStringAsFixed(2)}', isBold: true),
+              _billRow(isBillGenerated ? 'Total Bill' : 'Estimated Total', '${_formatAmount(grandTotal)}', isBold: true),
             ],
           ),
         ),
@@ -6087,7 +6082,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               icon: const Icon(Icons.payment, size: 14),
-              label: Text('Pay $currency${grandTotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              label: Text('Pay ${_formatAmount(grandTotal)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               onPressed: () {
                 Navigator.pop(ctx);
                 _openPaymentGatewaySheet(
@@ -6110,7 +6105,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
 
 class _PaymentGatewayBottomSheet extends StatefulWidget {
   final double amount;
-  final String currency;
+  final String Function(num) formatAmount;
   final String restaurantName;
   final String tableName;
   final bool isGatewayEnabled;
@@ -6120,7 +6115,7 @@ class _PaymentGatewayBottomSheet extends StatefulWidget {
 
   const _PaymentGatewayBottomSheet({
     required this.amount,
-    required this.currency,
+    required this.formatAmount,
     required this.restaurantName,
     required this.tableName,
     this.isGatewayEnabled = false,
@@ -6186,7 +6181,7 @@ class _PaymentGatewayBottomSheetState extends State<_PaymentGatewayBottomSheet> 
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(20)),
                 child: Text(
-                  '${widget.currency}${widget.amount.toStringAsFixed(2)}',
+                  '${widget.formatAmount(widget.amount)}',
                   style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF16A34A), fontSize: 13),
                 ),
               ),
@@ -6368,8 +6363,8 @@ class _PaymentGatewayBottomSheetState extends State<_PaymentGatewayBottomSheet> 
                   ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                   : Text(
                       (!widget.isGatewayEnabled || _selectedGatewayTab == 3)
-                          ? 'Confirm Settle ${widget.currency}${widget.amount.toStringAsFixed(2)} at Counter'
-                          : 'Approve & Pay ${widget.currency}${widget.amount.toStringAsFixed(2)}',
+                          ? 'Confirm Settle ${widget.formatAmount(widget.amount)} at Counter'
+                          : 'Approve & Pay ${widget.formatAmount(widget.amount)}',
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                     ),
             ),

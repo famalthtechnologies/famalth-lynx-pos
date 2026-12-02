@@ -5,7 +5,7 @@
  * with strict particular outlet & linked outlet cluster security.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getMcpConfig = exports.getGeminiSpec = exports.getChatGptSpec = exports.toolSearchProducts = exports.toolInventoryStatus = exports.toolCreateOrderBill = exports.toolAnalyzeSales = exports.executeToolDirect = exports.getMcpTools = exports.handleMessages = exports.handleSse = exports.handleJsonRpc = void 0;
+exports.getMcpConfig = exports.getGeminiSpec = exports.getChatGptSpec = exports.toolSearchProducts = exports.toolMonthlyStockClosingReport = exports.toolStockBalanceReport = exports.toolInventoryStatus = exports.toolCreateOrderBill = exports.toolAnalyzeSales = exports.executeToolDirect = exports.getMcpTools = exports.handleMessages = exports.handleSse = exports.handleJsonRpc = void 0;
 exports.resolveMcpOutletContext = resolveMcpOutletContext;
 const mcpService = require('../services/mcp.service');
 const defaultDb = require('../db/models');
@@ -154,6 +154,9 @@ const handleJsonRpc = async (req, res) => {
         const db = getDb(req);
         const outletContext = await resolveMcpOutletContext(db, req);
         const response = await mcpService.handleJsonRpc(db, outletContext, req.body);
+        if (response === null || response === undefined) {
+            return res.status(204).send();
+        }
         return res.json(response);
     }
     catch (err) {
@@ -200,7 +203,7 @@ const handleMessages = async (req, res) => {
     try {
         const outletContext = await resolveMcpOutletContext(db, req);
         const response = await mcpService.handleJsonRpc(db, outletContext, req.body);
-        if (clientRes) {
+        if (clientRes && response !== null && response !== undefined) {
             clientRes.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
         }
         return res.status(202).json({ success: true, delivered: Boolean(clientRes) });
@@ -300,6 +303,30 @@ const toolInventoryStatus = async (req, res) => {
     }
 };
 exports.toolInventoryStatus = toolInventoryStatus;
+const toolStockBalanceReport = async (req, res) => {
+    try {
+        const db = getDb(req);
+        const outletContext = await resolveMcpOutletContext(db, req);
+        const result = await mcpService.toolGetStockBalanceReport(db, outletContext, req.body || req.query || {});
+        return res.json({ success: true, data: result });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+exports.toolStockBalanceReport = toolStockBalanceReport;
+const toolMonthlyStockClosingReport = async (req, res) => {
+    try {
+        const db = getDb(req);
+        const outletContext = await resolveMcpOutletContext(db, req);
+        const result = await mcpService.toolGetMonthlyStockClosingReport(db, outletContext, req.body || req.query || {});
+        return res.json({ success: true, data: result });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+exports.toolMonthlyStockClosingReport = toolMonthlyStockClosingReport;
 const toolSearchProducts = async (req, res) => {
     try {
         const db = getDb(req);
@@ -379,6 +406,8 @@ module.exports = {
     toolAnalyzeSales: exports.toolAnalyzeSales,
     toolCreateOrderBill: exports.toolCreateOrderBill,
     toolInventoryStatus: exports.toolInventoryStatus,
+    toolStockBalanceReport: exports.toolStockBalanceReport,
+    toolMonthlyStockClosingReport: exports.toolMonthlyStockClosingReport,
     toolSearchProducts: exports.toolSearchProducts,
     getChatGptSpec: exports.getChatGptSpec,
     getGeminiSpec: exports.getGeminiSpec,

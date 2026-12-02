@@ -176,6 +176,9 @@ export const handleJsonRpc = async (req: any, res: any) => {
         const db = getDb(req);
         const outletContext = await resolveMcpOutletContext(db, req);
         const response = await mcpService.handleJsonRpc(db, outletContext, req.body);
+        if (response === null || response === undefined) {
+            return res.status(204).send();
+        }
         return res.json(response);
     } catch (err: any) {
         console.error('[MCP JSON-RPC ERROR]:', err.message);
@@ -227,7 +230,7 @@ export const handleMessages = async (req: any, res: any) => {
     try {
         const outletContext = await resolveMcpOutletContext(db, req);
         const response = await mcpService.handleJsonRpc(db, outletContext, req.body);
-        if (clientRes) {
+        if (clientRes && response !== null && response !== undefined) {
             clientRes.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
         }
         return res.status(202).json({ success: true, delivered: Boolean(clientRes) });
@@ -324,6 +327,28 @@ export const toolInventoryStatus = async (req: any, res: any) => {
     }
 };
 
+export const toolStockBalanceReport = async (req: any, res: any) => {
+    try {
+        const db = getDb(req);
+        const outletContext = await resolveMcpOutletContext(db, req);
+        const result = await mcpService.toolGetStockBalanceReport(db, outletContext, req.body || req.query || {});
+        return res.json({ success: true, data: result });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+export const toolMonthlyStockClosingReport = async (req: any, res: any) => {
+    try {
+        const db = getDb(req);
+        const outletContext = await resolveMcpOutletContext(db, req);
+        const result = await mcpService.toolGetMonthlyStockClosingReport(db, outletContext, req.body || req.query || {});
+        return res.json({ success: true, data: result });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
 export const toolSearchProducts = async (req: any, res: any) => {
     try {
         const db = getDb(req);
@@ -403,6 +428,8 @@ module.exports = {
     toolAnalyzeSales,
     toolCreateOrderBill,
     toolInventoryStatus,
+    toolStockBalanceReport,
+    toolMonthlyStockClosingReport,
     toolSearchProducts,
     getChatGptSpec,
     getGeminiSpec,

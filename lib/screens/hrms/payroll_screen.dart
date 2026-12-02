@@ -109,16 +109,25 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
 
   Future<void> _checkPayrollStatus() async {
     final period = DateFormat('yyyy-MM').format(_currentMonth);
+    final office = _selectedOfficeId;
     try {
       final res = await ApiClient.get('/api/hrms/payroll/history?pay_period=$period');
+      if (!mounted || office != _selectedOfficeId ||
+          period != DateFormat('yyyy-MM').format(_currentMonth)) return;
       if (res['success'] == true && res['data'] != null) {
-        final List list = res['data'];
+        final list = List<Map<String, dynamic>>.from(res['data']);
         if (list.isNotEmpty) {
-          final first = list[0];
+          final first = list.firstWhere(
+            (row) => row['payrollRun']?['status'] == 'Approved',
+            orElse: () => list.first,
+          );
           final run = first['payrollRun'] ?? {};
-          
+          final runRows = list.where((row) =>
+              row['payrollRun']?['id'] == run['id'] &&
+              (office == 'all' || row['employee']?['office_id']?.toString() == office)).toList();
+
           final Map<int, String> modes = {};
-          for (final item in list) {
+          for (final item in runRows) {
             final id = item['id'];
             if (id != null) {
               final breakdown = item['components_breakdown'] as Map<String, dynamic>?;
@@ -129,7 +138,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
           setState(() {
             _activeRunId = run['id'];
             _runStatus = run['status'] ?? 'Draft';
-            _previewData = List<Map<String, dynamic>>.from(list);
+            _previewData = runRows;
             _rowPayModes = modes;
             _selectedRowIds = [];
             _showPreview = true;
@@ -329,7 +338,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
     );
   }
 
-  Future<void> _loadTabContent() async {
+  Future<void> _loadTabContent({bool previewIfDraft = false}) async {
     setState(() => _loadingTab = true);
     try {
       if (_offices.isEmpty) {
@@ -342,6 +351,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
       }
       if (_tabController.index == 0) {
         await _checkPayrollStatus();
+        if (previewIfDraft && _activeRunId == null) await _fetchPreviewData();
         final period = DateFormat('yyyy-MM').format(_currentMonth);
         final stats = await ApiClient.get('/api/hrms/payroll/dashboard-stats?pay_period=$period');
         if (stats['success'] == true) {
@@ -425,14 +435,18 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
   }
 
   Future<void> _fetchPreviewData({bool showFeedback = false}) async {
+    if (_activeRunId != null) return;
     final period = DateFormat('yyyy-MM').format(_currentMonth);
+    final office = _selectedOfficeId;
     if (showFeedback && mounted) setState(() => _loadingTab = true);
     try {
       final payload = {
         'pay_period': period,
-        if (_selectedOfficeId != 'all') 'office_id': int.tryParse(_selectedOfficeId),
+        if (office != 'all') 'office_id': int.tryParse(office),
       };
       final res = await ApiClient.post('/api/hrms/payroll/preview', payload);
+      if (!mounted || _activeRunId != null || office != _selectedOfficeId ||
+          period != DateFormat('yyyy-MM').format(_currentMonth)) return;
       if (res['success'] == true && res['data'] != null) {
         final list = List<Map<String, dynamic>>.from(res['data'] ?? []);
         if (mounted) {
@@ -639,7 +653,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
           child: _buildStatsGrid(totalGross, totalDeductions, totalNet, paidAmt, paidCount, unpaidAmt, unpaidCount, holdAmt, holdCount),
         ),
         const SizedBox(height: 16),
-        _buildDashboardKpisGrid(),
+        if (_selectedOfficeId == 'all') _buildDashboardKpisGrid(),
         const SizedBox(height: 16),
         if (_previewData.isNotEmpty) _buildPreviewTable(),
         _buildPayrollChart(),
@@ -712,8 +726,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                               _previewData.clear();
                               _showPreview = false;
                             });
-                            _fetchPreviewData();
-                            _loadTabContent();
+                            _loadTabContent(previewIfDraft: true);
                           }
                         },
                       ),
@@ -746,7 +759,7 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                 label: const Text('Add Arrear / Bonus', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
                 onPressed: _showAddArrearDialog,
               ),
-              if (_runStatus == 'Draft') ...[
+              if (_runStatus == 'Draft' && _activeRunId == null) ...[
                 OutlinedButton.icon(
                   icon: const Icon(Icons.analytics_outlined, size: 14),
                   label: const Text('Calculate Preview', style: TextStyle(fontSize: 12)),
@@ -1030,17 +1043,50 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
   }
 
 
-  double _getBreakdownValue(Map<String, dynamic>? breakdown, List<String> synonyms) {
-    if (breakdown == null) return 0.0;
-    for (final key in breakdown.keys) {
-      final lowerKey = key.toLowerCase();
-      for (final syn in synonyms) {
-        if (lowerKey == syn.toLowerCase() || lowerKey.contains(syn.toLowerCase())) {
-          return double.tryParse(breakdown[key]?.toString() ?? '0') ?? 0.0;
-        }
-      }
+  double? _payrollNumber(dynamic value) => double.tryParse(value?.toString() ?? '');
+
+  Map<(String, String), double> _payrollComponents(Map<String, dynamic> row) {
+    final breakdown = row['components_breakdown'] as Map<String, dynamic>? ?? {};
+    final snapshot = breakdown['payroll_calculation']?['salary_components'];
+    final components = <(String, String), double>{};
+    void add(String name, String nature, double value) {
+      if (nature != 'Earning' && nature != 'Deduction') return;
+      components.update((name, nature), (amount) => amount + value,
+          ifAbsent: () => value);
     }
-    return 0.0;
+
+    if (snapshot is List) {
+      for (final component in snapshot) {
+        add(component['name'].toString(), component['nature'].toString(),
+            _payrollNumber(component['amount']) ?? 0);
+      }
+      return components;
+    }
+
+    final configured = row['employee']?['payStructure']?['components'] as List? ?? [];
+    final natures = {
+      for (final component in configured)
+        component['name'].toString(): component['nature'].toString(),
+    };
+    const dedicated = {
+      'loan repayment', 'disciplinary penalties & shortages',
+      'shortage hours deduction', 'arrear', 'arrears', 'bonus', 'bonuses',
+      'commission', 'sales_commission',
+    };
+    final deductionName = RegExp(
+      r'\b(pf|epf|esi|tds|tcs|tax)\b|deduct|provident|penalt|shortage|fine|loss|loan',
+      caseSensitive: false,
+    );
+    for (final entry in breakdown.entries) {
+      final value = _payrollNumber(entry.value);
+      final name = entry.key.trim().toLowerCase();
+      if (value == null || dedicated.contains(name)) continue;
+      final nature = natures[entry.key] ??
+          (deductionName.hasMatch(entry.key) ? 'Deduction' : 'Earning');
+      if (nature == 'Earning' && RegExp(r'\bbasic\b').hasMatch(name)) continue;
+      add(entry.key, nature, value);
+    }
+    return components;
   }
 
   Widget _buildPreviewTable() {
@@ -1174,40 +1220,12 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
               controller: _tableScrollController,
               scrollDirection: Axis.horizontal,
               child: Builder(builder: (context) {
-                // Dynamically extract earning & deduction component columns from components_breakdown
-                final Set<String> dynamicEarningNames = {};
-                final Set<String> dynamicDeductionNames = {};
-                for (final r in filteredData) {
-                  final bd = r['components_breakdown'] as Map<String, dynamic>?;
-                  if (bd != null) {
-                    bd.forEach((k, v) {
-                      if (k == 'attendance_analytics' || k == 'payment_status' || k == 'payment_method') return;
-                      final kLower = k.toLowerCase().trim();
-                      // Exclude components that already have dedicated columns to prevent duplicate columns
-                      if (kLower.contains('loan') ||
-                          kLower.contains('penalt') ||
-                          kLower.contains('shortage') ||
-                          kLower.contains('fine') ||
-                          kLower.contains('arrear') ||
-                          kLower.contains('commission') ||
-                          kLower.contains('bonus') ||
-                          kLower.contains('basic')) {
-                        return;
-                      }
-                      final isDeduct = kLower.contains('deduct') || kLower.contains('pf') || kLower.contains('esi') || 
-                          kLower.contains('tds') || kLower.contains('tcs') || kLower.contains('tax') || 
-                          kLower.contains('loss') || kLower.contains('provident');
-                      if (isDeduct) {
-                        dynamicDeductionNames.add(k);
-                      } else {
-                        dynamicEarningNames.add(k);
-                      }
-                    });
-                  }
-                }
-                if (dynamicEarningNames.isEmpty) dynamicEarningNames.addAll(['HRA', 'DA']);
-                final sortedEarnings = dynamicEarningNames.toList()..sort();
-                final sortedDeductions = dynamicDeductionNames.toList()..sort();
+                final componentsByRow = filteredData.map(_payrollComponents).toList();
+                final componentKeys = componentsByRow.expand((row) => row.keys).toSet();
+                final sortedEarnings = componentKeys
+                    .where((key) => key.$2 == 'Earning').map((key) => key.$1).toList()..sort();
+                final sortedDeductions = componentKeys
+                    .where((key) => key.$2 == 'Deduction').map((key) => key.$1).toList()..sort();
 
                 final tableCols = [
                   if (_activeRunId != null)
@@ -1239,79 +1257,54 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                   const DataColumn(label: Text('Work Hours', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Overtime Hours', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Overtime Add.', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
+                  const DataColumn(label: Text('Comp-Off Days', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Less Hours', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Less Hours Ded.', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Late Mins', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Leaves', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Unpaid Leaves', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
-                  const DataColumn(label: Text('Unpaid Leave Ded.', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
+                  const DataColumn(label: Text('Unpaid Leave Impact', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Absents', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Req. Hours', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Done Hours', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
-                  const DataColumn(label: Text('Absent Ded.', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
-                  const DataColumn(label: Text('Weekdays', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
+                  const DataColumn(label: Text('Absence Impact', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
+                  const DataColumn(label: Text('Weekly Offs', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Holidays', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
+                  const DataColumn(label: Text('Gross Pay', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   const DataColumn(label: Text('Net Pay', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                   if (_activeRunId != null)
                     const DataColumn(label: Text('Action', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A5F)))),
                 ];
 
-                return DataTable(
-                  headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
-                  dataRowMinHeight: 48,
-                  dataRowMaxHeight: 52,
-                  columns: tableCols,
-                  rows: filteredData.map((row) {
+                final totals = <int, ({double value, String Function(double) format})>{};
+                final rows = filteredData.asMap().entries.map((entry) {
+                  final row = entry.value;
+                  final components = componentsByRow[entry.key];
                   final rowId = row['id'] as int? ?? 0;
                   final name = row['employee_name']?.toString() ?? row['employee']?['full_name']?.toString() ?? '—';
                   final code = row['employee_code']?.toString() ?? row['employee']?['employee_code']?.toString() ?? '—';
-                  
                   final breakdown = row['components_breakdown'] as Map<String, dynamic>?;
-                  final basicVal = double.tryParse(row['prorated_salary']?.toString() ?? '0') ?? 0.0;
-                  final arrears = double.tryParse(row['arrears']?.toString() ?? breakdown?['Arrear']?.toString() ?? breakdown?['arrears']?.toString() ?? '0') ?? 0.0;
-                  final commission = double.tryParse(row['commissions']?.toString() ?? row['sales_commission']?.toString() ?? breakdown?['Commission']?.toString() ?? breakdown?['sales_commission']?.toString() ?? '0') ?? 0.0;
-                  
-                  final loan = double.tryParse(row['loan_deduction']?.toString() ?? row['loan_emi']?.toString() ?? '0') ?? 0.0;
-                  final penalties = double.tryParse(row['penalty_deduction']?.toString() ?? row['shortage_penalties']?.toString() ?? '0') ?? 0.0;
-                  final emiPenalties = loan + penalties;
-                  
-                  final bonus = double.tryParse(row['bonuses']?.toString() ?? breakdown?['Bonus']?.toString() ?? breakdown?['bonuses']?.toString() ?? '0') ?? 0.0;
-                  final statutoryDeductions = double.tryParse(row['statutory_deductions']?.toString() ?? '0') ?? 0.0;
-                  final net = double.tryParse(row['net_pay']?.toString() ?? '0') ?? 0.0;
-                  
-                  final paidDays = double.tryParse(row['salary_days']?.toString() ?? '0') ?? 0.0;
-                  final hra = _getBreakdownValue(breakdown, ['hra', 'house', 'rent', 'ha']);
-                  final da = _getBreakdownValue(breakdown, ['da', 'dearness']);
-                  final tcs = _getBreakdownValue(breakdown, ['tcs']);
-                  final tds = _getBreakdownValue(breakdown, ['tds']);
-                  final epf = _getBreakdownValue(breakdown, ['epf', 'pf', 'provident']);
-                  final esi = _getBreakdownValue(breakdown, ['esi']);
-
-                  final analytics = row['components_breakdown']?['attendance_analytics'] ?? row;
-                  final workHours = double.tryParse(analytics['total_working_hours']?.toString() ?? '0') ?? 0.0;
-                  final otHours = double.tryParse(analytics['total_overtime_hours']?.toString() ?? '0') ?? 0.0;
-                  final lateMins = int.tryParse(analytics['total_late_mins']?.toString() ?? '0') ?? 0;
-                  final leaves = double.tryParse(row['on_leave']?.toString() ?? row['days_on_leave']?.toString() ?? '0') ?? 0.0;
-                  final absent = double.tryParse(row['absent']?.toString() ?? row['days_absent']?.toString() ?? '0') ?? 0.0;
-                  
-                  final reqHours = double.tryParse(analytics['required_hours']?.toString() ?? '0') ?? 0.0;
-                  final doneHours = double.tryParse(analytics['completed_hours']?.toString() ?? '0') ?? 0.0;
-                  final otAdd = double.tryParse(analytics['overtime_addition_amount']?.toString() ?? '0') ?? 0.0;
-                  final absentDed = double.tryParse(analytics['absent_deduction_amount']?.toString() ?? '0') ?? 0.0;
-                  
-                  final weekdays = int.tryParse(analytics['weekdays_count']?.toString() ?? '0') ?? 0;
-                  final holidays = int.tryParse(analytics['holidays_count']?.toString() ?? '0') ?? 0;
-
-                  final lessHours = double.tryParse(analytics['total_less_hours']?.toString() ?? '0') ?? 0.0;
-                  final lessHoursDed = double.tryParse(analytics['less_hours_debit_amount']?.toString() ?? '0') ?? 0.0;
-
-                  final unpaidLeaves = double.tryParse(row['unpaid_leave']?.toString() ?? analytics['unpaid_leave_count']?.toString() ?? '0') ?? 0.0;
-                  final unpaidLeaveDed = double.tryParse(row['unpaid_leave_deduction_amount']?.toString() ?? analytics['unpaid_leave_deduction_amount']?.toString() ?? '0') ?? 0.0;
-
-                  final rawTotalDed = double.tryParse(row['total_deductions']?.toString() ?? '');
-                  final totalDeductionsVal = (rawTotalDed != null && rawTotalDed > 0)
-                      ? rawTotalDed
-                      : (loan + penalties + statutoryDeductions + lessHoursDed + unpaidLeaveDed);
+                  final analytics = breakdown?['attendance_analytics'] ?? row;
+                  final calculation = breakdown?['payroll_calculation'];
+                  final legacyBasic = breakdown?.entries
+                      .where((entry) => RegExp(r'\bbasic\b', caseSensitive: false).hasMatch(entry.key))
+                      .map((entry) => _payrollNumber(entry.value))
+                      .firstOrNull;
+                  final basicVal = _payrollNumber(calculation?['basic_earning']) ??
+                      legacyBasic ?? _payrollNumber(row['prorated_salary']) ?? 0;
+                  final arrears = _payrollNumber(row['arrears'] ?? breakdown?['Arrear'] ?? breakdown?['arrears']) ?? 0;
+                  final commission = _payrollNumber(row['commissions'] ?? row['sales_commission'] ?? breakdown?['Commission']) ?? 0;
+                  final bonus = _payrollNumber(row['bonuses'] ?? breakdown?['Bonus']) ?? 0;
+                  final loan = _payrollNumber(row['loan_deduction'] ?? row['loan_emi']) ?? 0;
+                  final lessHoursDed = _payrollNumber(analytics['less_hours_debit_amount']) ?? 0;
+                  final storedShortage = _payrollNumber(row['shortage_penalties']);
+                  final penalties = _payrollNumber(row['penalty_deduction'] ??
+                      calculation?['penalty_deduction'] ?? breakdown?['Disciplinary Penalties & Shortages']) ??
+                      ((storedShortage ?? lessHoursDed) - lessHoursDed).clamp(0.0, double.infinity);
+                  final totalDeductionsVal = _payrollNumber(row['total_deductions']) ??
+                      (loan + penalties + lessHoursDed + (_payrollNumber(row['statutory_deductions']) ?? 0));
+                  final gross = _payrollNumber(row['gross_pay']) ?? 0;
+                  final net = _payrollNumber(row['net_pay']) ?? (gross - totalDeductionsVal);
 
                   final paymentStatus = breakdown?['payment_status']?.toString() ?? 'Unpaid';
                   
@@ -1319,7 +1312,21 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                   if (paymentStatus == 'Paid') dotColor = Colors.green;
                   if (paymentStatus == 'On Hold' || paymentStatus == 'Hold') dotColor = Colors.amber;
   
-                  final rowCells = <DataCell>[
+                  final rowCells = <DataCell>[];
+                  void addValue(double? value, String Function(double) format, {TextStyle? style}) {
+                    if (value != null) {
+                      final column = rowCells.length;
+                      totals[column] = (value: (totals[column]?.value ?? 0) + value, format: format);
+                    }
+                    rowCells.add(DataCell(Text(value == null ? '—' : format(value), style: style)));
+                  }
+
+                  void money(double? value, {TextStyle? style}) =>
+                      addValue(value, CurrencyService.format, style: style);
+                  void quantity(dynamic value, {int digits = 1, String suffix = ''}) =>
+                      addValue(_payrollNumber(value), (amount) => '${amount.toStringAsFixed(digits)}$suffix');
+
+                  rowCells.addAll([
                     if (_activeRunId != null)
                       DataCell(
                         Checkbox(
@@ -1349,40 +1356,43 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                         ],
                       ),
                     ),
-                    DataCell(Text(CurrencyService.format(basicVal))),
-                    ...sortedEarnings.map((c) {
-                      final val = double.tryParse(breakdown?[c]?.toString() ?? '0') ?? 0.0;
-                      return DataCell(Text(CurrencyService.format(val)));
-                    }),
-                    DataCell(Text(CurrencyService.format(arrears), style: const TextStyle(color: Color(0xFF059669)))),
-                    DataCell(Text(CurrencyService.format(commission), style: const TextStyle(color: Color(0xFF059669)))),
-                    DataCell(Text(CurrencyService.format(bonus), style: const TextStyle(color: Color(0xFF059669)))),
-                    DataCell(Text(CurrencyService.format(loan), style: const TextStyle(color: Color(0xFFDC2626)))),
-                    DataCell(Text(CurrencyService.format(penalties), style: const TextStyle(color: Color(0xFFDC2626)))),
-                    ...sortedDeductions.map((c) {
-                      final val = double.tryParse(breakdown?[c]?.toString() ?? '0') ?? 0.0;
-                      return DataCell(Text(CurrencyService.format(val), style: const TextStyle(color: Color(0xFFDC2626))));
-                    }),
-                    DataCell(Text(CurrencyService.format(totalDeductionsVal), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold))),
-                    DataCell(Text(paidDays.toStringAsFixed(1))),
-                    DataCell(Text('${workHours.toStringAsFixed(1)} hrs')),
-                    DataCell(Text('${otHours.toStringAsFixed(1)} hrs')),
-                    DataCell(Text(CurrencyService.format(otAdd), style: const TextStyle(color: Color(0xFF059669)))),
-                    DataCell(Text('${lessHours.toStringAsFixed(1)} hrs')),
-                    DataCell(Text(CurrencyService.format(lessHoursDed), style: const TextStyle(color: Color(0xFFDC2626)))),
-                    DataCell(Text('$lateMins mins')),
-                    DataCell(Text(leaves.toStringAsFixed(1))),
-                    DataCell(Text(unpaidLeaves.toStringAsFixed(1))),
-                    DataCell(Text(CurrencyService.format(unpaidLeaveDed), style: const TextStyle(color: Color(0xFFDC2626)))),
-                    DataCell(Text(absent.toStringAsFixed(1))),
-                    DataCell(Text('${reqHours.toStringAsFixed(1)} hrs')),
-                    DataCell(Text('${doneHours.toStringAsFixed(1)} hrs')),
-                    DataCell(Text(CurrencyService.format(absentDed))),
-                    DataCell(Text('$weekdays')),
-                    DataCell(Text('$holidays')),
-                    DataCell(Text(CurrencyService.format(net), style: TextStyle(fontWeight: FontWeight.bold, color: net < 0 ? const Color(0xFFDC2626) : const Color(0xFF059669)))),
-                    if (_activeRunId != null)
-                      DataCell(
+                  ]);
+                  const earningStyle = TextStyle(color: Color(0xFF059669));
+                  const deductionStyle = TextStyle(color: Color(0xFFDC2626));
+                  money(basicVal);
+                  for (final name in sortedEarnings) {
+                    money(components[(name, 'Earning')] ?? 0);
+                  }
+                  money(arrears, style: earningStyle);
+                  money(commission, style: earningStyle);
+                  money(bonus, style: earningStyle);
+                  money(loan, style: deductionStyle);
+                  money(penalties, style: deductionStyle);
+                  for (final name in sortedDeductions) {
+                    money(components[(name, 'Deduction')] ?? 0, style: deductionStyle);
+                  }
+                  money(totalDeductionsVal, style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold));
+                  quantity(row['salary_days'] ?? analytics['salary_days']);
+                  quantity(analytics['total_working_hours'], suffix: ' hrs');
+                  quantity(analytics['total_overtime_hours'], suffix: ' hrs');
+                  money(_payrollNumber(row['overtime_pay'] ?? analytics['overtime_addition_amount']), style: earningStyle);
+                  quantity(row['earned_comp_offs'] ?? analytics['earned_comp_offs'], digits: 0);
+                  quantity(analytics['total_less_hours'], suffix: ' hrs');
+                  money(lessHoursDed, style: deductionStyle);
+                  quantity(analytics['total_late_mins'], digits: 0, suffix: ' mins');
+                  quantity(row['on_leave'] ?? row['days_on_leave']);
+                  quantity(row['unpaid_leave'] ?? analytics['unpaid_leave_count']);
+                  money(_payrollNumber(row['unpaid_leave_deduction_amount'] ?? analytics['unpaid_leave_deduction_amount']));
+                  quantity(row['absent'] ?? row['days_absent']);
+                  quantity(analytics['required_hours'], suffix: ' hrs');
+                  quantity(analytics['completed_hours'], suffix: ' hrs');
+                  money(_payrollNumber(analytics['absent_deduction_amount']));
+                  quantity(analytics['weekdays_count'], digits: 0);
+                  quantity(analytics['holidays_count'], digits: 0);
+                  money(gross);
+                  money(net, style: TextStyle(fontWeight: FontWeight.bold, color: net < 0 ? deductionStyle.color : earningStyle.color));
+                  if (_activeRunId != null) {
+                    rowCells.add(DataCell(
                         ElevatedButton(
                           onPressed: () => _showSingleEmployeePaymentDialog(
                             rowId,
@@ -1399,19 +1409,33 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                             style: const TextStyle(color: Colors.white, fontSize: 11),
                           ),
                         ),
-                      ),
-                  ];
-
-                  while (rowCells.length < tableCols.length) {
-                    rowCells.add(const DataCell(Text('—')));
-                  }
-                  if (rowCells.length > tableCols.length) {
-                    rowCells.removeRange(tableCols.length, rowCells.length);
+                    ));
                   }
 
                   return DataRow(cells: rowCells);
-                }).toList(),
-              );
+                }).toList();
+
+                final employeeColumn = _activeRunId == null ? 0 : 1;
+                return DataTable(
+                  headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
+                  dataRowMinHeight: 48,
+                  dataRowMaxHeight: 52,
+                  columns: tableCols,
+                  rows: [
+                    ...rows,
+                    if (rows.isNotEmpty)
+                      DataRow(
+                        color: WidgetStateProperty.all(const Color(0xFFEFF6FF)),
+                        cells: List.generate(tableCols.length, (column) {
+                          final total = totals[column];
+                          final label = column == employeeColumn
+                              ? 'Total (${rows.length})'
+                              : total?.format(total.value) ?? '—';
+                          return DataCell(Text(label, style: const TextStyle(fontWeight: FontWeight.bold)));
+                        }),
+                      ),
+                  ],
+                );
             }),
           ),
         ),
@@ -2813,13 +2837,14 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
                     onChanged: (val) => setDState(() => selectedEmpId = val),
                   ),
                   const SizedBox(height: 12),
-                  const Text('Penalty / Fine Amount (₹) *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                  Text('Penalty / Fine Amount (${CurrencyService.code}) *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                   const SizedBox(height: 4),
                   TextField(
                     controller: amountCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
-                      prefixText: '₹ ',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       hintText: 'e.g. 500',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -3198,11 +3223,11 @@ class _PayrollScreenState extends State<PayrollScreen> with SingleTickerProvider
       // Salary Revision Report
       return DataTable(
         headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
-        columns: const [
+        columns: [
           DataColumn(label: Text('Employee', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Previous Salary', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('New / Requested Salary', style: TextStyle(fontWeight: FontWeight.bold))),
-          DataColumn(label: Text('Increment (₹)', style: TextStyle(fontWeight: FontWeight.bold))),
+          DataColumn(label: Text('Increment (${CurrencyService.code})', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Effective Date', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Reason', style: TextStyle(fontWeight: FontWeight.bold))),
           DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),

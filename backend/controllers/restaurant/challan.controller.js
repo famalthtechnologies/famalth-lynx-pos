@@ -29,7 +29,25 @@ const getChallanDetails = async (req, res) => {
         });
         if (!challan)
             return res.status(404).json({ success: false, message: 'Challan not found' });
-        return res.json({ success: true, data: challan });
+        const plain = challan.toJSON ? challan.toJSON() : challan;
+        if (Array.isArray(plain.items) && plain.items.length > 0 && req.propertyDb.models.item_master) {
+            const itemIds = plain.items.map((it) => it.item_id).filter(Boolean);
+            const masters = itemIds.length > 0
+                ? await req.propertyDb.models.item_master.findAll({
+                    where: { id: itemIds },
+                    attributes: ['id', 'item_code', 'brand']
+                })
+                : [];
+            const brandMap = new Map();
+            for (const m of masters) {
+                brandMap.set(Number(m.id), String(m.brand || ''));
+            }
+            plain.items = plain.items.map((it) => ({
+                ...it,
+                brand: it.brand || brandMap.get(Number(it.item_id)) || ''
+            }));
+        }
+        return res.json({ success: true, data: plain });
     }
     catch (err) {
         return res.status(500).json({ success: false, error: err.message });
@@ -88,6 +106,7 @@ const createChallan = async (req, res) => {
                 item_id: item.item_id,
                 item_code: itemDef.item_code,
                 item_name: itemDef.item_name,
+                brand: itemDef.brand || '',
                 qty,
                 unit: itemDef.unit || 'PCS'
             });
@@ -168,17 +187,19 @@ const createChallan = async (req, res) => {
                 qty: item.qty,
                 unit: item.unit
             }, { transaction: t });
-            // Deduct stock instantly
+            // Deduct stock instantly (respecting system_settings.allow_negative_stock)
             await insertLedger({
                 db: req.propertyDb,
                 outlet_id,
                 item_code: item.item_code,
+                item_name: item.item_name,
+                brand: item.brand || '',
                 txn_date: today,
                 txn_type: 'CHALLAN_OUT',
                 ref_no: challan_no,
                 qty_out: item.qty,
                 transaction: t,
-                allow_negative: true
+                allow_negative: false
             });
         }
         await audit.log({

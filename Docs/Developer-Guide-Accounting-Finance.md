@@ -1,10 +1,10 @@
-# 💰 Developer Guide: Accounting & Financial Ledger Engine
+# Developer Guide: Accounting & Financial Ledger Engine
 
 This technical document details the architecture, mathematical invariants, double-entry ledger engine, and database schema powering the Accounting, Banking, Loan EMI, and Financial Reports subsystems.
 
 ---
 
-## 🏛️ Accounting Architecture & Core Invariants
+## Accounting Architecture & Core Invariants
 
 The accounting subsystem enforces GAAP / IFRS-compliant **Double-Entry Bookkeeping**:
 
@@ -18,7 +18,7 @@ If a voucher has unequal debits and credits, the database transaction rolls back
 
 ---
 
-## 🌳 Chart of Accounts (COA) Model & Tree Hierarchy
+## Chart of Accounts (COA) Model & Tree Hierarchy
 
 All accounts belong to one of 5 root account types (`ASSET`, `LIABILITY`, `EQUITY`, `INCOME`, `EXPENSE`):
 
@@ -50,7 +50,7 @@ Chart of Accounts Tree
 
 ---
 
-## 🧾 Database Entities & Schema
+## Database Entities & Schema
 
 ### 1. `Account` (Chart of Accounts Master)
 - `id` (PK, Integer)
@@ -85,7 +85,7 @@ Chart of Accounts Tree
 
 ---
 
-## 🧮 Financial Calculations & Algorithms
+## Financial Calculations & Algorithms
 
 ### 1. Loan EMI Calculation (Standard Amortization Formula)
 $$\text{EMI} = P \times r \times \frac{(1 + r)^n}{(1 + r)^n - 1}$$
@@ -187,7 +187,7 @@ In `lib/core/printing/pos_invoice_printer.dart` and `lib/screens/inventory/sales
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/accounting` and `/api/finance`:
 

@@ -1,10 +1,10 @@
-# 👥 User Guide: Employee Self-Service Mobile Portal & Geofenced HRMS
+# User Guide: Employee Self-Service Mobile Portal & Geofenced HRMS
 
 This guide explains how employees, retail cashiers, store staff, and office personnel use the **Famalth Lynx Employee Self-Service Mobile Portal** (`employee_portal_screen.dart`). It details smartphone sign-in, geofenced GPS attendance punches, leave management, loan requests, payslip downloads, and password resets via email OTP.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview of Employee Self-Service](#1-overview-of-employee-self-service)
 2. [First-Time Mobile Sign-In & Device Binding](#2-first-time-mobile-sign-in--device-binding)
 3. [Geofenced GPS Attendance Punching](#3-geofenced-gps-attendance-punching)
@@ -22,23 +22,23 @@ This guide explains how employees, retail cashiers, store staff, and office pers
 
 ## 1. Overview of Employee Self-Service
 
-The **Employee Self-Service Portal** eliminates paper timecards, biometric machine queues, and manual payroll inquiries by putting workplace management directly into staff hands:
+The **Employee Self-Service Portal**eliminates paper timecards, biometric machine queues, and manual payroll inquiries by putting workplace management directly into staff hands:
 
 ```mermaid
 flowchart TD
-    Staff["📱 Staff Smartphone\n(Employee Portal)"]
-    GPS["📍 GPS Location\n(Geofence Validation)"]
-    Camera["📷 Front Camera\n(Selfie Punch)"]
+    Staff["Staff Smartphone\n(Employee Portal)"]
+    GPS["GPS Location\n(Geofence Validation)"]
+    Camera["Front Camera\n(Selfie Punch)"]
 
     Staff --> GPS
     Staff --> Camera
 
-    GPS --> Server["🏢 Famalth Lynx HRMS Engine\n(/api/hrms/employee/*)"]
+    GPS --> Server["Famalth Lynx HRMS Engine\n(/api/hrms/employee/*)"]
     Camera --> Server
 
-    Server --> Attendance["⏱️ Real-Time Attendance Ledger\n(Present, Late, Overtime)"]
-    Server --> Leave["🏖️ Leave & Loan Approvals"]
-    Server --> Payroll["💵 Monthly Payslip & Bank Transfer"]
+    Server --> Attendance["Real-Time Attendance Ledger\n(Present, Late, Overtime)"]
+    Server --> Leave["Leave & Loan Approvals"]
+    Server --> Payroll["Monthly Payslip & Bank Transfer"]
 ```
 
 ---
@@ -47,12 +47,12 @@ flowchart TD
 
 Staff members access the portal via their personal smartphone or company tablet:
 
-1. Launch the **Famalth Lynx App** $\rightarrow$ Tap **"Employee Portal"** on the splash screen (or navigate to `http://<server-url>/#/employee`).
+1. Launch the **Famalth Lynx App**$\rightarrow$ Tap **"Employee Portal"**on the splash screen (or navigate to `http://<server-url>/#/employee`).
 2. Enter your credentials:
    - **Login Identifier**: Your registered Work Email, Mobile Number, or Employee Code (e.g. `EMP1004`).
    - **Password**: Your temporary staff password issued by HR.
 3. Tap **Sign In**.
-4. **Hardware Device Binding**: To prevent buddy-punching, the portal binds your account to your smartphone's hardware identifier on initial sign-in. If you change your phone, an administrator can tap **"Unbind Device"** in HRMS to authorize your new handset.
+4. **Hardware Device Binding**: To prevent buddy-punching, the portal binds your account to your smartphone's hardware identifier on initial sign-in. If you change your phone, an administrator can tap **"Unbind Device"**in HRMS to authorize your new handset.
 
 ---
 
@@ -64,7 +64,7 @@ To ensure staff are physically present at the store, warehouse, or office:
 - Computes your exact distance to your assigned office location using the high-precision **Haversine Geofencing Formula**.
 - If you are within the allowed radius (e.g., within 50 meters of the store entrance), the punch is authorized.
 - If you are outside the geofence boundary, the portal displays:
-  `⚠️ Geofence Warning: You are 420m away from Flagship Store. Punch denied.`
+  ` Geofence Warning: You are 420m away from Flagship Store. Punch denied.`
 
 ### Punch-In, Break, & Punch-Out Lifecycle
 - **Punch-In**: Records the start of your shift, comparing against your assigned shift start time (e.g., 09:00 AM) to calculate early/on-time status or grace period late marks.
@@ -80,12 +80,12 @@ If photo verification is enabled by your store policy:
 
 ## 4. Attendance Heatmap & Shift Calendar
 
-From the **My Attendance** tab on your smartphone:
+From the **My Attendance**tab on your smartphone:
 - **Visual Calendar Heatmap**: Displays your monthly schedule with color-coded daily badges:
-  - 🟢 **Green**: Present & On-Time (Fulfilled full shift duration).
-  - 🟡 **Yellow**: Grace Late Arrival or Half-Day.
-  - 🔴 **Red**: Absent or Unexcused Leave.
-  - 🔵 **Blue**: Approved Paid Holiday or Weekly Off.
+  - **Green**: Present & On-Time (Fulfilled full shift duration).
+  - **Yellow**: Grace Late Arrival or Half-Day.
+  - **Red**: Absent or Unexcused Leave.
+  - **Blue**: Approved Paid Holiday or Weekly Off.
 - **Live Shift Timings**: Shows your assigned upcoming shifts, weekly roster rotations, and declared public holidays.
 
 ---
@@ -94,10 +94,10 @@ From the **My Attendance** tab on your smartphone:
 
 Employees can apply for time off in seconds without visiting HR:
 
-1. Open the **Leaves** tab $\rightarrow$ Tap **"+ Apply for Leave"**.
+1. Open the **Leaves**tab $\rightarrow$ Tap **"+ Apply for Leave"**.
 2. Select the **Leave Type** (Casual Leave, Sick Leave, Earned Leave, Maternity/Paternity).
 3. Choose the **Date Range** (Full Day or Half-Day).
-4. Enter the **Reason** and optionally attach a medical certificate or supporting document.
+4. Enter the **Reason**and optionally attach a medical certificate or supporting document.
 5. Tap **Submit Request**.
 6. The department manager receives an instant dashboard notification. When approved or rejected, your app updates automatically and reflects the new leave balance.
 
@@ -120,13 +120,13 @@ Staff experiencing financial emergencies can submit formal requests directly thr
 ## 7. Digital Payslip Download & Tax Summaries
 
 No more waiting for paper salary slips:
-1. Tap the **Payroll & Payslips** tab.
+1. Tap the **Payroll & Payslips**tab.
 2. Select any past working month (e.g. `March 2026`).
 3. View itemized salary components:
    - **Earnings**: Basic Pay, House Rent Allowance (HRA), Dearness Allowance (DA), Conveyance, Overtime, and Bonuses.
    - **Deductions**: Provident Fund (PF), ESI, Professional Tax (PT), Income Tax (TDS), and Loan EMIs.
    - **Net Take-Home Pay**: Cleanly calculated and verified.
-4. Click **"Download PDF"** to generate an official cryptographic vector payslip with the store's stamp and company logo.
+4. Click **"Download PDF"**to generate an official cryptographic vector payslip with the store's stamp and company logo.
 
 ---
 
@@ -135,7 +135,7 @@ No more waiting for paper salary slips:
 If you forget your portal password:
 1. On the login screen, click **"Forgot Password?"**.
 2. Enter your registered email address or employee code.
-3. The system dispatches a **6-digit cryptographic verification OTP** to your inbox with a 10-minute expiry timer.
+3. The system dispatches a **6-digit cryptographic verification OTP**to your inbox with a 10-minute expiry timer.
 4. Enter the received OTP and specify your new secure password.
 5. Tap **"Verify & Reset Password"**. You are instantly logged into your dashboard.
 

@@ -26,7 +26,14 @@ router.post('/employee/punch', ctrl.employeeGeotaggedPunch);
 router.post('/employee/change-password', ctrl.employeeChangePassword);
 router.post('/employee/request-loan', ctrl.employeeRequestLoan);
 router.post('/employee/request-salary-raise', ctrl.employeeRequestSalaryRaise);
+router.post('/employee/request-resignation', ctrl.employeeRequestResignation);
+router.post('/employee/resignations/:id/cancel', ctrl.employeeCancelResignation);
 router.post('/employees/:id/reset-device', ctrl.adminResetEmployeeDevice);
+// Resignation Management (HR / Admin)
+router.get('/resignations', ctrl.getResignations);
+router.put('/resignations/:id/approve', ctrl.approveResignation);
+router.put('/resignations/:id/reject', ctrl.rejectResignation);
+router.put('/resignations/:id/cancel', ctrl.cancelResignation);
 // HRMS Dashboard Overview with Office Filter
 router.get('/dashboard-overview', ctrl.getHrmsDashboardOverview);
 // Offices Master

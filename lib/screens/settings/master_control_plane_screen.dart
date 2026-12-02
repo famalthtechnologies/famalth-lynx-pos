@@ -1,3 +1,4 @@
+import '../../core/currency/currency_service.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
@@ -51,7 +52,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
   String? _selectedResellerFilter;
 
   String _currencySymbol(dynamic tenant) {
-    if (tenant == null) return '₹';
+    if (tenant == null) return CurrencyService.symbol;
     final cur = (tenant['currency'] ?? tenant['custom_metadata']?['currency'] ?? '').toString().toUpperCase();
     if (cur == 'USD' || cur == 'CAD' || cur == 'AUD' || cur == 'SGD') return '\$';
     if (cur == 'EUR') return '€';
@@ -60,7 +61,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     if (cur == 'INR') return '₹';
     final country = (tenant['country'] ?? tenant['custom_metadata']?['country'] ?? '').toString().toLowerCase();
     if (country.contains('united states') || country.contains('usa')) return '\$';
-    return '₹';
+    return cur.isEmpty ? CurrencyService.symbol : cur;
   }
 
   bool _isThisMonthRenewal(dynamic t) {
@@ -3898,7 +3899,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                           children: [
                             const Text('TOTAL FLEET REVENUE', style: TextStyle(color: Color(0xFF166534), fontSize: 11, fontWeight: FontWeight.bold)),
                             const SizedBox(height: 6),
-                            Text('₹${totalRev.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF0F172A), fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+                            Text('${CurrencyService.format(totalRev)}', style: const TextStyle(color: Color(0xFF0F172A), fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
                             const SizedBox(height: 4),
                             const Text('Annual Recurring Subscriptions', style: TextStyle(color: Color(0xFF16A34A), fontSize: 11)),
                           ],
@@ -3942,7 +3943,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                             const SizedBox(height: 6),
                             Text('$pendingCount Clients', style: TextStyle(color: pendingCount > 0 ? const Color(0xFFDC2626) : const Color(0xFF0F172A), fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
                             const SizedBox(height: 4),
-                            Text('Amount: ₹${totalPending.toStringAsFixed(2)}', style: TextStyle(color: pendingCount > 0 ? const Color(0xFFDC2626) : const Color(0xFF64748B), fontSize: 11)),
+                            Text('Amount: ${CurrencyService.format(totalPending)}', style: TextStyle(color: pendingCount > 0 ? const Color(0xFFDC2626) : const Color(0xFF64748B), fontSize: 11)),
                           ],
                         ),
                       ),

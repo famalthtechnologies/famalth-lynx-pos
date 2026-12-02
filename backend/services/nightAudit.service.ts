@@ -1,3 +1,4 @@
+import { loadCurrency } from '../utils/currency';
 import { Op } from 'sequelize';
 const { getOutletTimeZone, toOutletDateYmd } = require('../utils/timezoneHelper');
 
@@ -235,12 +236,13 @@ export async function validatePreAuditConditions(propertyDb: any, outletId: any,
  * Dispatch EOD Audit Notification Alert
  */
 async function dispatchNightAuditAlert(propertyDb: any, outletId: any, auditRun: any, businessDate: string, netSales: number, cashVariance: number) {
+    const currency = await loadCurrency(propertyDb, outletId);
     try {
         const { queueMessage } = require('./whatsappQueue.service');
         if (queueMessage) {
             const alertText = `🌙 *Night Audit Report - ${businessDate}*\n\n` +
-                `📊 Net Sales: ₹${netSales.toFixed(2)}\n` +
-                `💵 Cash Variance: ₹${cashVariance.toFixed(2)}\n` +
+                `📊 Net Sales: ${currency.format(netSales)}\n` +
+                `💵 Cash Variance: ${currency.format(cashVariance)}\n` +
                 `✅ Audit Run #${auditRun.id} completed successfully.`;
 
             const sysSettings = await propertyDb.models.system_settings.findOne({ where: { outlet_id: outletId }, bypassOutletFilter: true });

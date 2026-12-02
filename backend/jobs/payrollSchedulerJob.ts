@@ -67,8 +67,17 @@ export function startPayrollSchedulerJob(propertyDb: any) {
   cron.schedule('5 9 * * *', () => {
     executeScheduledPayrollCheck(propertyDb);
   });
+  // Auto-terminate employees whose approved resignation termination_date <= today (daily at 00:05 AM + 09:05 AM + startup)
+  cron.schedule('5 0 * * *', () => {
+    if (typeof hrmsCtrl.processDueResignationTerminations === 'function') {
+      hrmsCtrl.processDueResignationTerminations(propertyDb).catch(() => {});
+    }
+  });
   // Also check once 15s after server startup
   setTimeout(() => {
     executeScheduledPayrollCheck(propertyDb);
+    if (typeof hrmsCtrl.processDueResignationTerminations === 'function') {
+      hrmsCtrl.processDueResignationTerminations(propertyDb).catch(() => {});
+    }
   }, 15000);
 }

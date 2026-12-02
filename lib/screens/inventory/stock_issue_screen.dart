@@ -770,6 +770,7 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                   columns: const [
                     DataColumn(label: Text('S.No')),
                     DataColumn(label: Text('Item')),
+                    DataColumn(label: Text('Brand')),
                     DataColumn(label: Text('Unit')),
                     DataColumn(label: Text('Qty')),
                     DataColumn(label: Text('Rate')),
@@ -782,6 +783,10 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                   ],
                   rows: List.generate(_items.length, (i) {
                     final r = _items[i];
+                    final matchingBrands = itemCtrl.list.where((e) => e.id == r.itemId);
+                    final brandText = matchingBrands.isNotEmpty && matchingBrands.first.brand.trim().isNotEmpty
+                        ? matchingBrands.first.brand.trim()
+                        : '-';
                     return DataRow(
                       selected: _selectedRowIndex == i,
                       onSelectChanged: (_) {
@@ -793,6 +798,7 @@ class _StockIssueScreenState extends State<StockIssueScreen> {
                       cells: [
                         DataCell(Text('${i + 1}')),
                         DataCell(Text(r.itemName)),
+                        DataCell(Text(brandText)),
                         DataCell(Text(r.unit)),
                         DataCell(Text(r.qty.toString())),
                         DataCell(Text(CurrencyService.format(r.rate))),

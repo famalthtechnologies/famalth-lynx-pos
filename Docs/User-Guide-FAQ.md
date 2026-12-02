@@ -1,10 +1,10 @@
-# ❓ Store Operator & Cashier Frequently Asked Questions (FAQ)
+# Store Operator & Cashier Frequently Asked Questions (FAQ)
 
 Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, step-by-step solutions to common daily questions and challenges encountered while running your retail store or restaurant-**no coding or technical knowledge required!**
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Billing & POS Counter Questions](#1-billing--pos-counter-questions)
 2. [Discounts, Happy Hours & Coupons](#2-discounts-happy-hours--coupons)
 3. [Thermal Printer, Barcode Scanner & Hardware](#3-thermal-printer-barcode-scanner--hardware)
@@ -26,15 +26,15 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 
 ### Q1: How do I split a payment between Cash and Card / UPI?
 1. Scan all customer items into the cart.
-2. Click the green **Pay / Settle** button.
+2. Click the green **Pay / Settle**button.
 3. In the Payment Modal, choose **Split Payment**.
 4. Enter the amount paid in **Cash** (e.g., \$50.00).
-5. Enter the remaining amount under **Card** or **UPI** (e.g., \$75.00).
+5. Enter the remaining amount under **Card**or **UPI** (e.g., \$75.00).
 6. Click **Confirm & Print Receipt**. The bill will display both payment modes clearly.
 
 ### Q2: What should I do if a customer changes their mind before paying?
-- **To remove a single item**: Click the 🗑️ **Trash** icon next to that item in the cart.
-- **To cancel the entire transaction**: Click the red **Clear / Void Cart** button at the bottom.
+- **To remove a single item**: Click the **Trash**icon next to that item in the cart.
+- **To cancel the entire transaction**: Click the red **Clear / Void Cart**button at the bottom.
 - **To hold the cart for another customer**: Click **Hold Cart / Park Bill**. You can serve the next customer and recall the held bill later by clicking **Resume Held Bills**.
 
 ### Q3: How do I reprint a receipt for a past customer?
@@ -69,7 +69,7 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ### Q2: The barcode scanner is not reading barcodes. How do I fix it?
 1. Unplug the USB barcode scanner and plug it into another USB port.
 2. Open Notepad on your computer and scan any item barcode.
-   - If numbers appear in Notepad, the scanner is working. Click into the **Scan Barcode** box in the POS software before scanning.
+   - If numbers appear in Notepad, the scanner is working. Click into the **Scan Barcode**box in the POS software before scanning.
    - If no numbers appear in Notepad, the scanner cable may be loose or defective.
 
 ### Q3: How do I print barcode price tags for newly arrived items?
@@ -84,7 +84,7 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 4. Returns, Exchanges & Refunds
 
 ### Q1: How do I process an item return or exchange?
-1. Go to **Operations > Return Department Items** (or click **Return Item** on the POS screen).
+1. Go to **Operations > Return Department Items** (or click **Return Item**on the POS screen).
 2. Scan or enter the original **Sales Invoice Number**.
 3. Select the specific item(s) being returned and enter the return quantity.
 4. Select the return reason (e.g., *Defective*, *Wrong Size*, *Customer Changed Mind*).
@@ -99,15 +99,15 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 5. Inventory, Out of Stock & Barcodes
 
 ### Q1: The system says an item is out of stock, but I have physical items on the shelf. Can I still sell it?
-- If **Negative Stock Billing** is enabled in *Settings > General Preferences*, you can proceed with the sale. The stock will temporarily show negative (e.g., -1).
-- Perform a **Stock Adjustment** or complete the pending **Goods Receiving (GRN)** to correct the physical inventory count.
+- If **Negative Stock Billing**is enabled in *Settings > General Preferences*, you can proceed with the sale. The stock will temporarily show negative (e.g., -1).
+- Perform a **Stock Adjustment**or complete the pending **Goods Receiving (GRN)**to correct the physical inventory count.
 
 ### Q2: How do I create a Purchase Order (PO) to reorder low stock?
 1. Go to **Operations > Purchase Order**.
 2. Select the **Supplier / Vendor**.
-3. Click **Auto-fill Low Stock** to automatically pull all items below minimum stock level.
+3. Click **Auto-fill Low Stock**to automatically pull all items below minimum stock level.
 4. Review quantities and purchase prices.
-5. Click **Submit Purchase Order** to save and export as PDF/WhatsApp to the supplier.
+5. Click **Submit Purchase Order**to save and export as PDF/WhatsApp to the supplier.
 
 ---
 
@@ -117,21 +117,21 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 1. Open **Restaurant > Running Orders** (or **Floor Plan**).
 2. Click on **Table 4**.
 3. Click **Transfer Table**.
-4. Select **Table 8** from the available tables list and click **Confirm Transfer**. All ordered items and KOTs will move automatically to Table 8.
+4. Select **Table 8**from the available tables list and click **Confirm Transfer**. All ordered items and KOTs will move automatically to Table 8.
 
 ### Q2: How do I merge Table 2 and Table 3 for a large family?
 1. In the **Floor Plan**, select **Table 2**.
 2. Click **Merge Tables**.
-3. Choose **Table 3** and confirm. Both tables will turn orange/busy, and all food orders will be billed on a single consolidated invoice.
+3. Choose **Table 3**and confirm. Both tables will turn orange/busy, and all food orders will be billed on a single consolidated invoice.
 
 ### Q3: A dish is taking too long in the kitchen. How do I check its status?
 1. Open **Restaurant > Kitchen Display System (KDS)**.
 2. Locate the table or KOT number.
 3. Orders color-code automatically:
-   - 🟢 **Green**: Under 10 minutes.
-   - 🟡 **Yellow**: 10-20 minutes.
-   - 🔴 **Red**: Delayed (Over 20 minutes).
-4. You can click **Remind Kitchen** to send an urgent ping to the kitchen screen.
+   - **Green**: Under 10 minutes.
+   - **Yellow**: 10-20 minutes.
+   - **Red**: Delayed (Over 20 minutes).
+4. You can click **Remind Kitchen**to send an urgent ping to the kitchen screen.
 
 ---
 
@@ -146,8 +146,8 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ### Q2: How do I perform the Day-End / Night Audit closing?
 1. At the end of the shift/day, go to **Reports > Night Audit** (or **Cashier Handover**).
 2. Count the physical cash in the cash drawer.
-3. Enter the physical cash count in the **Counted Cash** field.
-4. The system compares physical cash with expected sales cash and reports any **Overage** or **Shortage**.
+3. Enter the physical cash count in the **Counted Cash**field.
+4. The system compares physical cash with expected sales cash and reports any **Overage**or **Shortage**.
 5. Click **Execute Day End Closing**. The register is closed, and a summary PDF report is generated for the owner.
 
 ---
@@ -157,7 +157,7 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ### Q1: How do employees punch in / punch out for attendance?
 1. Go to **HRMS > Attendance**.
 2. Enter the employee code or scan employee ID badge.
-3. Click **Punch In** when starting work and **Punch Out** when leaving.
+3. Click **Punch In**when starting work and **Punch Out**when leaving.
 4. The system calculates shift hours, late arrivals, and overtime automatically.
 
 ### Q2: How do I generate monthly payslips for staff?
@@ -180,14 +180,14 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 10. Forgot Passwords & Login Troubleshooting
 
 ### Q1: What should I do if a cashier forgets their login password?
-1. Have an **Admin / Store Manager** log in.
+1. Have an **Admin / Store Manager**log in.
 2. Go to **Masters > User Management**.
 3. Select the cashier's account and click **Reset Password**.
 4. Set a new temporary password and have the cashier log in and update it.
 
 ### Q2: What if the Admin forgets their Master Password?
 1. On the login screen, click **Emergency Recovery / Forgot Password**.
-2. Enter the registered store **Owner Mobile Number** or **Email**.
+2. Enter the registered store **Owner Mobile Number**or **Email**.
 3. Enter the 6-digit OTP received via SMS/Email.
 4. Create a new Admin password and confirm.
 
@@ -196,14 +196,14 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 11. Payment Gateways & Virtual Payment Simulator
 
 ### Q1: Can I test POS card payments without connecting a real physical card swipe machine?
-- **Yes!** Use the **Virtual Payment Simulator** dialog during checkout.
+- **Yes!**Use the **Virtual Payment Simulator**dialog during checkout.
 - Select Card or UPI and tap **Simulate Digital Pay**.
 - You can test customer card tap/insert, view simulated authorization codes and RRNs, or test card decline errors without real bank charges.
 
 ### Q2: How do I enable UPI Dynamic QR code printing on customer receipts?
-1. Open **Settings** $\rightarrow$ **Payment Gateways**.
-2. Under the **UPI** tab, enter your store's **UPI VPA / ID** and **Payee Legal Name**.
-3. Toggle **Print Dynamic QR on Invoices** ON.
+1. Open **Settings**$\rightarrow$ **Payment Gateways**.
+2. Under the **UPI**tab, enter your store's **UPI VPA / ID**and **Payee Legal Name**.
+3. Toggle **Print Dynamic QR on Invoices**ON.
 4. Every printed receipt and checkout screen will display the payment QR code with the exact bill amount.
 
 ---
@@ -219,7 +219,7 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 13. Third-Party Delivery Orders & Outlet OTP
 
 ### Q1: Where can I see how much money Zomato or Swiggy owes my store?
-1. Go to **Reports** $\rightarrow$ **Third-Party Orders Report**.
+1. Go to **Reports**$\rightarrow$ **Third-Party Orders Report**.
 2. Filter by platform (`Zomato`, `Swiggy`, `UberEats`).
 3. View **Gross Revenue**, deducted **Commission Amount**, and **Net Receivable Payout**.
 
@@ -232,9 +232,9 @@ Welcome to the **Store Operator & Cashier FAQ**. This guide provides simple, ste
 ## 14. Modifying Approved Purchase Orders & GRNs
 
 ### Q1: Can I edit a Purchase Order or Goods Receiving Note (GRN) after saving?
-- **Yes.** Go to **Operations** $\rightarrow$ **Purchase Orders** (or **Goods Receiving**) and click **Edit / Modify**.
+- **Yes.**Go to **Operations**$\rightarrow$ **Purchase Orders** (or **Goods Receiving**) and click **Edit / Modify**.
 - The system automatically calculates deltas (differences in quantity) and updates the Stock Ledger and Accounts Payable without corrupting your audit records.
 
 ---
 
-*Need additional assistance? Click the **Lynx AI 🤖** button at the top of your dashboard and ask your question in plain English, or check the detailed feature guides in the Docs folder.*
+*Need additional assistance? Click the **Lynx AI **button at the top of your dashboard and ask your question in plain English, or check the detailed feature guides in the Docs folder.*

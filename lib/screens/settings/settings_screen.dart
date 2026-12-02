@@ -1748,7 +1748,7 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                           ),
                           _settingRow(
                             title: 'Delivery Charge Value',
-                            description: 'Daily charge amount (in Rs. or % depending on type)',
+                            description: 'Daily charge amount (in the configured currency or % depending on type)',
                             control: SizedBox(
                               width: 280,
                               child: TextFormField(

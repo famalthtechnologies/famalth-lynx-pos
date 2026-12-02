@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sendPoEmail = exports.cancelPurchaseOrder = exports.closePurchaseOrder = exports.updatePurchaseOrder = exports.getPurchaseOrder = exports.listPurchaseOrders = exports.modifyPurchaseOrder = exports.getPurchaseOrderForPrint = exports.getPoByDate = exports.rejectPurchaseOrder = exports.approvePurchaseOrder = exports.getPurchaseOrderApprovals = exports.getPurchaseOrderDetails = exports.getPurchaseOrderReport = exports.createPurchaseOrder = void 0;
+const currency_1 = require("../../utils/currency");
 const audit = require('../../services/audit.service');
 const { Op, Sequelize } = require('sequelize');
 const { normalizeDateKey } = require('../../utils/dateQuery');
@@ -237,8 +238,13 @@ const getPurchaseOrderDetails = async (req, res) => {
 exports.getPurchaseOrderDetails = getPurchaseOrderDetails;
 const getPurchaseOrderApprovals = async (req, res) => {
     try {
-        const { from_date, to_date, status } = req.query;
+        const { from_date, to_date, status, my_only } = req.query;
         const where = { outlet_id: req.user.outlet_id };
+        if (String(my_only || '').toLowerCase() === 'true' || String(req.user?.role || '').toUpperCase() !== 'ADMIN') {
+            if (req.user?.id) {
+                where.created_by = req.user.id;
+            }
+        }
         if (from_date && to_date) {
             where.po_date = { [Op.between]: [from_date, to_date] };
         }
@@ -681,6 +687,7 @@ exports.cancelPurchaseOrder = cancelPurchaseOrder;
 const sendPoEmail = async (req, res) => {
     try {
         const outlet_id = req.user?.outlet_id;
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id);
         const { to_email, po_no, vendor_name, total_amount, items, pdf_base64, pdf_filename } = req.body;
         if (!to_email) {
             return res.status(400).json({ success: false, message: 'Recipient email address is required.' });
@@ -708,9 +715,9 @@ const sendPoEmail = async (req, res) => {
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd;">${i.item_name || i.itemName || 'Item'}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${i.qty}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">₹${Number(i.unit_rate || i.rate || 0).toFixed(2)}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${currency.format(Number(i.unit_rate || i.rate || 0))}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${i.tax || 0}%</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">₹${Number(i.total || 0).toFixed(2)}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${currency.format(Number(i.total || 0))}</td>
             </tr>
         `).join('');
         const htmlContent = `
@@ -732,7 +739,7 @@ const sendPoEmail = async (req, res) => {
                         ${formattedItems}
                     </tbody>
                 </table>
-                <h3 style="margin-top: 20px;">Grand Total: ₹${Number(total_amount || 0).toFixed(2)}</h3>
+                <h3 style="margin-top: 20px;">Grand Total: ${currency.format(Number(total_amount || 0))}</h3>
                 <p style="margin-top: 30px; font-size: 12px; color: #777;">Sent via Store POS System</p>
             </div>
         `;
@@ -741,7 +748,7 @@ const sendPoEmail = async (req, res) => {
             outlet_id,
             to: to_email,
             subject: `Purchase Order ${po_no || ''} - ${vendor_name || 'Store'}`,
-            text: `Purchase Order ${po_no} for ${vendor_name}. Total: ₹${Number(total_amount || 0).toFixed(2)}`,
+            text: `Purchase Order ${po_no} for ${vendor_name}. Total: ${currency.format(Number(total_amount || 0))}`,
             html: htmlContent,
             attachments
         });

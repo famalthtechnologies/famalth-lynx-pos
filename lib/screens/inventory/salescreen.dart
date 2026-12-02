@@ -590,7 +590,7 @@ class _SaleScreenState extends State<SaleScreen> {
               if (str.isEmpty) continue;
               
               // 1. Check if price is in string e.g. "extra cheese x1 @€100.00" or "@100"
-              final priceMatch = RegExp(r'@(?:\s*[\$€₹£])?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
+              final priceMatch = RegExp(r'@(?:\s*(?:[\$€₹£]|' + RegExp.escape(CurrencyService.symbol) + r'))?\s*([0-9]+(?:\.[0-9]+)?)').firstMatch(str);
               final qtyMatch = RegExp(r'(?:x|\(x)(\d+)').firstMatch(str);
               final mq = qtyMatch != null ? (int.tryParse(qtyMatch.group(1)!) ?? 1) : 1;
               

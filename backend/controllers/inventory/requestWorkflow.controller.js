@@ -25,18 +25,27 @@ function deriveHeaderStatus(items) {
 const createRequest = async (req, res) => {
     const t = await req.propertyDb.transaction();
     try {
-        const { department, request_date, open_request_no, items = [] } = req.body;
+        const { department, request_date, items = [] } = req.body;
         const outlet_id = req.user.outlet_id;
         const user_id = req.user.id;
+        const db = req.propertyDb;
+        // Serialize allocation because the next number is calculated from saved requests.
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1), CAST($2 AS integer))', {
+            bind: ['request_number', outlet_id],
+            transaction: t
+        });
+        const { number: requestNo } = await numberingHelper.allocateNextNumber({
+            db, module: 'REQUEST', date: request_date || new Date(), outlet_id, transaction: t
+        });
         const normalizedItems = items.map((item) => ({
             ...item,
             line_status: normalizeLineStatus(item.line_status)
         }));
         const header = await req.propertyDb.models.request_headers.create({
-            request_no: open_request_no,
+            request_no: requestNo,
             department,
             request_date,
-            open_request_no,
+            open_request_no: requestNo,
             status: deriveHeaderStatus(normalizedItems),
             approval_status: 'PENDING',
             outlet_id,
@@ -69,7 +78,7 @@ const createRequest = async (req, res) => {
             newData: header.toJSON()
         }, { transaction: t });
         await t.commit();
-        res.json({ success: true, message: 'Request saved successfully' });
+        res.json({ success: true, message: 'Request saved successfully', data: header });
     }
     catch (err) {
         await t.rollback();

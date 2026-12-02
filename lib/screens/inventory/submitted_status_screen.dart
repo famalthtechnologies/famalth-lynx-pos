@@ -16,9 +16,11 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
   late TabController _tabController;
   List<dynamic> _requests = [];
   List<dynamic> _damages = [];
+  List<dynamic> _pos = [];
   bool _loading = false;
   String _selectedRequestFilter = 'PENDING';
   String _selectedDamageFilter = 'PENDING';
+  String _selectedPoFilter = 'PENDING';
 
   DateTime _fromDate = DateTime.now().subtract(const Duration(days: 90));
   DateTime _toDate = DateTime.now().add(const Duration(days: 1));
@@ -26,7 +28,7 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {
         _loadData();
@@ -58,13 +60,21 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
         setState(() {
           _requests = res['data'] ?? [];
         });
-      } else {
+      } else if (_tabController.index == 1) {
         final res = await ApiClient.get(
           '${ApiEndpoints.damagesumReport}?from_date=$fromStr&to_date=$toStr',
         );
         if (!mounted) return;
         setState(() {
           _damages = res['data'] ?? [];
+        });
+      } else {
+        final res = await ApiClient.get(
+          '${ApiEndpoints.purchaseOrders}/approvals?from_date=$fromStr&to_date=$toStr&my_only=true',
+        );
+        if (!mounted) return;
+        setState(() {
+          _pos = res['data'] ?? [];
         });
       }
     } catch (e) {
@@ -124,6 +134,7 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
           tabs: const [
             Tab(text: 'My Requests'),
             Tab(text: 'My Damages'),
+            Tab(text: 'My POs'),
           ],
         ),
       ),
@@ -155,6 +166,7 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
                       children: [
                         _buildRequestTab(),
                         _buildDamageTab(),
+                        _buildPoTab(),
                       ],
                     ),
             ),
@@ -166,7 +178,9 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
 
   Widget _buildFilterChips() {
     final currentTab = _tabController.index;
-    final activeFilter = currentTab == 0 ? _selectedRequestFilter : _selectedDamageFilter;
+    final activeFilter = currentTab == 0
+        ? _selectedRequestFilter
+        : (currentTab == 1 ? _selectedDamageFilter : _selectedPoFilter);
 
     return Wrap(
       spacing: 8,
@@ -200,8 +214,10 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
               setState(() {
                 if (currentTab == 0) {
                   _selectedRequestFilter = filter;
-                } else {
+                } else if (currentTab == 1) {
                   _selectedDamageFilter = filter;
+                } else {
+                  _selectedPoFilter = filter;
                 }
               });
             }
@@ -425,6 +441,149 @@ class _SubmittedStatusScreenState extends State<SubmittedStatusScreen> with Sing
                                   const SizedBox(height: 4),
                                   Text(
                                     dmg['rejection_reason'],
+                                    style: TextStyle(color: Colors.red.shade800, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPoTab() {
+    final filtered = _pos.where((e) {
+      final st = (e['approval_status'] ?? 'PENDING').toString().toUpperCase();
+      if (_selectedPoFilter == 'PENDING') {
+        return st == 'PENDING' || st == 'PENDING_APPROVAL';
+      }
+      return st == _selectedPoFilter;
+    }).toList();
+
+    if (filtered.isEmpty) {
+      return _buildEmptyState(
+        Icons.shopping_bag_outlined,
+        'No purchase orders in status $_selectedPoFilter',
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: filtered.length,
+      itemBuilder: (context, index) {
+        final po = filtered[index];
+        final itemsList = po['items'] as List? ?? [];
+        final dateParsed = po['po_date'] != null
+            ? DateFormat('dd-MMM-yyyy').format(DateTime.parse(po['po_date']))
+            : '-';
+        final totalValue = CurrencyService.format(
+          double.tryParse(po['total_amount']?.toString() ?? '') ?? 0.0,
+        );
+        final supplierName = po['supplier']?['supplier_name'] ?? po['supplier_name'] ?? 'Supplier';
+
+        return Card(
+          elevation: 2,
+          margin: const EdgeInsets.only(bottom: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: ExpansionTile(
+            clipBehavior: Clip.antiAlias,
+            shape: const RoundedRectangleBorder(side: BorderSide.none),
+            title: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'PO #${po['po_no'] ?? po['id']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+                _buildStatusBadge(po['approval_status']),
+              ],
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.storefront_outlined, size: 14, color: Colors.grey.shade600),
+                      const SizedBox(width: 4),
+                      Text(supplierName.toString()),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.monetization_on_outlined, size: 14, color: Colors.grey.shade600),
+                      const SizedBox(width: 4),
+                      Text(totalValue, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today, size: 12, color: Colors.grey.shade600),
+                      const SizedBox(width: 4),
+                      Text(dateParsed),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            children: [
+              Container(
+                color: Colors.grey.shade50,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Purchase Order Items:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildItemsTable(itemsList, showValue: true),
+                    if (po['rejection_reason'] != null &&
+                        po['rejection_reason'].toString().isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.red.shade200),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.error_outline, size: 18, color: Colors.red.shade700),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Rejection Reason:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.red.shade900,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    po['rejection_reason'].toString(),
                                     style: TextStyle(color: Colors.red.shade800, fontSize: 13),
                                   ),
                                 ],

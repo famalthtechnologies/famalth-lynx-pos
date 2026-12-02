@@ -5183,7 +5183,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                 Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
                                 if (subtotal > 0 || totalAmount > 0)
                                   Text(
-                                    '• Admin Plan Amount: ₹$subtotal + GST ($taxRate%) = ₹$totalAmount',
+                                    '• Admin Plan Amount: ${CurrencyService.format(subtotal)} + GST ($taxRate%) = ${CurrencyService.format(totalAmount)}',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
                                   ),
                                 Text('• Grace Period: $graceDays Days after expiry', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
@@ -9964,11 +9964,11 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
 
                 Color feeBg = const Color(0xFFFEF2F2);
                 Color feeFg = const Color(0xFFDC2626);
-                String feeLabel = 'Due: ₹${fee.toStringAsFixed(0)}';
+                String feeLabel = 'Due: ${CurrencyService.format(fee)}';
                 if (isPaid) {
                   feeBg = const Color(0xFFDCFCE7);
                   feeFg = const Color(0xFF15803D);
-                  feeLabel = payMode.isNotEmpty ? 'Paid: ₹${fee.toStringAsFixed(0)} ($payMode)' : 'Paid: ₹${fee.toStringAsFixed(0)}';
+                  feeLabel = payMode.isNotEmpty ? 'Paid: ${CurrencyService.format(fee)} ($payMode)' : 'Paid: ${CurrencyService.format(fee)}';
                 } else if (isPack) {
                   feeBg = const Color(0xFFF3E8FF);
                   feeFg = const Color(0xFF7E22CE);
@@ -10349,7 +10349,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'Fee: ₹${fee.toStringAsFixed(0)}',
+                          'Fee: ${CurrencyService.format(fee)}',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,

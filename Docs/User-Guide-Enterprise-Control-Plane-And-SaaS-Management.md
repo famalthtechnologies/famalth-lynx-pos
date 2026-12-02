@@ -1,10 +1,10 @@
 # User Guide: Famalth Lynx Enterprise SaaS Control Plane & Multi-Tenant Fleet Management
 
-This guide is written for **SaaS SuperAdmins, Resellers, Operations Managers, Relationship Managers, and Support Executives**. No programming knowledge is required. It provides step-by-step instructions on managing software licenses, tenant organizations, store outlets, relationship manager assignments, support helpdesk tickets, automated subscription invoices, and database health diagnostics across the **Famalth Lynx** ecosystem.
+This guide is written for **SaaS SuperAdmins, Resellers, Operations Managers, Relationship Managers, and Support Executives**. No programming knowledge is required. It provides step-by-step instructions on managing software licenses, tenant organizations, store outlets, relationship manager assignments, support helpdesk tickets, automated subscription invoices, and database health diagnostics across the **Famalth Lynx**ecosystem.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Overview & What is the Master Control Plane?](#1-overview--what-is-the-master-control-plane)
 2. [Accessing the Control Plane (Web & Windows Standalone Console)](#2-accessing-the-control-plane-web--windows-standalone-console)
 3. [Master IAM & Staff Roles](#3-master-iam--staff-roles)
@@ -25,11 +25,11 @@ The **Enterprise Control Plane** (`lib/screens/settings/master_control_plane_scr
 
 ```mermaid
 flowchart TD
-    CP["🏢 Master Enterprise Control Plane (SuperAdmin / Reseller / Support)"]
-    CP --> T1["🏪 Client 1: Supermarket Chain (5 Outlets)"]
-    CP --> T2["🍽️ Client 2: Fine Dine Restaurant (2 Outlets)"]
-    CP --> T3["🛍️ Client 3: Apparel Boutique (1 Outlet)"]
-    
+    CP["Master Enterprise Control Plane (SuperAdmin / Reseller / Support)"]
+    CP --> T1["Client 1: Supermarket Chain (5 Outlets)"]
+    CP --> T2["Client 2: Fine Dine Restaurant (2 Outlets)"]
+    CP --> T3["Client 3: Apparel Boutique (1 Outlet)"]
+
     T1 -.-> L1["30-Day Quota Guard & RM Card"]
     T2 -.-> L2["Live Support Helpdesk"]
     T3 -.-> L3["Automated PDF Invoicing"]
@@ -56,26 +56,26 @@ For administrative staff, resellers, and DevOps, a standalone executable install
 
 ```
 +--------------------------------------------------------------------------+
-|  🏢 FAMALTH LYNX ENTERPRISE CONTROL PLANE                                 |
-|  Master Fleet Operations & Tenant Management                             |
+| FAMALTH LYNX ENTERPRISE CONTROL PLANE |
+| Master Fleet Operations & Tenant Management |
 |--------------------------------------------------------------------------|
-|  Server Connection: [ https://api.yourdomain.com:5000 ] [⚡ Test Ping]   |
-|                                                                          |
-|  Username / Email:  [ superadmin@famalth.com                          ] |
-|  Master Password:   [ ******************                               ] |
-|                                                                          |
-|  [ ✓ ] Remember this terminal credentials                                |
-|                                                                          |
-|                         [ 🚀 SECURE ENTERPRISE LOGIN ]                   |
-|                                                                          |
-|  [ Forgot Password? ]                          [ Need Setup Bootstrap? ] |
+| Server Connection: [ https://api.yourdomain.com:5000 ] [ Test Ping] |
+| |
+| Username / Email: [ superadmin@famalth.com ] |
+| Master Password: [ ******************] |
+| |
+| [ ] Remember this terminal credentials |
+| |
+| [ SECURE ENTERPRISE LOGIN ] |
+| |
+| [ Forgot Password? ] [ Need Setup Bootstrap? ] |
 +--------------------------------------------------------------------------+
 ```
 
 ### Option B: From Within the Main POS Application
 If logged in as a Master Administrator or Developer:
-1. Go to **Settings** $\rightarrow$ **System Settings**.
-2. Scroll to the **Enterprise SaaS & Fleet** section.
+1. Go to **Settings**$\rightarrow$ **System Settings**.
+2. Scroll to the **Enterprise SaaS & Fleet**section.
 3. Click **Launch Master Control Plane**.
 
 ---
@@ -86,24 +86,24 @@ The Control Plane provides strictly segregated roles so operators only see what 
 
 | Role Name | Scope & Authority | Allowed Actions |
 | :--- | :--- | :--- |
-| **SUPER_ADMIN** | Complete System Authority | Full tenant lifecycle, license modification, staff creation, billing approvals, Data Doctor execution. |
-| **RESELLER_ADMIN** | Assigned Franchise / Region | Manage tenants under their reseller code, extend trial licenses, approve incoming customer payments. |
-| **DEVELOPER** | Engineering & Maintenance | Live DB Doctor execution, diagnostic error analyzer, schema extractor, bug triage. |
-| **SUPPORT_AGENT** | Customer Care & Support | Manage support tickets, reply to outlet cashiers, view store status, assign tickets to RMs. |
-| **RELATIONSHIP_MANAGER** | Client Success | Review assigned client health, monitor renewal dates, send announcements and promotional offers. |
+| **SUPER_ADMIN**| Complete System Authority | Full tenant lifecycle, license modification, staff creation, billing approvals, Data Doctor execution. |
+| **RESELLER_ADMIN**| Assigned Franchise / Region | Manage tenants under their reseller code, extend trial licenses, approve incoming customer payments. |
+| **DEVELOPER**| Engineering & Maintenance | Live DB Doctor execution, diagnostic error analyzer, schema extractor, bug triage. |
+| **SUPPORT_AGENT**| Customer Care & Support | Manage support tickets, reply to outlet cashiers, view store status, assign tickets to RMs. |
+| **RELATIONSHIP_MANAGER**| Client Success | Review assigned client health, monitor renewal dates, send announcements and promotional offers. |
 
 ---
 
 ## 4. Executive Fleet Dashboard (Metrics & KPI Overview)
 
-Upon logging in, the **Overview Tab** gives you high-level business intelligence across your client network:
+Upon logging in, the **Overview Tab**gives you high-level business intelligence across your client network:
 
 ```
 +--------------------------------------------------------------------------+
-| 📊 EXECUTIVE FLEET OVERVIEW                                              |
+| EXECUTIVE FLEET OVERVIEW |
 |--------------------------------------------------------------------------|
-|  [ 🏢 142 Active Tenants ]   [ 🏪 380 Outlets Live ]   [ 🛡️ 98.4% Health ]|
-|  [ ⚠️ 8 In Grace Period  ]   [ 💳 ₹1,24,500 MRR    ]   [ 🎫 4 Open Tickets] |
+| [ 142 Active Tenants ] [ 380 Outlets Live ] [ 98.4% Health ]|
+| [ 8 In Grace Period ] [ ₹1,24,500 MRR ] [ 4 Open Tickets] |
 +--------------------------------------------------------------------------+
 ```
 
@@ -118,23 +118,23 @@ Upon logging in, the **Overview Tab** gives you high-level business intelligence
 
 ## 5. Tenant Lifecycle & Outlet Management (Kill-Switch & Activation)
 
-Navigate to the **Tenants Tab** to search, filter, and inspect any client organization.
+Navigate to the **Tenants Tab**to search, filter, and inspect any client organization.
 
 ```
 +--------------------------------------------------------------------------+
-| 🔍 Search by Legal Name, Trade Name, Client Code, or Phone...            |
-| Filter: [ All Statuses ▼ ]  [ All Tiers ▼ ]  [ All Resellers ▼ ]          |
+| Search by Legal Name, Trade Name, Client Code, or Phone... |
+| Filter: [ All Statuses ▼ ] [ All Tiers ▼ ] [ All Resellers ▼ ] |
 |--------------------------------------------------------------------------|
-| Code     | Client Name       | Outlets | Tier       | Expiry     | Status|
+| Code | Client Name | Outlets | Tier | Expiry | Status|
 |----------|-------------------|---------|------------|------------|-------|
-| TNT-1001 | Apex Hypermarket  | 4 / 5   | Enterprise | 31-Dec-2027| Active|
-| TNT-1002 | Cafe Delight      | 1 / 1   | Standard   | 15-Nov-2026| Active|
-| TNT-1003 | Spice Garden Rest | 2 / 2   | Pro        | 22-Oct-2026| Grace |
+| TNT-1001 | Apex Hypermarket | 4 / 5 | Enterprise | 31-Dec-2027| Active|
+| TNT-1002 | Cafe Delight | 1 / 1 | Standard | 15-Nov-2026| Active|
+| TNT-1003 | Spice Garden Rest | 2 / 2 | Pro | 22-Oct-2026| Grace |
 +--------------------------------------------------------------------------+
 ```
 
 ### Performing Actions on a Tenant:
-1. **Click on any Tenant Row** to open the **Tenant Action Panel**:
+1. **Click on any Tenant Row**to open the **Tenant Action Panel**:
    - **Extend License**: Fast 30-day, 90-day, or 1-year renewal with automated invoice generation.
    - **Toggle Status (Kill Switch)**: Instantly suspend a delinquent account. All connected POS terminals will transition into read-only mode or display a license suspension notice.
    - **Assign Relationship Manager**: Select a designated manager who appears on the client's POS header.
@@ -148,9 +148,9 @@ The system protects both your software revenue and store operations using an aut
 
 ```mermaid
 flowchart LR
-    A["🟢 SAFE ZONE (More than 30 Days Left)"] --> B["🟡 WARNING ZONE (30 to 1 Days Left)"]
-    B --> C["🟠 GRACE PERIOD (0 to -15 Days Overdue)"]
-    C --> D["🔴 LOCKED OUT (Over 15 Days Overdue)"]
+    A["SAFE ZONE (More than 30 Days Left)"] --> B["WARNING ZONE (30 to 1 Days Left)"]
+    B --> C["GRACE PERIOD (0 to -15 Days Overdue)"]
+    C --> D["LOCKED OUT (Over 15 Days Overdue)"]
 ```
 
 ### Warning Levels on the Client's POS Terminal:
@@ -163,7 +163,7 @@ flowchart LR
 
 ### Approving a Payment:
 1. When a client transfers funds via UPI, Bank Wire, or Cash:
-2. Open **Tenants Tab** $\rightarrow$ Locate Client $\rightarrow$ Tap **Approve Payment & Extend**.
+2. Open **Tenants Tab**$\rightarrow$ Locate Client $\rightarrow$ Tap **Approve Payment & Extend**.
 3. Choose the renewal duration (e.g., 1 Year) and enter the payment reference code.
 4. The system immediately updates the cloud license record and emails the vector PDF invoice to the client's registered billing email.
 
@@ -176,19 +176,19 @@ Every tenant can be assigned a dedicated personal **Relationship Manager**.
 ### How it Looks on the Client's POS (`lib/widgets/relationship_manager_card.dart`):
 When a cashier or store owner clicks the support icon in their POS header:
 - They see their RM's **Photo, Full Name, Direct Phone Number, and Official Email**.
-- A **"Chat on WhatsApp"** button opens a pre-filled WhatsApp conversation directly to the RM's mobile number:
+- A **"Chat on WhatsApp"**button opens a pre-filled WhatsApp conversation directly to the RM's mobile number:
   > *"Hello Alex, this is Cafe Delight (Client Code: TNT-1002). We need assistance with our invoice renewal."*
 
 ```
 +-------------------------------------------------------+
-|  👤 Your Dedicated Relationship Manager               |
+| Your Dedicated Relationship Manager |
 |-------------------------------------------------------|
-|  [ Photo ]  Alex Morgan                               |
-|             Senior Accounts Lead                      |
-|             📱 +91 98765 43210                        |
-|             ✉️ alex.m@famalth.com                      |
-|                                                       |
-|  [ 💬 Open WhatsApp Chat ]    [ 📞 Call Direct Line ] |
+| [ Photo ] Alex Morgan |
+| Senior Accounts Lead |
+| +91 98765 43210 |
+| alex.m@famalth.com |
+| |
+| [ Open WhatsApp Chat ] [ Call Direct Line ] |
 +-------------------------------------------------------+
 ```
 
@@ -232,7 +232,7 @@ The Control Plane includes an automated vector PDF invoice generation service (`
 - Downloadable directly from the Control Plane or via public tokenized link.
 
 ### Exporting Renewals for Financial Forecasting:
-1. Go to the **Fleet Overview** or **Tenants Tab**.
+1. Go to the **Fleet Overview**or **Tenants Tab**.
 2. Click **Export Renewals CSV**.
 3. A spreadsheet `tenant_renewals_YYYY-MM-DD.csv` is downloaded, containing:
    - Client Code, Trade Name, Registered Contact, Expiry Date, Assigned RM, Renewal Amount, and Current Payment Status.
@@ -241,19 +241,19 @@ The Control Plane includes an automated vector PDF invoice generation service (`
 
 ## 10. Sandboxed Data Doctor & Diagnostic Query Studio
 
-For technical support executives and developers, the **Data Doctor Studio** allows targeted SQL diagnostics without exposing database master credentials:
+For technical support executives and developers, the **Data Doctor Studio**allows targeted SQL diagnostics without exposing database master credentials:
 
 ```
 +--------------------------------------------------------------------------+
-| 🩺 DATA DOCTOR DIAGNOSTIC STUDIO                                         |
+| DATA DOCTOR DIAGNOSTIC STUDIO |
 |--------------------------------------------------------------------------|
-|  Target Client: [ TNT-1002: Cafe Delight ▼ ]   Outlet: [ Outlet #1 ▼ ]   |
-|                                                                          |
-|  Diagnostic Query:                                                       |
-|  SELECT item_code, item_name, current_stock FROM item_master             |
-|  WHERE current_stock < 0;                                                |
-|                                                                          |
-|  [ ⚡ EXECUTE SANDBOXED QUERY ]           [ 📖 Schema Dictionary ]       |
+| Target Client: [ TNT-1002: Cafe Delight ▼ ] Outlet: [ Outlet #1 ▼ ] |
+| |
+| Diagnostic Query: |
+| SELECT item_code, item_name, current_stock FROM item_master |
+| WHERE current_stock < 0; |
+| |
+| [ EXECUTE SANDBOXED QUERY ] [ Schema Dictionary ] |
 +--------------------------------------------------------------------------+
 ```
 
@@ -270,13 +270,13 @@ For technical support executives and developers, the **Data Doctor Studio** allo
 ## 11. Frequently Asked Questions (FAQ)
 
 #### Q1: What happens if a store's internet disconnects during the 30-day quota countdown?
-> **A:** The POS terminal caches its license state locally. If offline, it continues normal operations and decrements the countdown locally. Once reconnected to the internet, it syncs with the Control Plane and reflects the latest license extension instantly.
+> **A:**The POS terminal caches its license state locally. If offline, it continues normal operations and decrements the countdown locally. Once reconnected to the internet, it syncs with the Control Plane and reflects the latest license extension instantly.
 
 #### Q2: Can a store cashier change their assigned Relationship Manager?
-> **A:** No. Only SuperAdmins and Reseller Admins can assign or change Relationship Managers from the Control Plane.
+> **A:**No. Only SuperAdmins and Reseller Admins can assign or change Relationship Managers from the Control Plane.
 
 #### Q3: Does the Data Doctor allow modifying client inventory or invoices?
-> **A:** By default, Data Doctor runs in read-only diagnostic mode for support agents. Write or update operations require explicit SuperAdmin or Developer role clearance and create an indelible audit trail.
+> **A:**By default, Data Doctor runs in read-only diagnostic mode for support agents. Write or update operations require explicit SuperAdmin or Developer role clearance and create an indelible audit trail.
 
 #### Q4: How do I export subscription invoices for accounting audits?
-> **A:** In the Control Plane, go to **Tenants** $\rightarrow$ Click the **Download Invoice** button next to any tenant row to retrieve their official PDF invoice. You can also use **Export Renewals CSV** to get the aggregated financial ledger for all tenants.
+> **A:**In the Control Plane, go to **Tenants**$\rightarrow$ Click the **Download Invoice**button next to any tenant row to retrieve their official PDF invoice. You can also use **Export Renewals CSV**to get the aggregated financial ledger for all tenants.

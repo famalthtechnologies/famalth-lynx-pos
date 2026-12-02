@@ -1,3 +1,4 @@
+import '../../core/printing/pos_invoice_printer.dart';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../../core/auth/token_storage.dart';
 import '../../core/config/app_config.dart';
 import '../dashboard/server_config_screen.dart';
 import 'employee_app_splash_screen.dart';
+import '../../core/currency/currency_service.dart';
 // import currency service
 
 class EmployeePortalScreen extends StatefulWidget {
@@ -46,6 +48,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
   int _visiblePunchCount = 5;
   List<dynamic> _loans = [];
   List<dynamic> _salaryRevisions = [];
+  List<dynamic> _myResignations = [];
   List<dynamic> _salarySlips = [];
   Map<String, dynamic>? _payStructure;
   String? _boundDeviceId;
@@ -119,6 +122,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
               _recentPunches = res['recent_punches'] ?? [];
               _loans = res['loans'] ?? [];
               _salaryRevisions = res['salary_revisions'] ?? [];
+              _myResignations = res['my_resignations'] ?? [];
               _salarySlips = res['salary_slips'] ?? [];
               _payStructure = res['pay_structure'];
               _boundDeviceId = res['bound_device_id'] ?? res['employee']?['bound_device_id'];
@@ -196,6 +200,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
           _recentPunches = res['recent_punches'] ?? [];
           _loans = res['loans'] ?? [];
           _salaryRevisions = res['salary_revisions'] ?? [];
+          _myResignations = res['my_resignations'] ?? [];
           _salarySlips = res['salary_slips'] ?? [];
           _payStructure = res['pay_structure'];
           _boundDeviceId = res['bound_device_id'] ?? res['employee']?['bound_device_id'];
@@ -996,28 +1001,30 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                   const Text('Request an employee salary advance or loan. Requires management approval.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                   const SizedBox(height: 14),
 
-                  const Text('Loan Amount (₹) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
+                  Text('Loan Amount (${CurrencyService.code}) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
                   const SizedBox(height: 6),
                   TextField(
                     controller: amountCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       hintText: 'e.g. 10000',
-                      prefixText: '₹ ',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     onChanged: (_) => setDlgState(() {}),
                   ),
                   const SizedBox(height: 12),
 
-                  const Text('Monthly EMI Repayment (₹) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
+                  Text('Monthly EMI Repayment (${CurrencyService.code}) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
                   const SizedBox(height: 6),
                   TextField(
                     controller: emiCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       hintText: 'e.g. 2000',
-                      prefixText: '₹ ',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     onChanged: (_) => setDlgState(() {}),
@@ -1165,20 +1172,21 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Current Base Salary:', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                        Text('₹${currentSalary.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: primaryNavy)),
+                        Text('${CurrencyService.format(currentSalary)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: primaryNavy)),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
 
-                  const Text('Proposed New Salary (₹) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
+                  Text('Proposed New Salary (${CurrencyService.code}) *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B))),
                   const SizedBox(height: 6),
                   TextField(
                     controller: newSalaryCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       hintText: 'e.g. ${(currentSalary * 1.15).toStringAsFixed(0)}',
-                      prefixText: '₹ ',
+                      prefixText: CurrencyService.position == 'BEFORE' ? '${CurrencyService.symbol} ' : null,
+                      suffixText: CurrencyService.position == 'AFTER' ? ' ${CurrencyService.symbol}' : null,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     onChanged: (_) => setDlgState(() {}),
@@ -1191,7 +1199,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                         color: const Color(0xFFDCFCE7),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Text('Proposed Increment: +$hikePercent% (₹${(requested - currentSalary).toStringAsFixed(2)})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
+                      child: Text('Proposed Increment: +$hikePercent% (${CurrencyService.format((requested - currentSalary))})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -1258,7 +1266,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                         final reason = reasonCtrl.text.trim();
 
                         if (proposed <= currentSalary) {
-                          _showToast('Proposed salary must be higher than current salary (₹${currentSalary.toStringAsFixed(2)})', isError: true);
+                          _showToast('Proposed salary must be higher than current salary (${CurrencyService.format(currentSalary)})', isError: true);
                           return;
                         }
                         if (reason.isEmpty) {
@@ -1298,9 +1306,267 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
     );
   }
 
+  Future<void> _showRequestResignationDialog() async {
+    final titleCtrl = TextEditingController(
+      text: 'Resignation Request - ${_employeeData?['full_name'] ?? ''} (${_employeeData?['employee_code'] ?? ''})',
+    );
+    final bodyCtrl = TextEditingController();
+    DateTime? preferredDate;
+    bool isSubmitting = false;
+
+    await showDialog(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Row(
+              children: [
+                Icon(Icons.exit_to_app_rounded, color: Color(0xFFDC2626), size: 22),
+                SizedBox(width: 10),
+                Text('Submit Resignation', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              ],
+            ),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Provide your email subject/title and message body. This will be emailed to HR and queued for approval.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Email Title / Subject *',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: bodyCtrl,
+                      maxLines: 5,
+                      decoration: InputDecoration(
+                        labelText: 'Email Body / Resignation Letter *',
+                        hintText: 'Write your formal resignation reason and handover details...',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                      label: Text(
+                        preferredDate == null
+                            ? 'Preferred Last Working Date (Optional)'
+                            : 'Preferred Date: ${DateFormat('yyyy-MM-dd').format(preferredDate!)}',
+                      ),
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime.now().add(const Duration(days: 30)),
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(const Duration(days: 365)),
+                        );
+                        if (picked != null) {
+                          setDlgState(() => preferredDate = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSubmitting ? null : () => Navigator.pop(dlgCtx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        final t = titleCtrl.text.trim();
+                        final b = bodyCtrl.text.trim();
+                        if (t.isEmpty || b.isEmpty) {
+                          _showToast('Please enter both Email Title and Email Body', isError: true);
+                          return;
+                        }
+                        setDlgState(() => isSubmitting = true);
+                        try {
+                          final res = await ApiClient.post(ApiEndpoints.hrmsEmployeeRequestResignation, {
+                            'email_title': t,
+                            'email_body': b,
+                            if (preferredDate != null)
+                              'preferred_last_date': DateFormat('yyyy-MM-dd').format(preferredDate!),
+                          });
+                          if (res != null && res['success'] == true) {
+                            if (mounted) Navigator.pop(dlgCtx);
+                            _showToast(res['message']?.toString() ?? 'Resignation request submitted!');
+                            _loadProfileData();
+                          } else {
+                            _showToast((res?['message'] ?? 'Failed to submit resignation').toString(), isError: true);
+                            setDlgState(() => isSubmitting = false);
+                          }
+                        } catch (e) {
+                          _showToast('Error: $e', isError: true);
+                          setDlgState(() => isSubmitting = false);
+                        }
+                      },
+                child: isSubmitting
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Text('Send & Submit', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _cancelMyResignation(int resignationId) async {
+    try {
+      final res = await ApiClient.post('${ApiEndpoints.hrmsEmployeeResignations}/$resignationId/cancel', {
+        'cancel_reason': 'Cancelled by employee from app',
+      });
+      if (res != null && res['success'] == true) {
+        _showToast(res['message']?.toString() ?? 'Resignation request cancelled.');
+        _loadProfileData();
+      } else {
+        _showToast((res?['message'] ?? 'Failed to cancel resignation').toString(), isError: true);
+      }
+    } catch (e) {
+      _showToast('Error: $e', isError: true);
+    }
+  }
+
+  Widget _buildResignationCard() {
+    final hasActive = _myResignations.any((r) {
+      final st = (r['status'] ?? '').toString().toUpperCase();
+      return st == 'PENDING' || st == 'APPROVED';
+    });
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.exit_to_app_rounded, color: Color(0xFFDC2626), size: 20),
+                  SizedBox(width: 8),
+                  Text(
+                    'RESIGNATION REQUEST',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF64748B), letterSpacing: 0.8),
+                  ),
+                ],
+              ),
+              if (!hasActive)
+                OutlinedButton.icon(
+                  onPressed: _showRequestResignationDialog,
+                  icon: const Icon(Icons.send_rounded, size: 14, color: Color(0xFFDC2626)),
+                  label: const Text('Submit Resignation', style: TextStyle(fontSize: 11, color: Color(0xFFDC2626), fontWeight: FontWeight.bold)),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_myResignations.isEmpty)
+            const Text('No resignation requests submitted.', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)))
+          else
+            ..._myResignations.map((r) {
+              final st = (r['status'] ?? 'PENDING').toString().toUpperCase();
+              final termDate = r['approved_termination_date']?.toString();
+              final canCancel = (st == 'PENDING' || st == 'APPROVED') && r['auto_terminated_at'] == null;
+              Color badgeBg = const Color(0xFFFEF3C7);
+              Color badgeFg = const Color(0xFFD97706);
+              if (st == 'APPROVED' || st == 'COMPLETED') {
+                badgeBg = const Color(0xFFDCFCE7);
+                badgeFg = const Color(0xFF15803D);
+              } else if (st == 'REJECTED' || st == 'CANCELLED') {
+                badgeBg = const Color(0xFFFEE2E2);
+                badgeFg = const Color(0xFFDC2626);
+              }
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            (r['email_title'] ?? 'Resignation').toString(),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)),
+                          child: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: badgeFg)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text((r['email_body'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
+                    if (termDate != null && termDate.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Approved Termination Date: $termDate',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFDC2626)),
+                      ),
+                    ],
+                    if (r['hr_remarks'] != null && r['hr_remarks'].toString().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text('HR Remarks: ${r['hr_remarks']}', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                    ],
+                    if (canCancel) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => _cancelMyResignation(r['id'] as int),
+                          icon: const Icon(Icons.cancel_outlined, size: 15, color: Color(0xFFDC2626)),
+                          label: const Text('Cancel Request', style: TextStyle(fontSize: 12, color: Color(0xFFDC2626), fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   Future<void> _printSalarySlipPdf(Map<String, dynamic> slip) async {
     try {
-      final pdfDoc = pw.Document();
+      final pdfDoc = await PosInvoicePrinter.createDocument();
       final period = slip['payrollRun']?['pay_period'] ?? '2026-11';
       final empName = _employeeData?['full_name'] ?? 'Employee';
       final empCode = _employeeData?['employee_code'] ?? 'EMP-0002';
@@ -1389,9 +1655,9 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
           decoration: const pw.BoxDecoration(color: PdfColors.grey200),
           children: [
             pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('EARNINGS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (${CurrencyService.code})', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
             pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('DEDUCTIONS & ADJUSTMENTS', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
-            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (INR)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+            pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('AMOUNT (${CurrencyService.code})', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
           ],
         ),
       );
@@ -1481,7 +1747,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
                         pw.Text('NET TAKE-HOME PAY:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
-                        pw.Text('INR ${netPay.toStringAsFixed(2)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 14, color: PdfColors.green900)),
+                        pw.Text(PosInvoicePrinter.formatMoney(netPay), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 14, color: PdfColors.green900)),
                       ],
                     ),
                   ),
@@ -1606,7 +1872,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                           ],
                         ),
                         Text(
-                          '₹${net.toStringAsFixed(2)}',
+                          '${CurrencyService.format(net)}',
                           style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF166534)),
                         ),
                       ],
@@ -1641,11 +1907,11 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     ),
                     child: Column(
                       children: [
-                        _infoRow('Earned Base Salary:', '₹${prorated.toStringAsFixed(2)}'),
-                        _infoRow('Bonuses & Incentives:', '₹${bonuses.toStringAsFixed(2)}', valColor: successGreen),
-                        _infoRow('Gross Earnings:', '₹${gross.toStringAsFixed(2)}', valColor: primaryNavy),
+                        _infoRow('Earned Base Salary:', '${CurrencyService.format(prorated)}'),
+                        _infoRow('Bonuses & Incentives:', '${CurrencyService.format(bonuses)}', valColor: successGreen),
+                        _infoRow('Gross Earnings:', '${CurrencyService.format(gross)}', valColor: primaryNavy),
                         const Divider(height: 16),
-                        _infoRow('Total Deductions:', '₹${deductions.toStringAsFixed(2)}', valColor: dangerRed),
+                        _infoRow('Total Deductions:', '${CurrencyService.format(deductions)}', valColor: dangerRed),
                         if (deductionsList.isNotEmpty) ...[
                           const SizedBox(height: 6),
                           Container(
@@ -1662,7 +1928,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
                                       Text('• ${d['name']}', style: const TextStyle(fontSize: 11, color: Color(0xFF7F1D1D))),
-                                      Text('₹${(d['amount'] as double).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF7F1D1D))),
+                                      Text('${CurrencyService.format((d['amount'] as double))}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF7F1D1D))),
                                     ],
                                   ),
                                 )),
@@ -1671,7 +1937,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                           ),
                         ],
                         const Divider(height: 16),
-                        _infoRow('Net Payable Amount:', '₹${net.toStringAsFixed(2)}', valColor: successGreen),
+                        _infoRow('Net Payable Amount:', '${CurrencyService.format(net)}', valColor: successGreen),
                       ],
                     ),
                   ),
@@ -2795,7 +3061,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                       const Text('Base Monthly Salary', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
                       const SizedBox(height: 4),
                       Text(
-                        '₹${NumberFormat('#,##,###.##').format(baseSalary)}',
+                        '${CurrencyService.format(baseSalary)}',
                         style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold, letterSpacing: -0.5),
                       ),
                       const SizedBox(height: 8),
@@ -2899,7 +3165,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                                   const Text('Net Take-Home', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '₹${NumberFormat('#,##,###.##').format(netPay)}',
+                                    '${CurrencyService.format(netPay)}',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: successGreen),
                                   ),
                                 ],
@@ -2907,8 +3173,8 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text('Gross: ₹${NumberFormat('#,##,###').format(grossPay)}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  Text('Deductions: ₹${NumberFormat('#,##,###').format(deductions)}', style: const TextStyle(fontSize: 11, color: dangerRed)),
+                                  Text('Gross: ${CurrencyService.format(grossPay)}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                  Text('Deductions: ${CurrencyService.format(deductions)}', style: const TextStyle(fontSize: 11, color: dangerRed)),
                                 ],
                               ),
                             ],
@@ -3019,7 +3285,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                '₹${NumberFormat('#,##,###').format(oldSal)} → ₹${NumberFormat('#,##,###').format(newSal)}',
+                                '${CurrencyService.format(oldSal)} → ${CurrencyService.format(newSal)}',
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: primaryNavy),
                               ),
                               Container(
@@ -3138,7 +3404,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     Expanded(
                       child: _metricTile(
                         label: 'Total Borrowed',
-                        value: '₹${NumberFormat('#,##,###').format(totalBorrowed)}',
+                        value: '${CurrencyService.format(totalBorrowed)}',
                         icon: Icons.account_balance_rounded,
                         color: const Color(0xFF6366F1),
                       ),
@@ -3147,7 +3413,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     Expanded(
                       child: _metricTile(
                         label: 'Outstanding',
-                        value: '₹${NumberFormat('#,##,###').format(totalBalance)}',
+                        value: '${CurrencyService.format(totalBalance)}',
                         icon: Icons.pending_actions_rounded,
                         color: warningAmber,
                       ),
@@ -3156,7 +3422,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                     Expanded(
                       child: _metricTile(
                         label: 'Monthly EMI',
-                        value: '₹${NumberFormat('#,##,###').format(monthlyEmi)}',
+                        value: '${CurrencyService.format(monthlyEmi)}',
                         icon: Icons.calendar_today_rounded,
                         color: accentIndigo,
                       ),
@@ -3272,7 +3538,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                                   const Text('Total Loan', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '₹${NumberFormat('#,##,###').format(amount)}',
+                                    '${CurrencyService.format(amount)}',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: primaryNavy),
                                   ),
                                 ],
@@ -3283,7 +3549,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                                   const Text('Monthly EMI', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '₹${NumberFormat('#,##,###').format(emi)} / mo',
+                                    '${CurrencyService.format(emi)} / mo',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: primaryNavy),
                                   ),
                                 ],
@@ -3294,7 +3560,7 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
                                   const Text('Balance', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '₹${NumberFormat('#,##,###').format(balance)}',
+                                    '${CurrencyService.format(balance)}',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: warningAmber),
                                   ),
                                 ],
@@ -3351,6 +3617,8 @@ class _EmployeePortalScreenState extends State<EmployeePortalScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           _buildHeaderCard(),
+          const SizedBox(height: 14),
+          _buildResignationCard(),
           const SizedBox(height: 14),
 
           // 1. Device Security & Anti-Buddy Punch Enforcement

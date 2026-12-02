@@ -74,8 +74,6 @@ class PosInvoicePrinter {
     'THERMAL_80': 80,
   };
 
-  static final NumberFormat _currency =
-      NumberFormat.currency(locale: 'en_IN', symbol: '', decimalDigits: 2);
   static String formatTzDate(DateTime dt) =>
       TimeZoneUtils.formatInTimeZone(dt, DateTimeService.instance.currentTimeZone, pattern: 'dd-MMM-yyyy');
   static String formatTzTime(DateTime dt) =>
@@ -147,7 +145,7 @@ class PosInvoicePrinter {
       _cachedBold = bld;
       _cachedItalic = itl;
       _cachedBoldItalic = bldItl;
-      _isFallbackFont = false;
+      _isFallbackFont = reg is! pw.TtfFont;
       return (regular: reg, bold: bld, italic: itl, boldItalic: bldItl);
     } catch (_) {
       try {
@@ -159,7 +157,7 @@ class PosInvoicePrinter {
         _cachedBold = bld;
         _cachedItalic = itl;
         _cachedBoldItalic = bldItl;
-        _isFallbackFont = false;
+        _isFallbackFont = reg is! pw.TtfFont;
         return (regular: reg, bold: bld, italic: itl, boldItalic: bldItl);
       } catch (_) {
         _isFallbackFont = true;
@@ -969,7 +967,7 @@ class PosInvoicePrinter {
 
           // --- Custom Thermal Receipt Footer ---
           // UPI QR Code Section (if enabled)
-          if ((cfg['show_upi_qr'] ?? (data.property?.printUpiQr == true)) && billUpiId.isNotEmpty) ...[
+          if (CurrencyService.code == 'INR' && (cfg['show_upi_qr'] ?? (data.property?.printUpiQr == true)) && billUpiId.isNotEmpty) ...[
             pw.SizedBox(height: 6 * scale),
             pw.Center(
               child: pw.BarcodeWidget(
@@ -1440,7 +1438,7 @@ class PosInvoicePrinter {
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                 children: [
                   // Payment Details Box
-                  if (a5ShowBankDetails && ((a5BankName.isNotEmpty || a5BankAccNo.isNotEmpty) || (a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty))) ...[
+                  if (a5ShowBankDetails && ((a5BankName.isNotEmpty || a5BankAccNo.isNotEmpty) || (CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty))) ...[
                     pw.Container(
                       padding: const pw.EdgeInsets.all(6),
                       decoration: pw.BoxDecoration(
@@ -1471,7 +1469,7 @@ class PosInvoicePrinter {
                                     ],
                                   ),
                                 ),
-                              if (a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty) ...[
+                              if (CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty) ...[
                                 pw.SizedBox(width: 6),
                                 pw.Column(
                                   children: [
@@ -1988,7 +1986,7 @@ class PosInvoicePrinter {
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                 children: [
                   // Payment Details Box (Bank Transfer + UPI QR side-by-side)
-                  if (a4ShowBankDetails || (a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)) ...[
+                  if (a4ShowBankDetails || (CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)) ...[
                     pw.Container(
                       padding: const pw.EdgeInsets.all(8),
                       decoration: pw.BoxDecoration(
@@ -2024,11 +2022,11 @@ class PosInvoicePrinter {
 
                               // Divider between NEFT and UPI QR
                               if (a4ShowBankDetails && (a4BankName.isNotEmpty || a4BankAccNo.isNotEmpty) &&
-                                  a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
+                                  CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
                                 pw.Container(width: 0.5, height: 48, color: PdfColors.grey300, margin: const pw.EdgeInsets.symmetric(horizontal: 10)),
 
                               // UPI QR Code
-                              if (a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
+                              if (CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
                                 pw.Row(
                                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                                   children: [
@@ -3498,15 +3496,16 @@ class PosInvoicePrinter {
 
   static String _money(double value, [bool? showCurrency]) {
     final useCurrency = showCurrency ?? _currentShowCurrency;
-    if (useCurrency) {
-      final formatted = CurrencyService.format(value);
-      if (_isFallbackFont) {
-        return formatted.replaceAll('₹', 'Rs. ');
-      }
-      return formatted;
-    }
-    return _currency.format(value);
+    if (useCurrency) return formatMoney(value);
+    return NumberFormat.decimalPatternDigits(
+      locale: CurrencyService.code == 'INR' ? 'en_IN' : 'en_US',
+      decimalDigits: CurrencyService.decimals,
+    ).format(value);
   }
+
+  static String formatMoney(num value) => _isFallbackFont
+      ? CurrencyService.formatWithSymbol(value, CurrencyService.code)
+      : CurrencyService.format(value);
 
   static String _qty(double value) =>
       value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(2);

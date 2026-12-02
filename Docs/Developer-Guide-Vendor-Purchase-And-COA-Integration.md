@@ -4,7 +4,7 @@ This technical guide documents the integration between **Vendor Master Data**, *
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture & Accounting Integration Flow](#1-architecture--accounting-integration-flow)
 2. [Vendor Opening Balance & Automatic COA Posting](#2-vendor-opening-balance--automatic-coa-posting)
 3. [International Vendor Flexibility (Optional State Field)](#3-international-vendor-flexibility-optional-state-field)
@@ -79,7 +79,7 @@ $$\text{Net Amount} = \text{round}(\text{Base Amount} + \text{Total Tax})$$
 
 In JavaScript/TypeScript:
 ```typescript
-const netAmount = isTaxInclusive 
+const netAmount = isTaxInclusive
     ? Math.round(computedGross + computedTax - discount)
     : parseFloat((computedGross + computedTax - discount).toFixed(2));
 ```
@@ -88,11 +88,11 @@ const netAmount = isTaxInclusive
 
 ## 5. Dynamic Custom Payment Methods & COA Account Binding
 
-Payment methods created under **Settings** $\rightarrow$ **Payment Methods** (e.g., *Petty Cash*, *HDFC Current A/c*, *Chase Business Checking*, *M-Pesa Till*) are dynamically bound to a specific asset account in the Chart of Accounts.
+Payment methods created under **Settings**$\rightarrow$ **Payment Methods** (e.g., *Petty Cash*, *HDFC Current A/c*, *Chase Business Checking*, *M-Pesa Till*) are dynamically bound to a specific asset account in the Chart of Accounts.
 
 ### Schema (`payment_methods`):
 ```sql
-ALTER TABLE payment_methods 
+ALTER TABLE payment_methods
   ADD COLUMN IF NOT EXISTS coa_account_id INTEGER REFERENCES coa_accounts(id) ON DELETE SET NULL;
 ```
 

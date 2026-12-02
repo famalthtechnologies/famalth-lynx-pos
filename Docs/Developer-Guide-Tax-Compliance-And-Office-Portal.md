@@ -1,10 +1,10 @@
-# 💻 Developer Guide: Tax Compliance, Employee Portal & Driver Fleet Architecture
+# Developer Guide: Tax Compliance, Employee Portal & Driver Fleet Architecture
 
 This technical document details the engineering specifications, database schemas, cryptographic flows, and API architectures for **Statutory Tax Compliance (GST/ITR)**, the **HRMS Employee Self-Service Mobile Portal**, and the **Logistics Fleet Driver Subsystem**.
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 1. [Architecture Overview & Sequence Pipelines](#1-architecture-overview--sequence-pipelines)
 2. [Statutory Tax Compliance Engine (`taxCompliance.controller.ts`)](#2-statutory-tax-compliance-engine-taxcompliancecontrollerts)
    - [GSTR-1 Outward Aggregation Pipeline](#gstr-1-outward-aggregation-pipeline)

@@ -19,6 +19,7 @@ import '../../core/utils/country_tax_helper.dart';
 import 'table_reservation_screen.dart';
 import 'table_qr_designer_screen.dart';
 import 'reservation_report_screen.dart';
+import '../../core/currency/currency_service.dart';
 
 class RestaurantSetupScreen extends StatefulWidget {
   const RestaurantSetupScreen({super.key});
@@ -1266,7 +1267,7 @@ class _RestaurantSetupScreenState extends State<RestaurantSetupScreen> with Sing
                             ),
                             if ((double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0) > 0)
                               Text(
-                                'Total Cost: ₹${(double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}  •  Advance: ₹${(double.tryParse((resv['advance_paid'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}',
+                                'Total Cost: ${CurrencyService.format((double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0))}  •  Advance: ${CurrencyService.format((double.tryParse((resv['advance_paid'] ?? 0).toString()) ?? 0))}',
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0F766E)),
                               ),
                             if (resv['customer_phone'] != null && resv['customer_phone'].toString().isNotEmpty)
@@ -1373,7 +1374,7 @@ class _RestaurantSetupScreenState extends State<RestaurantSetupScreen> with Sing
                             ),
                             if ((double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0) > 0)
                               Text(
-                                'Total Cost: ₹${(double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}  •  Advance: ₹${(double.tryParse((resv['advance_paid'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}',
+                                'Total Cost: ${CurrencyService.format((double.tryParse((resv['total_cost'] ?? 0).toString()) ?? 0))}  •  Advance: ${CurrencyService.format((double.tryParse((resv['advance_paid'] ?? 0).toString()) ?? 0))}',
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0F766E)),
                               ),
                             if (resv['customer_phone'] != null && resv['customer_phone'].toString().isNotEmpty)

@@ -11,9 +11,9 @@ We actively issue security patches and updates for the following supported versi
 
 ---
 
-## 🔒 Reporting a Vulnerability
+## Reporting a Vulnerability
 
-Because **RetailSale** handles critical enterprise operations-including point-of-sale transactions, customer data, employee payroll, and financial ledgers-we take security vulnerabilities very seriously.
+Because **RetailSale**handles critical enterprise operations-including point-of-sale transactions, customer data, employee payroll, and financial ledgers-we take security vulnerabilities very seriously.
 
 > [!IMPORTANT]
 > **Please DO NOT report security vulnerabilities through public GitHub issues.**
@@ -22,7 +22,7 @@ Because **RetailSale** handles critical enterprise operations-including point-of
 
 If you discover a security vulnerability, please disclose it responsibly by sending an email to:
 
-📧 **help@famalth.com**
+ **help@famalth.com**
 
 Please include as much of the following information as possible to help us understand and resolve the issue quickly:
 

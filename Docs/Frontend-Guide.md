@@ -1,10 +1,10 @@
-# 📱 Complete Frontend Developer Guide
+# Complete Frontend Developer Guide
 
-This document is the **comprehensive technical architecture and development manual for the Flutter client** located in `lib/`.
+This document is the **comprehensive technical architecture and development manual for the Flutter client**located in `lib/`.
 
 ---
 
-## 🏗️ Frontend Architecture & Tech Stack
+## Frontend Architecture & Tech Stack
 
 - **Framework**: Flutter SDK compatible with Dart `>= 3.4.0`.
 - **Supported Targets**: Windows Desktop (`windows`), Web Browser (`web`), Android (`android`), iOS (`ios`), Linux (`linux`), macOS (`macos`).
@@ -15,18 +15,18 @@ This document is the **comprehensive technical architecture and development manu
 
 ---
 
-## 📂 Source Code Directory Structure (`lib/`)
+## Source Code Directory Structure (`lib/`)
 
 ```text
 lib/
-├── main.dart                              # Application bootstrap & Provider registrations
+├── main.dart # Application bootstrap & Provider registrations
 │
-├── core/                                  # Core architectural utilities & configs
+├── core/ # Core architectural utilities & configs
 │   ├── config/app_config.dart             # API base URL, active outlet & client configuration
 │   ├── theme/                             # Material 3 typography, palettes & dark/light themes
 │   └── constants/                         # Colors, dimensions, asset paths, API endpoints
 │
-├── controllers/                           # Reactive state management controllers
+├── controllers/ # Reactive state management controllers
 │   ├── auth_controller.dart               # User authentication & session state
 │   ├── cart_controller.dart               # Active POS billing cart, taxes, and promos
 │   ├── inventory_controller.dart          # Item catalog, stock balances, categories
@@ -37,12 +37,12 @@ lib/
 │   ├── sticky_notes_controller.dart       # User notes, pinning, and trash bin state
 │   └── notification_controller.dart       # System alerts & background sync pings
 │
-├── models/                                # Dart data serialization models (from/to JSON)
+├── models/ # Dart data serialization models (from/to JSON)
 │   ├── item_model.dart, sale_model.dart, customer_model.dart
 │   ├── table_model.dart, kot_model.dart, voucher_model.dart
 │   └── employee_model.dart, attendance_model.dart, note_model.dart
 │
-├── screens/                               # 75+ Domain-organized Flutter screens
+├── screens/ # 75+ Domain-organized Flutter screens
 │   ├── splash_screen.dart                 # App initialization & license check
 │   ├── accounting/                        # Chart of Accounts, Vouchers, Balance Sheet, Loans
 │   ├── auth/                              # Login, User Management, Customer/Rider Portals
@@ -57,19 +57,19 @@ lib/
 │   ├── settings/                          # Printer Designer, Tax Groups, WhatsApp, Plugins
 │   └── system/                            # Server error & offline fallback screens
 │
-├── services/                              # Platform & Hardware Services
+├── services/ # Platform & Hardware Services
 │   ├── api_service.dart                   # Authenticated HTTP client with token refresh
 │   ├── printing_service.dart              # ESC/POS & PDF thermal print dispatch
 │   ├── backup_service.dart                # Local DB snapshot & encrypted export
 │   └── notification_service.dart          # Local OS push notifications
 │
-├── utils/                                 # Formatting, date queries, sound effects, dialogs
+├── utils/ # Formatting, date queries, sound effects, dialogs
 └── widgets/                               # Reusable UI widgets & smart upsell bars
 ```
 
 ---
 
-## 🚀 App Lifecycle & Initialization Sequence
+## App Lifecycle & Initialization Sequence
 
 ```mermaid
 sequenceDiagram
@@ -80,7 +80,7 @@ sequenceDiagram
     participant Auth as AuthController
     participant Splash as SplashScreen
     participant Dash as MainDashboard
-    
+
     Engine->>Main: WidgetsFlutterBinding.ensureInitialized()
     Main->>Config: Load server_config.json (Base URL & Outlets)
     Main->>Main: Register MultiProvider Controllers
@@ -95,7 +95,7 @@ sequenceDiagram
 
 ---
 
-## 🖨️ Thermal Printing & Vector Receipt Pipeline
+## Thermal Printing & Vector Receipt Pipeline
 
 The client features a flexible vector rendering engine capable of targeting any receipt printer:
 
@@ -113,7 +113,7 @@ Future<void> printReceipt({
       build: (pw.Context context) => buildReceiptWidget(sale, template),
     ),
   );
-  
+
   // 2. Direct print via OS print spooler or raw ESC/POS network socket
   await Printing.directPrintPdf(
     printer: selectedPrinter,
@@ -124,7 +124,7 @@ Future<void> printReceipt({
 
 ---
 
-## 🔄 Dynamic Server Configuration (`server_config.json`)
+## Dynamic Server Configuration (`server_config.json`)
 
 To configure the client for local, LAN, or Cloud servers, place `server_config.json` next to the executable:
 

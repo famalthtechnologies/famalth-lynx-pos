@@ -1,10 +1,10 @@
-# 🍽️ Developer Guide: Restaurant & Hospitality Architecture
+# Developer Guide: Restaurant & Hospitality Architecture
 
 This technical document details the architecture, data models, state machines, and API endpoints governing the Restaurant, Table Management, KOT (Kitchen Order Ticket), and KDS (Kitchen Display System) subsystems.
 
 ---
 
-## 🏗️ System Architecture Overview
+## System Architecture Overview
 
 The restaurant subsystem is split across:
 1. **Frontend (`lib/screens/restaurant/`)**: Floor Plan Canvas, Captain Ordering Terminal, Live KDS Screen, Running Orders Manager, and Delivery Challan Dispatch.
@@ -13,7 +13,7 @@ The restaurant subsystem is split across:
 
 ---
 
-## 📊 Relational Database Schema & Entities
+## Relational Database Schema & Entities
 
 ### 1. `RestaurantFloor` & `DiningArea`
 - `id` (UUID/Integer, PK)
@@ -56,7 +56,7 @@ The restaurant subsystem is split across:
 
 ---
 
-## 🔄 Table & KOT Lifecycle State Machine
+## Table & KOT Lifecycle State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -64,14 +64,14 @@ stateDiagram-v2
     AVAILABLE --> RESERVED : Guest Reservation
     RESERVED --> OCCUPIED : Guest Seated
     AVAILABLE --> OCCUPIED : Walk-in Guest Seated
-    
+
     state OCCUPIED {
         [*] --> PENDING_KOT
         PENDING_KOT --> KDS_COOKING : Fire KOT to Kitchen
         KDS_COOKING --> KDS_READY : Chef marks Ready
         KDS_READY --> SERVED : Waiter delivers to Table
     }
-    
+
     OCCUPIED --> BILLED : Generate Guest Check / Proforma
     BILLED --> AVAILABLE : Payment Settled (Tax Invoice Created)
     OCCUPIED --> AVAILABLE : Table Cancelled / Voided
@@ -79,7 +79,7 @@ stateDiagram-v2
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/restaurant` (Requires JWT Authentication):
 
@@ -123,7 +123,7 @@ Mounted under `/api/restaurant` (Requires JWT Authentication):
 
 ---
 
-## 🖨️ Printer Routing & Network Dispatch
+## Printer Routing & Network Dispatch
 
 The restaurant module supports multi-kitchen printer routing:
 - **Bar Printer**: Filter items where `category = 'BEVERAGE'`.

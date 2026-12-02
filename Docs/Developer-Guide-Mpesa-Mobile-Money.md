@@ -1,10 +1,10 @@
-# 📱 Developer Guide: M-Pesa Daraja STK Push Integration Architecture
+# Developer Guide: M-Pesa Daraja STK Push Integration Architecture
 
 This technical document details the architecture, cryptographic token caching, STK push initiation, asynchronous callback webhook processing, and transaction reconciliation algorithms for the Safaricom M-Pesa payment subsystem.
 
 ---
 
-## 🏗️ Subsystem Architecture & Sequence Flow
+## Subsystem Architecture & Sequence Flow
 
 ```mermaid
 sequenceDiagram
@@ -39,7 +39,7 @@ sequenceDiagram
 
 ---
 
-## 🗄️ Relational Database Schema & Models
+## Relational Database Schema & Models
 
 ### `MpesaConfig` (Per Outlet / Enterprise)
 - `id` (PK, Integer)
@@ -68,7 +68,7 @@ sequenceDiagram
 
 ---
 
-## 🔐 Cryptographic Authentication & Password Generation
+## Cryptographic Authentication & Password Generation
 
 The Daraja password is generated per request using the formatted timestamp `YYYYMMDDHHmmss`:
 
@@ -82,7 +82,7 @@ function generatePassword(shortcode: string, passkey: string, timestamp: string)
 
 ---
 
-## 📡 REST API Endpoint Specifications
+## REST API Endpoint Specifications
 
 Mounted under `/api/mpesa`:
 

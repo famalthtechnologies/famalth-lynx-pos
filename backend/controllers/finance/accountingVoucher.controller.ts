@@ -1,9 +1,11 @@
+import { loadCurrency } from '../../utils/currency';
 const { Op } = require('sequelize');
 const { createLedgerEntry } = require('../../services/cashLedger.service');
 const { getNextNumber } = require('../../services/numbering.service');
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
 
 exports.createVoucher = async (req, res) => {
+    const currency = await loadCurrency((req as any).propertyDb, (req as any).user?.outlet_id);
     const t = await req.propertyDb.transaction();
 
     try {
@@ -36,7 +38,7 @@ exports.createVoucher = async (req, res) => {
             await t.rollback();
             return res.status(400).json({
                 success: false,
-                message: `Voucher is unbalanced. Total Debit: ₹${totalDebit}, Total Credit: ₹${totalCredit}`
+                message: `Voucher is unbalanced. Total Debit: ${currency.format(totalDebit)}, Total Credit: ${currency.format(totalCredit)}`
             });
         }
 

@@ -477,15 +477,15 @@ class _SchemeAnalysisScreenState extends State<SchemeAnalysisScreen> {
                                     scrollDirection: Axis.horizontal,
                                     child: DataTable(
                                       headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                                      columns: const [
+                                      columns: [
                                         DataColumn(label: Text('Scheme Name')),
                                         DataColumn(label: Text('Transactions')),
                                         DataColumn(label: Text('Units Sold')),
                                         DataColumn(label: Text('Subtotal')),
                                         DataColumn(label: Text('Discounts')),
-                                        DataColumn(label: Text('Net Sales (INR)')),
+                                        DataColumn(label: Text('Net Sales (${CurrencyService.code})')),
                                         DataColumn(label: Text('Sales Share (%)')),
-                                        DataColumn(label: Text('Est. Profit (INR)')),
+                                        DataColumn(label: Text('Est. Profit (${CurrencyService.code})')),
                                         DataColumn(label: Text('Profit Margin (%)')),
                                       ],
                                       rows: [

@@ -4360,7 +4360,7 @@ class _ClinicDashboardScreenState extends State<ClinicDashboardScreen> with Tick
                 RadioListTile<String>(
                   value: 'FREE',
                   groupValue: feeOption,
-                  title: const Text('Covered by Package (Free • €0.00 Co-pay Fee)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  title: Text('Covered by Package (Free • ${CurrencyService.format(0.00)} Co-pay Fee)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                   subtitle: const Text('Admit session to doctor queue. Rate is debited from customer advance in Universal Cash Ledger.', style: TextStyle(fontSize: 11, color: Colors.grey)),
                   activeColor: const Color(0xFF7C3AED),
                   contentPadding: EdgeInsets.zero,
@@ -6970,7 +6970,7 @@ class _MedicineSelectorSheetState extends State<_MedicineSelectorSheet> {
                           ],
                         ),
                         subtitle: Text(
-                          'Code: ${item['item_code']}  •  Brand: ${item['brand'] ?? 'General'}  •  Rate: \$${item['retail_sale_price'] ?? item['purchase_rate'] ?? 0}',
+                          'Code: ${item['item_code']}  •  Brand: ${item['brand'] ?? 'General'}  •  Rate: ${CurrencyService.format(item['retail_sale_price'] ?? item['purchase_rate'])}',
                           style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                         ),
                       );
@@ -8871,7 +8871,7 @@ class _CreateSubscriptionDialogState extends State<_CreateSubscriptionDialog> {
                       selectedItem: _selectedItem is Map ? Map<String, dynamic>.from(_selectedItem as Map) : null,
                       compareFn: (a, b) => a['id'] == b['id'],
                       itemAsString: (item) =>
-                          '${item['item_name']} (Stock: ${item['current_stock'] ?? 0}) - Rate: ₹${item['retail_sale_price'] ?? item['rate'] ?? 0}',
+                          '${item['item_name']} (Stock: ${item['current_stock'] ?? 0}) - Rate: ${CurrencyService.format(item['retail_sale_price'] ?? item['rate'] ?? 0)}',
                       decoratorProps: const DropDownDecoratorProps(
                         decoration: InputDecoration(
                           labelText: 'Select Service / Therapy from Item Master *',
@@ -8932,7 +8932,7 @@ class _CreateSubscriptionDialogState extends State<_CreateSubscriptionDialog> {
                     child: TextFormField(
                       controller: _totalFeeCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Total Package Fee (₹)', isDense: true, border: OutlineInputBorder()),
+                      decoration: InputDecoration(labelText: 'Total Package Fee (${CurrencyService.code})', isDense: true, border: OutlineInputBorder()),
                     ),
                   ),
                   const SizedBox(width: 12),

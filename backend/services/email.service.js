@@ -53,21 +53,53 @@ async function getGmailAccessToken(clientId, clientSecret = '', refreshToken) {
 /**
  * Send email strictly via Gmail OAuth2 REST API (HTTPS Port 443)
  */
-async function sendViaGmailOAuthApi({ clientId, clientSecret = '', refreshToken, user, fromName, to, subject, htmlContent }) {
+async function sendViaGmailOAuthApi({ clientId, clientSecret = '', refreshToken, user, fromName, to, subject, htmlContent, attachments = [] }) {
     console.log(`[EMAIL SERVICE] Fetching OAuth2 access token for ${user} (Gmail REST API)...`);
     const accessToken = await getGmailAccessToken(clientId, clientSecret, refreshToken);
     const senderHeader = fromName ? `"${fromName}" <${user}>` : user;
     const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
-    const messageParts = [
-        `From: ${senderHeader}`,
-        `To: ${to}`,
-        `Subject: ${utf8Subject}`,
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=utf-8',
-        '',
-        htmlContent
-    ];
-    const message = messageParts.join('\r\n');
+    const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+    let message = '';
+    if (!hasAttachments) {
+        const messageParts = [
+            `From: ${senderHeader}`,
+            `To: ${to}`,
+            `Subject: ${utf8Subject}`,
+            'MIME-Version: 1.0',
+            'Content-Type: text/html; charset=utf-8',
+            '',
+            htmlContent
+        ];
+        message = messageParts.join('\r\n');
+    }
+    else {
+        const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const parts = [
+            `From: ${senderHeader}`,
+            `To: ${to}`,
+            `Subject: ${utf8Subject}`,
+            'MIME-Version: 1.0',
+            `Content-Type: multipart/mixed; boundary="${boundary}"`,
+            '',
+            `--${boundary}`,
+            'Content-Type: text/html; charset=utf-8',
+            'Content-Transfer-Encoding: 7bit',
+            '',
+            htmlContent,
+            ''
+        ];
+        for (const att of attachments) {
+            if (!att || !att.content)
+                continue;
+            const fname = att.filename || 'attachment.pdf';
+            const ctype = att.contentType || 'application/pdf';
+            const buf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content);
+            const b64 = buf.toString('base64').replace(/(.{76})/g, '$1\r\n');
+            parts.push(`--${boundary}`, `Content-Type: ${ctype}; name="${fname}"`, `Content-Disposition: attachment; filename="${fname}"`, 'Content-Transfer-Encoding: base64', '', b64, '');
+        }
+        parts.push(`--${boundary}--`);
+        message = parts.join('\r\n');
+    }
     const encodedMessage = Buffer.from(message)
         .toString('base64')
         .replace(/\+/g, '-')
@@ -103,9 +135,14 @@ async function sendViaGmailOAuthApi({ clientId, clientSecret = '', refreshToken,
     });
 }
 /**
- * Helper service to send email via database-configured or environment email credentials
+ * Helper service to send email via database-configured or environment email credentials.
+ *
+ * ROUTING RULES:
+ * - systemEmail: true  → Famalth platform emails (OTP, registration). Uses system/env config as fallback.
+ * - systemEmail: false (default) → Outlet business emails (Offer Letter, PO, termination, welcome).
+ *   ONLY uses the outlet's own configured email. If the outlet has no email config → silently skipped (no fallback).
  */
-async function sendMail({ db, outlet_id, to, subject, text, html, attachments, fromName: fromNameOverride }) {
+async function sendMail({ db, outlet_id, to, subject, text, html, attachments, fromName: fromNameOverride, systemEmail = false }) {
     try {
         let config = null;
         if (!db || !db.models) {
@@ -116,22 +153,39 @@ async function sendMail({ db, outlet_id, to, subject, text, html, attachments, f
         }
         if (db && db.models && db.models.email_configurations) {
             if (outlet_id) {
+                // Always try outlet-specific config first
                 config = await db.models.email_configurations.findOne({
                     where: { outlet_id }
                 });
             }
-            if (!config) {
+            if (!config && systemEmail) {
+                // For system/platform emails only: fall back to system-wide active config
                 config = await db.models.email_configurations.findOne({
                     where: { is_active: true },
                     order: [['id', 'DESC']]
                 });
             }
+            if (!config && !systemEmail) {
+                // Outlet email with no outlet config → skip silently, do NOT use system email
+                console.warn(`[EMAIL SERVICE] Outlet ${outlet_id} has no email configuration. Outlet email to ${to} (${subject}) skipped — not falling back to system email.`);
+                return false;
+            }
         }
-        const providerType = (config?.provider_type || process.env.EMAIL_PROVIDER || '').toString().toUpperCase();
-        const gmailClientId = config?.gmail_client_id || process.env.GMAIL_CLIENT_ID || process.env.GMAIL_OAUTH_CLIENT_ID;
-        const gmailClientSecret = config?.gmail_client_secret || process.env.GMAIL_CLIENT_SECRET || process.env.GMAIL_OAUTH_CLIENT_SECRET;
-        const gmailRefreshToken = config?.gmail_refresh_token || process.env.GMAIL_REFRESH_TOKEN || process.env.GMAIL_OAUTH_REFRESH_TOKEN;
-        const emailUser = config?.smtp_user || config?.from_email || process.env.EMAIL_USER || process.env.EMAIL_ID;
+        else if (!systemEmail && outlet_id) {
+            // DB models unavailable; for outlet emails, we cannot send without outlet config
+            console.warn(`[EMAIL SERVICE] DB models not available for outlet ${outlet_id}. Outlet email to ${to} skipped.`);
+            return false;
+        }
+        // For outlet emails: if still no DB config found, never use env/system credentials
+        if (!config && !systemEmail) {
+            console.warn(`[EMAIL SERVICE] No outlet email config found for outlet ${outlet_id}. Outlet email to ${to} skipped.`);
+            return false;
+        }
+        const providerType = (config?.provider_type || (systemEmail ? process.env.EMAIL_PROVIDER : '') || '').toString().toUpperCase();
+        const gmailClientId = config?.gmail_client_id || (systemEmail ? (process.env.GMAIL_CLIENT_ID || process.env.GMAIL_OAUTH_CLIENT_ID) : '');
+        const gmailClientSecret = config?.gmail_client_secret || (systemEmail ? (process.env.GMAIL_CLIENT_SECRET || process.env.GMAIL_OAUTH_CLIENT_SECRET) : '');
+        const gmailRefreshToken = config?.gmail_refresh_token || (systemEmail ? (process.env.GMAIL_REFRESH_TOKEN || process.env.GMAIL_OAUTH_REFRESH_TOKEN) : '');
+        const emailUser = config?.smtp_user || config?.from_email || (systemEmail ? (process.env.EMAIL_USER || process.env.EMAIL_ID) : '');
         const isGmailOAuth = providerType === 'GMAIL_OAUTH' || providerType === 'GMAIL' || (gmailClientId && gmailRefreshToken);
         const fromEmail = config?.from_email || config?.smtp_user || emailUser || 'noreply@retail.com';
         const fromName = (fromNameOverride && fromNameOverride.trim()) || config?.from_name || config?.sender_name || process.env.EMAIL_FROM_NAME || 'Retail POS';
@@ -147,13 +201,14 @@ async function sendMail({ db, outlet_id, to, subject, text, html, attachments, f
                 fromName: fromName,
                 to: to,
                 subject: subject,
-                htmlContent: htmlContent
+                htmlContent: htmlContent,
+                attachments: attachments
             });
         }
         // MODE 2: STANDARD SMTP FALLBACK
         const isSecure = Number(config?.smtp_port) === 465 ||
             (config?.encryption_type && String(config.encryption_type).includes('SSL'));
-        const smtpPass = config?.smtp_pass || process.env.EMAIL_PASS || process.env.SMTP_PASS;
+        const smtpPass = config?.smtp_pass || (systemEmail ? (process.env.EMAIL_PASS || process.env.SMTP_PASS) : '');
         if (!emailUser || !smtpPass) {
             console.warn(`[EMAIL SERVICE] No SMTP credentials configured (user or password missing) for outlet ${outlet_id || 'system'}. Email to ${to} skipped.`);
             return false;
