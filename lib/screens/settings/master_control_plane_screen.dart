@@ -667,6 +667,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
   String _outletSearchQuery = '';
   final ScrollController _clientScrollController = ScrollController();
   final ScrollController _outletScrollController = ScrollController();
+  final ScrollController _outletTableHorizontalController = ScrollController();
 
   // Emergency Maintenance Mode Telemetry
   Map<String, dynamic> _maintenanceState = {
@@ -757,6 +758,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     _outletSearchController.dispose();
     _clientScrollController.dispose();
     _outletScrollController.dispose();
+    _outletTableHorizontalController.dispose();
     super.dispose();
   }
 
@@ -4706,9 +4708,17 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
               ),
             )
           else ...[
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
+            Scrollbar(
+              controller: _outletTableHorizontalController,
+              thumbVisibility: true,
+              interactive: true,
+              scrollbarOrientation: ScrollbarOrientation.top,
+              child: SingleChildScrollView(
+                controller: _outletTableHorizontalController,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(top: 12),
+                child: DataTable(
+                columnSpacing: 24,
                 headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
                 dataRowMinHeight: 52,
                 dataRowMaxHeight: 64,
@@ -4837,6 +4847,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                     ],
                   );
                 }).toList(),
+                ),
               ),
             ),
             const SizedBox(height: 12),
