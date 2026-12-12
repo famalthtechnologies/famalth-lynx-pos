@@ -35,6 +35,7 @@ export interface InvoicePdfData {
     totalAmount: number;
     currency?: string;
     currencySymbol?: string;
+    exchange?: { rate: number; date: string };
     taxName?: string;
     country?: string;
   };
@@ -56,8 +57,9 @@ function resolveCurrencySymbol(currency: string, explicitSym?: string): string {
     case 'AED':
       return 'AED ';
     case 'INR':
-    default:
       return '₹';
+    default:
+      return c + ' ';
   }
 }
 
@@ -367,6 +369,10 @@ export function generateSubscriptionInvoicePdf(data: InvoicePdfData): Promise<Bu
       detY += renderDottedRow('Licensed seats', `${data.license.maxTerminals} Terminal(s)`, detY);
       detY += renderDottedRow('Licensed outlets', `${data.license.maxOutlets} Outlet(s)`, detY);
       detY += renderDottedRow('Account ID', data.tenant.clientCode, detY);
+      if (data.pricing.exchange) {
+        const { rate, date } = data.pricing.exchange;
+        detY += renderDottedRow('USD reference rate', `INR 1 = USD ${rate} (${date})`, detY);
+      }
       detY += 18;
 
       // =========================================================================

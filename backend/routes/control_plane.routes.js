@@ -4,12 +4,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = __importDefault(require("express"));
+const partnerClaims_routes_1 = __importDefault(require("./partnerClaims.routes"));
 const controlPlane_controller_1 = __importDefault(require("../controllers/control_plane/controlPlane.controller"));
 const supportConsole_controller_1 = __importDefault(require("../controllers/control_plane/supportConsole.controller"));
 const staffManagement_controller_1 = __importDefault(require("../controllers/control_plane/staffManagement.controller"));
 const maintenance_controller_1 = __importDefault(require("../controllers/system/maintenance.controller"));
 const controlPlaneAuth_middleware_1 = require("../middlewares/controlPlaneAuth.middleware");
 const router = express_1.default.Router();
+router.use('/partner-claims', partnerClaims_routes_1.default);
 /* ==========================================================================
    AUTHENTICATION & IAM (Exclusively for Developers, Resellers, and Master Admins)
    ========================================================================== */
@@ -58,6 +60,8 @@ router.get('/license-and-rm-status', controlPlane_controller_1.default.getLicens
 // 8. Invoices, Payments & Bulk Subscriptions
 router.post('/check-expiry-notices', controlPlaneAuth_middleware_1.requireControlPlaneAuth, controlPlane_controller_1.default.triggerExpiryAndRenewalNotices);
 router.post('/licenses/bulk-extend', controlPlaneAuth_middleware_1.requireControlPlaneAuth, (0, controlPlaneAuth_middleware_1.requireStaffRole)(['SUPER_ADMIN', 'RESELLER_ADMIN']), controlPlane_controller_1.default.bulkExtendSubscriptions);
+router.get('/tenants/:tenantId/renewals', controlPlaneAuth_middleware_1.requireControlPlaneAuth, (0, controlPlaneAuth_middleware_1.requireStaffRole)(['SUPER_ADMIN', 'RESELLER_ADMIN']), controlPlane_controller_1.default.getRenewalHistory);
+router.get('/tenants/:tenantId/renewals/invoices/:invoiceId/pdf', controlPlaneAuth_middleware_1.requireControlPlaneAuth, (0, controlPlaneAuth_middleware_1.requireStaffRole)(['SUPER_ADMIN', 'RESELLER_ADMIN']), controlPlane_controller_1.default.reprintRenewalInvoice);
 router.post('/licenses/approve-payment/:tenantId', controlPlaneAuth_middleware_1.requireControlPlaneAuth, (0, controlPlaneAuth_middleware_1.requireStaffRole)(['SUPER_ADMIN', 'RESELLER_ADMIN']), controlPlane_controller_1.default.approvePaymentAndExtend);
 router.get('/invoices/download/:tenantId', controlPlane_controller_1.default.downloadInvoicePdf);
 router.get('/invoices/download-by-id/:invoiceId', controlPlane_controller_1.default.downloadInvoicePdf);

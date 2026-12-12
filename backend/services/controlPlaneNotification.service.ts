@@ -3,19 +3,9 @@ import { generateSubscriptionInvoicePdf } from './subscriptionInvoicePdf.service
 import initMasterModels from '../models/master';
 import { getBaseUrl } from '../utils/urlHelper';
 
-export class ControlPlaneNotificationService {
-  /**
-   * Helper to format currency
-   */
-  private static formatCurrency(amount: number | string, currency: string | undefined): string {
-    const candidate = (currency || 'INR').trim().toUpperCase();
-    const code = /^[A-Z]{3}$/.test(candidate) ? candidate : 'INR';
-    return new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en-US', {
-      style: 'currency',
-      currency: code,
-    }).format(Number(amount) || 0);
-  }
+import { getTenantBillingAmounts, TenantBillingAmounts } from './tenantBillingCurrency';
 
+export class ControlPlaneNotificationService {
   /**
    * Helper to safely extract recipient email
    */
@@ -299,10 +289,12 @@ export class ControlPlaneNotificationService {
       const clientName = tenant.legal_name || 'Valued Client';
       const clientCode = tenant.client_code || '';
       const invNum = invoice.invoice_number || `INV-${Date.now()}`;
+      const billing = await getTenantBillingAmounts(tenant);
       const subtotal = Number(invoice.subtotal || license.subscription_amount || 4999.00);
       const taxRate = Number(invoice.tax_rate || license.tax_percentage || 18.00);
       const taxAmount = Number(invoice.tax_amount || (subtotal * (taxRate / 100)));
       const totalAmount = Number(invoice.total_amount || (subtotal + taxAmount));
+      const display = billing.pricing(subtotal, taxAmount, totalAmount);
       const dueDate = invoice.due_date || license.next_payment_date || license.valid_till;
       const validTill = license.valid_till;
 
@@ -345,15 +337,15 @@ export class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Plan Subscription Amount:</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.subtotal)}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.taxAmount)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
                   <td style="padding: 10px 0 4px 0; font-size: 14.5px; font-weight: 700; color: #0f172a;">Total Payable:</td>
-                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${billing.formatDisplay(display.totalAmount)}</td>
                 </tr>
               </table>
             </div>
@@ -399,6 +391,7 @@ export class ControlPlaneNotificationService {
       const clientCode = tenant.client_code || '';
       const validTill = license.valid_till || 'Recently';
       const graceDays = license.grace_period_days || 15;
+      const billing = await getTenantBillingAmounts(tenant);
       const subtotal = Number(license.subscription_amount || 4999.00);
       const taxRate = Number(license.tax_percentage || 18.00);
       const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
@@ -433,7 +426,7 @@ export class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Renewal Amount:</td>
-                  <td style="padding: 6px 0; font-weight: 700; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 6px 0; font-weight: 700; color: #047857;">${billing.format(totalAmount)}</td>
                 </tr>
               </table>
             </div>
@@ -537,10 +530,12 @@ export class ControlPlaneNotificationService {
 
       const clientName = tenant.legal_name || 'Valued Client';
       const clientCode = tenant.client_code || '';
+      const billing = await getTenantBillingAmounts(tenant);
       const subtotal = Number(license.subscription_amount || 4999.00);
       const taxRate = Number(license.tax_percentage || 18.00);
       const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
       const totalAmount = Number((subtotal + taxAmount).toFixed(2));
+      const display = billing.pricing(subtotal, taxAmount, totalAmount);
 
       const subject = `Subscription Plan & Quota Updated - ${clientName} (${clientCode})`;
       const html = `
@@ -573,15 +568,15 @@ export class ControlPlaneNotificationService {
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Base Subscription Price:</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(subtotal, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.subtotal)}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
-                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${this.formatCurrency(taxAmount, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.taxAmount)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
                   <td style="padding: 10px 0 4px 0; font-size: 14px; font-weight: 700; color: #0f172a;">Total Plan Amount:</td>
-                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${this.formatCurrency(totalAmount, tenant.custom_metadata?.currency)}</td>
+                  <td style="padding: 10px 0 4px 0; font-size: 15px; font-weight: 800; color: #047857;">${billing.formatDisplay(display.totalAmount)}</td>
                 </tr>
               </table>
             </div>
@@ -613,7 +608,8 @@ export class ControlPlaneNotificationService {
     extendDays: number | string,
     targetValidTill: Date | string,
     invoice?: any,
-    pdfBuffer?: Buffer
+    pdfBuffer?: Buffer,
+    billingAmounts?: TenantBillingAmounts
   ): Promise<boolean> {
     try {
       const recipient = this.getRecipientEmail(tenant);
@@ -626,7 +622,8 @@ export class ControlPlaneNotificationService {
       const clientCode = tenant.client_code || '';
       const numDays = Number(extendDays) || 0;
       const meta = tenant.custom_metadata || {};
-      const formattedAmount = this.formatCurrency(amount, meta.currency);
+      const billing = billingAmounts ?? await getTenantBillingAmounts(tenant);
+      const formattedAmount = billing.format(amount);
       const newExpiryStr = new Date(targetValidTill).toLocaleDateString('en-GB', {
         day: 'numeric',
         month: 'short',
@@ -638,7 +635,7 @@ export class ControlPlaneNotificationService {
       let attachmentBuffer = pdfBuffer;
       if (!attachmentBuffer) {
         try {
-          const subtotal = Number(amount || license.subscription_amount || 4999.00);
+          const subtotal = Number(amount ?? license.subscription_amount ?? 4999.00);
           const taxRate = Number(license.tax_percentage || 18.00);
           const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
           const totalAmount = Number((subtotal + taxAmount).toFixed(2));
@@ -656,7 +653,7 @@ export class ControlPlaneNotificationService {
               contactPhone: tenant.contact_phone,
               taxIdentifier: (tenant as any).tax_identifier,
               billingAddress: (tenant as any).billing_address,
-              country: meta.country || 'India',
+              country: billing.country,
             },
             license: {
               tierName: license.tier_name || 'ENTERPRISE',
@@ -667,11 +664,10 @@ export class ControlPlaneNotificationService {
               gracePeriodDays: license.grace_period_days || 15,
             },
             pricing: {
-              subtotal,
+              ...billing.pricing(subtotal, taxAmount, totalAmount),
               taxRate,
-              taxAmount,
-              totalAmount,
-              currency: meta.currency || 'INR',
+              taxName: meta.tax_name,
+              country: billing.country,
             },
           });
         } catch (pdfErr: any) {
@@ -703,7 +699,7 @@ export class ControlPlaneNotificationService {
           <div style="padding: 26px 24px; color: #334155; line-height: 1.6;">
             <p style="font-size: 14.5px; margin-top: 0;">Dear <strong>${clientName}</strong> Team,</p>
             <p style="font-size: 13.5px; color: #475569;">
-              We gratefully acknowledge receipt of your <strong>Famalth Lynx</strong> subscription payment of <strong>${formattedAmount}</strong>. Your software license has been successfully updated and <strong>increased by +${numDays} Days</strong>.
+              We gratefully acknowledge receipt of your <strong>Famalth Lynx</strong> subscription payment of <strong>${formattedAmount}</strong>${billing.exchange ? " (USD equivalent)" : ""}. Your software license has been successfully updated and <strong>increased by +${numDays} Days</strong>.
             </p>
 
             <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 20px; margin: 20px 0;">
@@ -827,6 +823,7 @@ export class ControlPlaneNotificationService {
           if (canSendRenewal && !alreadySentForInvoice) {
             let pdfBuffer: Buffer | undefined;
             try {
+              const billing = await getTenantBillingAmounts(t);
               pdfBuffer = await generateSubscriptionInvoicePdf({
                 invoiceNumber,
                 issueDate: invoice.billing_period_start || new Date(),
@@ -839,7 +836,7 @@ export class ControlPlaneNotificationService {
                   contactPhone: t.contact_phone,
                   taxIdentifier: (t as any).tax_identifier,
                   billingAddress: (t as any).billing_address,
-                  country: meta.country || 'India',
+                  country: billing.country,
                 },
                 license: {
                   tierName: activeLicense.tier_name || 'ENTERPRISE',
@@ -850,11 +847,10 @@ export class ControlPlaneNotificationService {
                   gracePeriodDays: activeLicense.grace_period_days || 15,
                 },
                 pricing: {
-                  subtotal,
-                  taxRate,
-                  taxAmount,
-                  totalAmount,
-                  currency: meta.currency || 'INR',
+                  ...billing.pricing(Number(invoice.subtotal), Number(invoice.tax_amount), Number(invoice.total_amount)),
+                  taxRate: Number(invoice.tax_rate),
+                  taxName: meta.tax_name,
+                  country: billing.country,
                 },
               });
             } catch (e: any) {

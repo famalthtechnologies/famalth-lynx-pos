@@ -11,6 +11,7 @@ exports.uploadBackupViaScript = uploadBackupViaScript;
 exports.cleanOldBackups = cleanOldBackups;
 exports.restoreLatestBackup = restoreLatestBackup;
 exports.uploadFambakToDrive = uploadFambakToDrive;
+const outletCountry_1 = require("../utils/outletCountry");
 const fs_1 = __importDefault(require("fs"));
 const crypto_1 = __importDefault(require("crypto"));
 const child_process_1 = require("child_process");
@@ -75,7 +76,7 @@ async function sendToGoogleScript(payload, timeoutMs = 45_000) {
 async function upsertClient(client) {
     if (!client || !client.outlet_code) {
         console.error("[DRIVE_SERVICE] upsertClient called with invalid client object.");
-        return;
+        return false;
     }
     const newRow = [
         client.client_id || "",
@@ -93,17 +94,23 @@ async function upsertClient(client) {
         client.tax_id || "",
         client.pin || ""
     ];
+    const country = (0, outletCountry_1.normalizeOutletCountry)(client.country);
+    const headers = country ? [...HEADERS, 'country'] : HEADERS;
+    if (country)
+        newRow.push(country);
     try {
         await sendToGoogleScript({
             action: 'upsert_client',
             sheetId: SHEET_ID,
-            headers: HEADERS,
+            headers,
             newRow: newRow
         });
         log(`Client ${client.outlet_code} upserted in Google Sheets successfully`);
+        return true;
     }
     catch (err) {
         console.error(`[DRIVE_SERVICE] Sheet upsert failed for ${client.outlet_code}:`, err.message);
+        return false;
     }
 }
 // ---------------------------------------------------------

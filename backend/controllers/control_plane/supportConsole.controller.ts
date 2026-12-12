@@ -552,6 +552,9 @@ export class SupportConsoleController {
    * 7. Sandboxed Data Doctor SQL Execution (Tenant-Isolated, Outlet-Scoped, Mandatory WHERE Enforced)
    */
   public static async executeDataDoctorQuery(req: Request, res: Response) {
+    if (req.masterStaff?.reseller_id != null) {
+      return res.status(403).json({ success: false, message: 'Raw SQL is unavailable to reseller staff.' });
+    }
     try {
       const { sql, ticket_id, tenant_id, outlet_id, agent_id } = req.body;
 

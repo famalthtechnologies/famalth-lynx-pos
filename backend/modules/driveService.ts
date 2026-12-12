@@ -1,3 +1,4 @@
+import { normalizeOutletCountry } from '../utils/outletCountry';
 import fs from "fs";
 import crypto from "crypto";
 import { exec } from "child_process";
@@ -68,10 +69,10 @@ export async function sendToGoogleScript(payload: any, timeoutMs = 45_000): Prom
 // GOOGLE SHEETS FUNCTIONS
 // ---------------------------------------------------------
 
-export async function upsertClient(client: any): Promise<void> {
+export async function upsertClient(client: any): Promise<boolean> {
     if (!client || !client.outlet_code) {
         console.error("[DRIVE_SERVICE] upsertClient called with invalid client object.");
-        return;
+        return false;
     }
 
     const newRow = [
@@ -91,16 +92,22 @@ export async function upsertClient(client: any): Promise<void> {
         client.pin || ""
     ];
 
+    const country = normalizeOutletCountry(client.country);
+    const headers = country ? [...HEADERS, 'country'] : HEADERS;
+    if (country) newRow.push(country);
+
     try {
         await sendToGoogleScript({
             action: 'upsert_client',
             sheetId: SHEET_ID,
-            headers: HEADERS,
+            headers,
             newRow: newRow
         });
         log(`Client ${client.outlet_code} upserted in Google Sheets successfully`);
+        return true;
     } catch (err: any) {
         console.error(`[DRIVE_SERVICE] Sheet upsert failed for ${client.outlet_code}:`, err.message);
+        return false;
     }
 }
 

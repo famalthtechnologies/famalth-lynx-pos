@@ -12,6 +12,8 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/control_plane_storage.dart';
 import '../../core/config/app_config.dart';
 import '../control_plane/control_plane_login_screen.dart';
+import '../control_plane/partner_claims_dialog.dart';
+import '../control_plane/renewal_history_dialog.dart';
 import 'data_dictionary_helper.dart';
 
 class _GrowthTrendPoint {
@@ -40,6 +42,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
   late TabController _tabController;
 
   bool _isLoading = true;
+  String? _partnerClaimsRole;
   String _selectedRole = 'OWNER'; // OWNER, RESELLER, DEVELOPER, SUPPORT_LEAD
 
   // Fleet Overview Data
@@ -740,7 +743,9 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
         MaterialPageRoute(builder: (_) => const ControlPlaneLoginScreen()),
       );
     }
+    final user = await ControlPlaneStorage.getUser();
     if (mounted) {
+      setState(() => _partnerClaimsRole = user?['role']?.toString());
       _loadAllControlPlaneData();
     }
   }
@@ -2406,7 +2411,21 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     final terminalsController = TextEditingController(text: (metrics['maxTerminals'] ?? 3).toString());
     final outletsController = TextEditingController(text: (metrics['maxOutlets'] ?? 1).toString());
 
-    String selectedCountry = (tenant['country'] ?? meta['country'] ?? 'United States').toString();
+    String selectedCountry = (tenant['country'] ?? meta['country'] ?? 'International').toString();
+    const billingCountryOptions = {
+      'United States': 'United States (USA)',
+      'India': 'India',
+      'United Kingdom': 'United Kingdom (UK)',
+      'Canada': 'Canada',
+      'Australia': 'Australia',
+      'United Arab Emirates': 'United Arab Emirates (UAE)',
+      'International': 'International / Other',
+    };
+    final countryOptions = {
+      ...billingCountryOptions,
+      if (!billingCountryOptions.containsKey(selectedCountry))
+        selectedCountry: selectedCountry,
+    };
     String selectedCurrency = (tenant['currency'] ?? meta['currency'] ?? (selectedCountry == 'India' ? 'INR' : 'USD')).toString().toUpperCase();
     final taxNameController = TextEditingController(
       text: (meta['tax_name'] ?? (selectedCurrency == 'USD' ? 'Sales Tax' : selectedCurrency == 'INR' ? 'GST' : 'VAT')).toString(),
@@ -2449,22 +2468,15 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          initialValue: ['United States', 'India', 'United Kingdom', 'Canada', 'Australia', 'United Arab Emirates', 'International'].contains(selectedCountry)
-                              ? selectedCountry
-                              : 'United States',
+                          initialValue: selectedCountry,
                           decoration: const InputDecoration(
                             labelText: 'Client Country',
                             filled: true,
                             fillColor: Color(0xFFF8FAFC),
                           ),
-                          items: const [
-                            DropdownMenuItem(value: 'United States', child: Text('United States (USA)')),
-                            DropdownMenuItem(value: 'India', child: Text('India')),
-                            DropdownMenuItem(value: 'United Kingdom', child: Text('United Kingdom (UK)')),
-                            DropdownMenuItem(value: 'Canada', child: Text('Canada')),
-                            DropdownMenuItem(value: 'Australia', child: Text('Australia')),
-                            DropdownMenuItem(value: 'United Arab Emirates', child: Text('United Arab Emirates (UAE)')),
-                            DropdownMenuItem(value: 'International', child: Text('International / Other')),
+                          items: [
+                            for (final option in countryOptions.entries)
+                              DropdownMenuItem(value: option.key, child: Text(option.value)),
                           ],
                           onChanged: (val) {
                             if (val != null) {
@@ -4893,6 +4905,25 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_partnerClaimsRole == 'SUPER_ADMIN' || _partnerClaimsRole == 'RESELLER_ADMIN')
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.handshake_outlined),
+                label: Text(_partnerClaimsRole == 'RESELLER_ADMIN'
+                    ? 'Client Directory & Claims'
+                    : 'Partner Claims'),
+                onPressed: () async {
+                  await showDialog<void>(
+                    context: context,
+                    builder: (_) => PartnerClaimsDialog(
+                      isReseller: _partnerClaimsRole == 'RESELLER_ADMIN',
+                    ),
+                  );
+                  if (mounted) await _fetchTenants();
+                },
+              ),
+            ),
           // Top Controls: Search + Renewals Export + Bulk Price Adjust + Refresh
           Row(
             children: [
@@ -5533,6 +5564,21 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         label: const Text('Download Tax Invoice'),
                                       ),
                                       const SizedBox(width: 10),
+                                      if (_partnerClaimsRole == 'SUPER_ADMIN' ||
+                                          _partnerClaimsRole == 'RESELLER_ADMIN') ...[
+                                        OutlinedButton.icon(
+                                          onPressed: () => showDialog<void>(
+                                            context: context,
+                                            builder: (_) => RenewalHistoryDialog(
+                                              tenantId: tenant['id'].toString(),
+                                              tenantName: tenant['legal_name'].toString(),
+                                            ),
+                                          ),
+                                          icon: const Icon(Icons.history, size: 16),
+                                          label: const Text('Renewal History'),
+                                        ),
+                                        const SizedBox(width: 10),
+                                      ],
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: const Color(0xFF38BDF8),
@@ -5606,7 +5652,8 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                           const Icon(Icons.storefront, color: Color(0xFF38BDF8), size: 18),
                                           const SizedBox(width: 10),
                                           Text(
-                                            '${outlet['outlet_name']} (${outlet['outlet_code']})',
+                                            '${outlet['outlet_name']} (${outlet['outlet_code']})'
+                                            '${outlet['country'] == null || outlet['country'].toString().trim().isEmpty ? '' : " · ${outlet['country']}"}',
                                             style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600),
                                           ),
                                           const SizedBox(width: 12),

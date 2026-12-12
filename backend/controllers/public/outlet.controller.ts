@@ -1,3 +1,5 @@
+import { normalizeOutletCountry } from '../../utils/outletCountry';
+import { getSyncState } from '../../utils/syncTracker';
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const loadConfig = require("../../utils/decryptConfig");
@@ -115,7 +117,8 @@ exports.createOutlet = async (req, res) => {
             contact_email,
             contact_phone,
             recovery_pin,
-            tax_id
+            tax_id,
+            country: countryInput
         } = req.body;
 
 
@@ -126,6 +129,11 @@ exports.createOutlet = async (req, res) => {
             });
         }
 
+
+        const country = normalizeOutletCountry(countryInput);
+        if (!country) {
+            return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
+        }
 
         if (!recovery_pin || recovery_pin.toString().length < 4) {
             return res.status(400).json({
@@ -167,6 +175,7 @@ exports.createOutlet = async (req, res) => {
             const outlet = await req.propertyDb.models.outlets.create({
                 outlet_code,
                 outlet_name,
+                country,
                 outlet_type: outlet_type || 'RETAIL',
                 business_module: resolvedModule,
                 contact_email,
@@ -244,6 +253,8 @@ exports.createOutlet = async (req, res) => {
                 license_valid_till: expiryDate,
                 outlet_id: outlet.id,
                 outlet_code: outlet.outlet_code,
+                country,
+                sheet_synced: getSyncState(outlet.outlet_code).sheet_synced === true,
                 admin_credentials: adminCredentials,
                 admin_username: adminCredentials ? adminCredentials.username : `admin_${outlet_code}`,
                 admin_password: adminCredentials ? adminCredentials.password : ''

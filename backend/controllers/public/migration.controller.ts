@@ -1,3 +1,4 @@
+import { normalizeOutletCountry } from '../../utils/outletCountry';
 import { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -949,6 +950,8 @@ async function syncMigratedOutletLicenseToExpired(db: any, outletCode: string, b
         const clientCode = String(outletCode || '').toUpperCase().trim();
         if (!clientCode || clientCode === 'ALL') return;
 
+        const country = normalizeOutletCountry(bundle?.outletRecord?.country);
+
         // 1. Upsert MasterTenant
         let tenant = await MasterTenant.findOne({ where: { client_code: clientCode } });
         if (!tenant) {
@@ -960,6 +963,7 @@ async function syncMigratedOutletLicenseToExpired(db: any, outletCode: string, b
                 contact_phone: String(bundle?.outletRecord?.contact_phone || '0000000000'),
                 status: 'ACTIVE',
                 custom_metadata: {
+                    ...(country ? { country } : {}),
                     migrated_from_offline: true,
                     migrated_at: new Date().toISOString(),
                     cloud_license_status: 'EXPIRED_PENDING_CONSOLE_ACTIVATION'
@@ -967,6 +971,7 @@ async function syncMigratedOutletLicenseToExpired(db: any, outletCode: string, b
             });
         } else {
             const meta = tenant.custom_metadata || {};
+            if (country && !meta.country) meta.country = country;
             meta.migrated_from_offline = true;
             meta.migrated_at = new Date().toISOString();
             meta.cloud_license_status = 'EXPIRED_PENDING_CONSOLE_ACTIVATION';
@@ -984,12 +989,14 @@ async function syncMigratedOutletLicenseToExpired(db: any, outletCode: string, b
                 outlet_code: clientCode,
                 outlet_name: bundle?.outletRecord?.outlet_name || `${clientCode} Main`,
                 outlet_type: 'RETAIL',
+                country,
                 is_active: true,
                 is_kill_switched: false,
                 last_ping_at: new Date()
             });
         } else {
             masterOutlet.tenant_id = tenantId;
+            if (country) masterOutlet.country = country;
             masterOutlet.is_active = true;
             masterOutlet.is_kill_switched = false;
             await masterOutlet.save();
@@ -1684,6 +1691,7 @@ export const importBundle = async (req: Request, res: Response) => {
                     outlet_code: outletCode,
                     outlet_name: srcOutlet.outlet_name || outletCode,
                     outlet_type: srcOutlet.outlet_type || 'RETAIL',
+                    country: normalizeOutletCountry(srcOutlet.country),
                     business_module: srcOutlet.business_module || 'ALL',
                     recovery_pin_hash: defaultPinHash,
                     tax_id: srcOutlet.tax_id || 'TAX_DEFAULT',

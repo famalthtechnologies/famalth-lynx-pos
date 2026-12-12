@@ -1,4 +1,5 @@
-import { syncClientsJsonToMaster, ensureMasterDatabaseSync } from '../utils/masterSync';
+import { normalizeOutletCountry } from '../utils/outletCountry';
+import { syncDatabaseOutletToMaster, ensureMasterDatabaseSync } from '../utils/masterSync';
 import initMasterModels from '../models/master';
 
 export const registrationLicenseTier = 'REGISTRATION';
@@ -7,6 +8,7 @@ const { isCloudEnvironment } = require('../utils/backupTracker');
 export async function provisionRegistrationLicense(db: any, outlet: any, transaction: any) {
     const { MasterTenant, MasterOutlet, MasterLicense } = initMasterModels(db);
     const code = outlet.outlet_code;
+    const country = normalizeOutletCountry(outlet.country);
     const [tenant] = await MasterTenant.findOrCreate({
         where: { client_code: code },
         defaults: {
@@ -14,6 +16,7 @@ export async function provisionRegistrationLicense(db: any, outlet: any, transac
             contact_email: outlet.contact_email || `admin_${code.toLowerCase()}@retailpos.local`,
             contact_phone: String(outlet.contact_phone || ''), tax_identifier: outlet.tax_id || '',
             status: 'ACTIVE', pin_hash: outlet.recovery_pin_hash,
+            ...(country ? { custom_metadata: { country } } : {}),
         },
         transaction,
     });
@@ -21,7 +24,7 @@ export async function provisionRegistrationLicense(db: any, outlet: any, transac
         where: { outlet_code: code },
         defaults: {
             tenant_id: tenant.id, outlet_code: code, outlet_name: outlet.outlet_name,
-            outlet_type: outlet.outlet_type, is_active: true, is_kill_switched: false,
+            outlet_type: outlet.outlet_type, country, is_active: true, is_kill_switched: false,
         },
         transaction,
     });
@@ -41,8 +44,8 @@ export async function provisionRegistrationLicense(db: any, outlet: any, transac
     return license.valid_till;
 }
 
-export const syncSingleOutletToMaster = async (db: any, outlet: any, recoveryPinHash?: string) => {
-    return syncClientsJsonToMaster(db);
+export const syncSingleOutletToMaster = async (db: any, outlet: any) => {
+    return syncDatabaseOutletToMaster(initMasterModels(db), outlet);
 };
 
 export { ensureMasterDatabaseSync };
