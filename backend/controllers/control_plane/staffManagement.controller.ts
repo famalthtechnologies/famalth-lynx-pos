@@ -286,6 +286,10 @@ export class StaffManagementController {
 
       const needs_setup = totalStaff === 0 || !!defaultAdmin;
       const is_initialized = !needs_setup;
+      const activeOwner = is_initialized && await MasterStaffUser.findOne({
+        where: { role: 'SUPER_ADMIN', reseller_id: null, is_active: true },
+        attributes: ['id'],
+      });
 
       return res.json({
         success: true,
@@ -293,6 +297,7 @@ export class StaffManagementController {
           total_operators: totalStaff,
           needs_setup,
           is_initialized,
+          partner_registration_open: Boolean(activeOwner),
           can_claim_default: !!defaultAdmin,
         },
       });

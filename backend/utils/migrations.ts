@@ -5993,6 +5993,182 @@ COMMIT;
     up: async (db) => {
       await db.query('ALTER TABLE outlets ADD COLUMN IF NOT EXISTS country VARCHAR(100)');
     }
+  },
+  {
+    version: 149,
+    description: 'Track individual and organization partner onboarding',
+    up: async (db) => {
+      await db.transaction(async transaction => {
+        await db.query(`
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS account_type VARCHAR(20)
+            CHECK (account_type IN ('INDIVIDUAL', 'ORGANIZATION'));
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS country VARCHAR(100);
+          CREATE TABLE IF NOT EXISTS master_partner_applications (
+            id UUID PRIMARY KEY,
+            email VARCHAR(150) UNIQUE NOT NULL,
+            account_type VARCHAR(20) NOT NULL CHECK (account_type IN ('INDIVIDUAL', 'ORGANIZATION')),
+            full_name VARCHAR(150) NOT NULL,
+            organization_name VARCHAR(255),
+            phone VARCHAR(30) NOT NULL,
+            country VARCHAR(100) NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'PENDING_EMAIL' CHECK (status IN (
+              'PENDING_EMAIL', 'PENDING_ACCESS_APPROVAL', 'KYC_REQUIRED', 'PENDING_KYC_APPROVAL',
+              'ACTIVE_RESELLER', 'REJECTED'
+            )),
+            otp_hash TEXT,
+            otp_expires_at TIMESTAMPTZ,
+            otp_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (otp_attempts BETWEEN 0 AND 5),
+            password_hash TEXT,
+            kyc_reference VARCHAR(100),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            verified_at TIMESTAMPTZ,
+            reviewed_by UUID REFERENCES master_staff_users(id) ON DELETE SET NULL,
+            reviewed_at TIMESTAMPTZ
+          );
+        `, { transaction });
+      });
+    }
+  },
+  {
+    version: 150,
+    description: 'Track client-initiated partner transfer tickets',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_transfers (
+          id UUID PRIMARY KEY,
+          tenant_id UUID NOT NULL REFERENCES master_tenants(id) ON DELETE CASCADE,
+          current_reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          requested_reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          requested_by TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'DECLINED')),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          reviewed_at TIMESTAMPTZ,
+          reviewed_by UUID REFERENCES master_staff_users(id),
+          CHECK (current_reseller_id <> requested_reseller_id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS master_partner_transfers_pending
+          ON master_partner_transfers (tenant_id) WHERE status = 'PENDING';
+      `);
+    }
+  },
+  {
+    version: 151,
+    description: 'Store claim email codes and review evidence',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE master_partner_claim_challenges ADD COLUMN IF NOT EXISTS recipient_email TEXT;
+        ALTER TABLE master_partner_claim_challenges
+          ADD COLUMN IF NOT EXISTS otp_hash TEXT,
+          ADD COLUMN IF NOT EXISTS otp_expires_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5);
+        CREATE TABLE IF NOT EXISTS master_partner_claim_proofs (
+          claim_id UUID PRIMARY KEY REFERENCES master_partner_claims(id) ON DELETE CASCADE,
+          proof_type TEXT NOT NULL CHECK (proof_type IN ('PAYMENT_PROOF', 'SIGNED_ONBOARDING_SLIP')),
+          media_type TEXT NOT NULL CHECK (media_type IN ('application/pdf', 'image/png', 'image/jpeg')),
+          content BYTEA NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 2097152),
+          uploaded_by UUID NOT NULL REFERENCES master_staff_users(id),
+          uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `);
+    }
+  },
+  {
+    version: 152,
+    description: 'Store reseller client activation invitations',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_client_invites (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          owner_email VARCHAR(150) NOT NULL,
+          token_digest TEXT UNIQUE NOT NULL,
+          created_by UUID NOT NULL REFERENCES master_staff_users(id),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          expires_at TIMESTAMPTZ NOT NULL,
+          consumed_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS master_partner_client_invites_reseller
+          ON master_partner_client_invites(reseller_id, created_at DESC);
+      `);
+    }
+  },
+  {
+    version: 153,
+    description: 'Default Famalth client billing to Beta',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS master_billing_mode (
+          singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+          released BOOLEAN NOT NULL DEFAULT FALSE,
+          updated_by UUID,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        INSERT INTO master_billing_mode (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
+      `);
+    }
+  },
+  {
+    version: 154,
+    description: 'Store organization partner Tax IDs',
+    up: async (db) => {
+      await db.query('ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100)');
+    }
+  },
+  {
+    version: 155,
+    description: 'Preserve partner rejection dates after reopening',
+    up: async (db) => {
+      await db.query(`
+        ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;
+        UPDATE master_partner_applications SET rejected_at = reviewed_at
+        WHERE status = 'REJECTED' AND rejected_at IS NULL;
+      `);
+    }
+  },
+  {
+    version: 156,
+    description: 'Repair placeholder tenant emails from primary outlet registration',
+    up: async (db) => {
+      await db.query(`
+        UPDATE master_tenants AS tenant
+        SET contact_email = trim(outlet.contact_email)
+        FROM outlets AS outlet
+        WHERE outlet.outlet_code = tenant.client_code
+          AND (trim(tenant.contact_email) = '' OR lower(trim(tenant.contact_email)) LIKE '%@%.local'
+               OR lower(trim(tenant.contact_email)) = 'admin@client.com')
+          AND trim(outlet.contact_email) LIKE '%@%.%'
+          AND lower(trim(outlet.contact_email)) NOT LIKE '%@%.local'
+          AND lower(trim(outlet.contact_email)) <> 'admin@client.com';
+      `);
+    }
+  },
+  {
+    version: 157,
+    description: 'Store partner payout accounts and invoice settlements',
+    up: async (db) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_bank_accounts (
+          id UUID PRIMARY KEY, reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          bank_name TEXT NOT NULL, account_last_four TEXT NOT NULL, encrypted_details TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED','REPLACED')),
+          submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(), reviewed_at TIMESTAMPTZ,
+          reviewed_by UUID REFERENCES master_staff_users(id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS partner_bank_one_per_status
+          ON master_partner_bank_accounts(reseller_id, status) WHERE status IN ('APPROVED','PENDING');
+        CREATE TABLE IF NOT EXISTS master_partner_payouts (
+          id UUID PRIMARY KEY, invoice_id UUID NOT NULL UNIQUE REFERENCES master_invoices(id),
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          bank_account_id UUID NOT NULL REFERENCES master_partner_bank_accounts(id),
+          client_code TEXT NOT NULL, billing_month TEXT NOT NULL,
+          pre_tax_revenue NUMERIC(18,2) NOT NULL, commission_rate NUMERIC(5,2) NOT NULL,
+          amount NUMERIC(18,2) NOT NULL, currency CHAR(3) NOT NULL,
+          transfer_reference TEXT NOT NULL, paid_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          paid_by UUID NOT NULL REFERENCES master_staff_users(id)
+        );
+      `);
+    }
   }
 ];
 

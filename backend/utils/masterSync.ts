@@ -66,7 +66,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
                 client_code: clientCode,
                 legal_name: item.property_name || 'Retail Client',
                 trade_name: item.property_name || 'Retail Client',
-                contact_email: item.contact_email || 'admin@client.com',
+                contact_email: item.contact_email || '',
                 contact_phone: String(item.contact_phone || ''),
                 tax_identifier: item.tax_id || '',
                 status: item.status || 'ACTIVE',
@@ -194,7 +194,7 @@ export async function syncDatabaseOutletToMaster(
         client_code: code,
         legal_name: rawOutlet.outlet_name || `Store ${code}`,
         trade_name: rawOutlet.outlet_name || `Store ${code}`,
-        contact_email: rawOutlet.contact_email || `admin_${code.toLowerCase()}@retailpos.local`,
+        contact_email: rawOutlet.contact_email || '',
         contact_phone: String(rawOutlet.contact_phone || ''),
         tax_identifier: rawOutlet.tax_id || '',
         status: rawOutlet.is_active ? 'ACTIVE' : 'SUSPENDED',
@@ -207,6 +207,14 @@ export async function syncDatabaseOutletToMaster(
         }
       });
     }
+  }
+
+  const registeredEmail = rawOutlet.contact_email?.trim();
+  const savedEmail = (tenant.contact_email || '').trim().toLowerCase();
+  if (tenant.client_code === code && registeredEmail &&
+      !registeredEmail.toLowerCase().endsWith('.local') &&
+      (!savedEmail || savedEmail.endsWith('.local') || savedEmail === 'admin@client.com')) {
+    await tenant.update({ contact_email: registeredEmail });
   }
 
   if (country && !tenant.custom_metadata?.country) {

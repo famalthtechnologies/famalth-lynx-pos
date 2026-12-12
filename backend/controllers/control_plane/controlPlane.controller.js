@@ -4,6 +4,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ControlPlaneController = void 0;
+const billingMode_1 = require("../../services/billingMode");
+const verificationController_1 = require("../../modules/verificationController");
+const masterSync_service_1 = require("../../services/masterSync.service");
 const outletCountry_1 = require("../../utils/outletCountry");
 const crypto_1 = require("crypto");
 const tenantBillingCurrency_1 = require("../../services/tenantBillingCurrency");
@@ -17,7 +20,7 @@ const subscriptionInvoicePdf_service_1 = require("../../services/subscriptionInv
 const licensorBilling_service_1 = __importDefault(require("../../services/licensorBilling.service"));
 const controlPlaneNotification_service_1 = __importDefault(require("../../services/controlPlaneNotification.service"));
 const { invalidateLicenseCache } = require('../public/licenseManager');
-const masterSync_service_1 = require("../../services/masterSync.service");
+const masterSync_service_2 = require("../../services/masterSync.service");
 const { MasterTenant, MasterOutlet, MasterLicense, MasterReseller, MasterRelationshipManager, MasterStaffUser, SupportTicket, MasterInvoice, MasterAnnouncement, } = (0, master_1.default)(propertyDb_1.default);
 class ControlPlaneController {
     /**
@@ -26,7 +29,7 @@ class ControlPlaneController {
     static async getFleetOverview(req, res) {
         try {
             // Trigger background sync non-blocking so the telemetry API responds instantly
-            (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default).catch((syncErr) => {
+            (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default).catch((syncErr) => {
                 console.warn('[CONTROL_PLANE] Background database sync notice:', syncErr.message);
             });
             const isResellerRole = req.masterStaff?.role === 'RESELLER_ADMIN' || req.masterStaff?.role === 'RESELLER';
@@ -171,7 +174,7 @@ class ControlPlaneController {
      */
     static async getAllTenants(req, res) {
         try {
-            (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default).catch(() => { });
+            (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default).catch(() => { });
             const { search, status, reseller_id, rm_id } = req.query;
             const whereClause = {};
             if (status)
@@ -217,7 +220,7 @@ class ControlPlaneController {
                 ],
                 order: [['created_at', 'DESC']],
             });
-            // Auto-generate invoice if within 10 days of renewal and enrich tenants
+            const clientBilling = await (0, billingMode_1.billingReleased)();
             const enrichedTenants = [];
             for (const t of tenants) {
                 const plain = t.toJSON();
@@ -237,7 +240,7 @@ class ControlPlaneController {
                         warningLevel = 'WARNING_AMBER';
                     }
                     // Auto-generate invoice if within 10 days of renewal
-                    if (daysLeft <= 10) {
+                    if (clientBilling && daysLeft <= 10) {
                         const vDate = new Date(activeLicense.valid_till);
                         const invoiceNumber = `INV-${plain.client_code}-${vDate.getFullYear()}${(vDate.getMonth() + 1).toString().padStart(2, '0')}`;
                         const existingInv = await MasterInvoice.findOne({ where: { invoice_number: invoiceNumber } });
@@ -725,6 +728,12 @@ class ControlPlaneController {
             invalidateLicenseCache();
             (0, socketHub_service_1.broadcastQuotaUpdated)(tenantId, license);
             controlPlaneNotification_service_1.default.notifyPaymentReceivedAndLicenseExtended(tenant, license, subtotal, days, license.valid_till, invoice, pdf, billing).catch((error) => console.error('Renewal notification failed:', error.message));
+            if (tenant.reseller_id) {
+                propertyDb_1.default.query(`
+          SELECT s.email FROM master_staff_users s JOIN master_resellers r ON r.id = s.reseller_id
+          WHERE r.id = :id AND r.is_active AND r.kyc_status = 'APPROVED'
+            AND s.is_active AND s.role = 'RESELLER_ADMIN'`, { replacements: { id: tenant.reseller_id }, type: sequelize_1.QueryTypes.SELECT }).then(recipients => Promise.all(recipients.map(({ email }) => (0, emailService_1.sendEmail)(email, 'Famalth client payment recorded', '<p>A subscription payment was recorded for one of your assigned clients. Sign in to the Partner Console for details.</p>')))).catch(() => console.warn('Partner client payment email failed.'));
+            }
             return res.json({
                 success: true,
                 message: `Payment of ${billing.format(subtotal)} approved. License auto-extended to ${license.valid_till}.`,
@@ -736,13 +745,23 @@ class ControlPlaneController {
             return res.status(500).json({ success: false, message: err.message });
         }
     }
-    static findBillingTenant(req, tenantId, transaction) {
+    static async findBillingTenant(req, tenantId, transaction) {
         const staff = req.masterStaff;
         const where = staff?.role === 'SUPER_ADMIN' && !staff.reseller_id
             ? { id: tenantId }
             : { id: tenantId, reseller_id: staff?.reseller_id || null };
         if (!staff || (staff.role !== 'SUPER_ADMIN' && (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id))) {
             return Promise.resolve(null);
+        }
+        if (staff.role === 'RESELLER_ADMIN') {
+            const [active] = await propertyDb_1.default.query(`
+        SELECT s.id FROM master_staff_users s
+        JOIN master_resellers r ON r.id = s.reseller_id
+        WHERE s.id = :staffId AND s.reseller_id = :resellerId AND s.is_active
+          AND s.role = 'RESELLER_ADMIN' AND r.is_active AND r.kyc_status = 'APPROVED'`, { replacements: { staffId: staff.staff_id, resellerId: staff.reseller_id },
+                type: sequelize_1.QueryTypes.SELECT, transaction });
+            if (!active)
+                return null;
         }
         return MasterTenant.findOne({ where, transaction, lock: transaction?.LOCK.UPDATE });
     }
@@ -1079,13 +1098,13 @@ class ControlPlaneController {
             if (referral_code != null && (typeof referral_code !== 'string' || referral_code.trim().length > 50)) {
                 return res.status(400).json({ success: false, message: 'Invalid reseller referral code.' });
             }
-            const referralCode = typeof referral_code === 'string' ? referral_code.trim() : '';
+            const referralCode = typeof referral_code === 'string' ? referral_code.trim().toUpperCase() : '';
+            if (referralCode && !(0, verificationController_1.hasVerifiedSetupEmail)(contact_email, req.body.setup_token)) {
+                return res.status(403).json({ success: false, message: 'Verify the outlet owner email before using a partner referral code.' });
+            }
             const registered = await propertyDb_1.default.transaction(async (transaction) => {
-                const partners = referralCode ? await propertyDb_1.default.query(`
-          SELECT id FROM master_resellers
-          WHERE reseller_code = :code AND is_active AND kyc_status = 'APPROVED'
-            AND fraud_strikes BETWEEN 0 AND 2 FOR UPDATE`, { replacements: { code: referralCode }, type: sequelize_1.QueryTypes.SELECT, transaction }) : [];
-                if (referralCode && !partners.length)
+                const resellerId = referralCode ? await (0, masterSync_service_1.findReferralReseller)(propertyDb_1.default, referralCode, transaction) : null;
+                if (referralCode && !resellerId)
                     return null;
                 // Find default RM
                 const defaultRm = await MasterRelationshipManager.findOne({ where: { is_active: true }, transaction });
@@ -1100,7 +1119,7 @@ class ControlPlaneController {
                     contact_email,
                     contact_phone: contact_phone || '',
                     rm_id: defaultRm?.id || null,
-                    reseller_id: partners[0]?.id || null,
+                    reseller_id: resellerId,
                     status: 'ACTIVE',
                     pin_hash: pin || null,
                     custom_metadata: { machine_id, country, registered_via: 'DYNAMIC_POS_HANDSHAKE' },
@@ -1135,6 +1154,8 @@ class ControlPlaneController {
                 return res.status(422).json({ success: false, message: 'This reseller referral code is unavailable.' });
             }
             const { tenant, outlet, license, defaultRm } = registered;
+            if (referralCode)
+                (0, verificationController_1.clearVerifiedSetupEmail)(contact_email, req.body.setup_token);
             return res.status(201).json({
                 success: true,
                 message: 'Property registered successfully in Central Master Plane.',
@@ -1443,6 +1464,8 @@ class ControlPlaneController {
                     rmCode: tenant.relationship_manager.rm_code,
                 };
             }
+            const showBilling = await (0, billingMode_1.billingReleased)();
+            res.set('Cache-Control', 'private, no-store');
             const finalOutletCode = resolvedOutletCode || matchedOutlet?.outlet_code || (tenant.outlets && tenant.outlets[0]?.outlet_code) || tenant.client_code;
             return res.json({
                 success: true,
@@ -1462,13 +1485,16 @@ class ControlPlaneController {
                     softwareStartDate: activeLicense?.valid_from || tenant.created_at,
                     validTill: activeLicense?.valid_till || null,
                     gracePeriodDays: activeLicense?.grace_period_days || 0,
-                    nextPaymentDate: activeLicense?.next_payment_date || activeLicense?.valid_till,
-                    subscriptionAmount: subtotal,
-                    taxPercentage: taxRate,
-                    totalPaymentAmount: totalAmount,
-                    paymentStatus,
-                    isPendingPayment,
-                    invoiceDownloadUrl: `/api/v1/control-plane/invoices/download/${tenant.id}`,
+                    billingReleased: showBilling,
+                    ...(showBilling ? {
+                        nextPaymentDate: activeLicense?.next_payment_date || activeLicense?.valid_till,
+                        subscriptionAmount: subtotal,
+                        taxPercentage: taxRate,
+                        totalPaymentAmount: totalAmount,
+                        paymentStatus,
+                        isPendingPayment,
+                        invoiceDownloadUrl: `/api/v1/control-plane/invoices/download/${tenant.id}`,
+                    } : {}),
                     maxTerminals: activeLicense?.max_terminals || 1,
                     maxOutlets: activeLicense?.max_outlets || 1,
                     relationshipManager: rmData,
@@ -1486,7 +1512,7 @@ class ControlPlaneController {
     static async getAllOutlets(req, res) {
         try {
             try {
-                await (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default);
+                await (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default);
             }
             catch (_) { }
             const outlets = await MasterOutlet.findAll({

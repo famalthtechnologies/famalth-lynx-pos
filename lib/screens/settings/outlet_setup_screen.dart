@@ -10,6 +10,7 @@ import '../../controllers/public/outlet_controller.dart';
 import '../../controllers/public/recovery_controller.dart';
 import '../../controllers/settings/theme_controller.dart';
 import '../../core/config/app_config.dart';
+import '../../core/config/outlet_registration_countries.dart';
 import '../../core/permissions/module_capability.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/settings/local_preferences.dart';
@@ -33,7 +34,25 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   // Base Fields
   final _outletCode = TextEditingController();
   final _outletName = TextEditingController();
-  final _country = TextEditingController();
+  static const _otherCountryOption = 'OTHER';
+  static final _countryEntries = [
+    for (final country in outletRegistrationCountries.entries)
+      DropdownMenuEntry(value: country.key, label: country.value),
+    const DropdownMenuEntry(value: _otherCountryOption, label: 'Other'),
+  ];
+  final _partnerReferral = TextEditingController();
+  String? _verifiedSetupToken;
+  final _countrySearch = TextEditingController();
+  final _otherCountry = TextEditingController();
+  String? _selectedCountry;
+
+  String get _registrationCountry {
+    if (_selectedCountry != _otherCountryOption) {
+      return outletRegistrationCountries[_selectedCountry] ?? '';
+    }
+    final customCountry = _otherCountry.text.trim();
+    return customCountry.isEmpty ? 'Other' : customCountry;
+  }
   String _outletType = 'RETAIL';
   String _businessModule = 'RETAIL';
   Set<String> _selectedModules = {'RETAIL', 'INVENTORY'};
@@ -80,7 +99,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   void dispose() {
     _outletCode.dispose();
     _outletName.dispose();
-    _country.dispose();
+    _partnerReferral.dispose();
+    _countrySearch.dispose();
+    _otherCountry.dispose();
     _contactEmail.dispose();
     _contactPhone.dispose();
     _recoveryPin.dispose();
@@ -107,7 +128,11 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
       _formKey.currentState?.reset();
       _outletName.clear();
-      _country.clear();
+      _selectedCountry = null;
+      _partnerReferral.clear();
+      _verifiedSetupToken = null;
+      _countrySearch.clear();
+      _otherCountry.clear();
       _contactEmail.clear();
       _contactPhone.clear();
       _recoveryPin.clear();
@@ -141,10 +166,17 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     setState(() => _isLoading = true);
 
     try {
+      final partnerCode = _partnerReferral.text.trim();
+      final isActivationCode = RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(partnerCode);
       final res = await outletCtrl.createOutlet({
         'outlet_code': _outletCode.text.trim(),
         'outlet_name': _outletName.text.trim(),
-        'country': _country.text.trim(),
+        'country': _registrationCountry,
+        if (partnerCode.isNotEmpty) ...{
+          if (isActivationCode) 'partner_activation_code': partnerCode,
+          if (!isActivationCode) 'referral_code': partnerCode,
+          'setup_token': _verifiedSetupToken,
+        },
         'outlet_type': _outletType,
         'business_module': _businessModule,
         'contact_email': _contactEmail.text.trim(),
@@ -468,7 +500,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         await BackupService.verifyArchiveRestoreOtp(challenge, _setupOtpCode.text.trim());
         if (!mounted || _archiveChallenge != challenge) return;
       } else {
-        await outletCtrl.verifySetupOtp(_contactEmail.text.trim(), _setupOtpCode.text.trim());
+        _verifiedSetupToken = await outletCtrl.verifySetupOtp(_contactEmail.text.trim(), _setupOtpCode.text.trim());
       }
 
       if (!mounted) return;
@@ -788,6 +820,10 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
   // ---------------- DESKTOP SPLIT VIEW ----------------
   Widget _buildDesktopLayout(ColorScheme scheme, List<Color> heroColors) {
+    final gradientColors = heroColors.isNotEmpty
+        ? heroColors
+        : [scheme.primary, scheme.primary.withValues(alpha: 0.85), scheme.secondary];
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -807,38 +843,51 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          // Left Hero & Mode Showcase (Matched with Sales Screen Theme)
-          Expanded(
-            flex: 42,
-            child: _buildLeftHeroPanel(scheme, heroColors),
-          ),
-          // Divider line
-          Container(
-            width: 1,
-            color: const Color(0xFFE2E8F0),
-          ),
-          // Right Form Panel
-          Expanded(
-            flex: 58,
-            child: Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildFormHeader(scheme),
-                    const SizedBox(height: 24),
-                    _buildDynamicFormBody(scheme),
-                  ],
+          Positioned.fill(
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.42,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: gradientColors,
+                  ),
                 ),
               ),
             ),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Left Hero & Mode Showcase (Matched with Sales Screen Theme)
+              Expanded(
+                flex: 42,
+                child: _buildLeftHeroPanel(scheme),
+              ),
+              // Right Form Panel
+              Expanded(
+                flex: 58,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildFormHeader(scheme),
+                        const SizedBox(height: 24),
+                        _buildDynamicFormBody(scheme),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -880,20 +929,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   // ---------------- LEFT HERO PANEL (MATCHED WITH SALES SCREEN) ----------------
-  Widget _buildLeftHeroPanel(ColorScheme scheme, List<Color> heroColors) {
-    final gradientColors = heroColors.isNotEmpty
-        ? heroColors
-        : [scheme.primary, scheme.primary.withValues(alpha: 0.85), scheme.secondary];
-
-    return Container(
+  Widget _buildLeftHeroPanel(ColorScheme scheme) {
+    return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 40),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradientColors,
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1433,17 +1471,73 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
           ],
         ),
         const SizedBox(height: 14),
-        _modernInputField(
-          controller: _country,
-          label: "Country *",
-          hint: "e.g. India or United Arab Emirates",
-          icon: Icons.public_rounded,
-          scheme: scheme,
+        DropdownMenuFormField<String>(
+          controller: _countrySearch,
+          enabled: !_isLoading,
+          label: const Text('Country *'),
+          hintText: 'Select or search for a country',
+          leadingIcon: const Icon(Icons.public_rounded, size: 20),
+          expandedInsets: EdgeInsets.zero,
+          menuHeight: 320,
+          enableFilter: true,
+          requestFocusOnTap: true,
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: const Color(0xFFF8FAFC),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          dropdownMenuEntries: _countryEntries,
+          filterCallback: (entries, search) {
+            final query = search.trim().toLowerCase();
+            return entries.where((entry) =>
+                entry.value == _otherCountryOption ||
+                entry.label.toLowerCase().contains(query) ||
+                entry.value.toLowerCase() == query).toList();
+          },
+          onSelected: (value) => setState(() => _selectedCountry = value),
           validator: (value) {
-            final country = value?.trim() ?? '';
-            if (country.isEmpty) return 'Enter the country where this outlet operates.';
-            if (country.length > 100) return 'Enter a country name of up to 100 characters.';
+            final label = value == _otherCountryOption
+                ? 'Other'
+                : outletRegistrationCountries[value];
+            if (label == null || _countrySearch.text.trim() != label) {
+              return 'Select a country or choose Other.';
+            }
             return null;
+          },
+        ),
+        if (_selectedCountry == _otherCountryOption) ...[
+          const SizedBox(height: 12),
+          _modernInputField(
+            controller: _otherCountry,
+            label: 'Country name (optional)',
+            hint: 'Enter your country or territory',
+            icon: Icons.edit_location_alt_outlined,
+            scheme: scheme,
+            required: false,
+            validator: (value) {
+              final country = value?.trim() ?? '';
+              if (country.length > 100) {
+                return 'Enter a country name of up to 100 characters.';
+              }
+              return null;
+            },
+          ),
+        ],
+        const SizedBox(height: 12),
+        _modernInputField(
+          controller: _partnerReferral,
+          label: 'Partner referral or activation code (optional)',
+          hint: 'Enter or paste the code from your Famalth Partner',
+          icon: Icons.handshake_outlined,
+          scheme: scheme,
+          required: false,
+          validator: (value) {
+            final code = value?.trim() ?? '';
+            return code.isEmpty || RegExp(r'^(?:[A-Za-z0-9-]{1,50}|[a-fA-F0-9]{64})$').hasMatch(code)
+                ? null
+                : 'Enter a valid partner referral or activation code.';
           },
         ),
         if (_businessModule.isNotEmpty) ...[

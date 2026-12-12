@@ -23,7 +23,8 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
   int _gracePeriodDays = 15;
   String _paymentStatus = 'PAID';
   bool _isPendingPayment = false;
-  num _totalPaymentAmount = 5898.82;
+  bool _showBilling = false;
+  num _totalPaymentAmount = 0;
   Map<String, dynamic>? _rmData;
   Map<String, dynamic>? _supportAgent;
   Map<String, dynamic>? _tenantData;
@@ -57,11 +58,12 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
           _warningLevel = (data['warningLevel'] ?? 'SAFE').toString();
           _validTill = data['validTill']?.toString();
           _softwareStartDate = data['softwareStartDate']?.toString();
+          _showBilling = data['billingReleased'] == true;
           _nextPaymentDate = data['nextPaymentDate']?.toString();
           _gracePeriodDays = (data['gracePeriodDays'] ?? 15) as int;
           _paymentStatus = (data['paymentStatus'] ?? 'PAID').toString();
           _isPendingPayment = (data['isPendingPayment'] ?? false) as bool;
-          _totalPaymentAmount = (data['totalPaymentAmount'] ?? 5898.82) as num;
+          _totalPaymentAmount = (data['totalPaymentAmount'] ?? 0) as num;
           _rmData = data['relationshipManager'] as Map<String, dynamic>?;
           _supportAgent = data['assignedSupportAgent'] as Map<String, dynamic>?;
           _tenantData = data['tenant'] as Map<String, dynamic>?;
@@ -171,7 +173,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
                 ),
                 child: Column(
                   children: [
-                    Row(
+                    if (_showBilling) Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Subscription Status:', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w500)),
@@ -219,7 +221,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    if (_showBilling) Row(
                       children: [
                         Expanded(
                           child: Column(
@@ -256,7 +258,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
               const SizedBox(height: 16),
 
               // Download Latest Tax Invoice Button
-              ElevatedButton.icon(
+              if (_showBilling) ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0284C7),
                   foregroundColor: Colors.white,
@@ -395,7 +397,7 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
 
     final isExpired = _warningLevel == 'EXPIRED' || _daysLeft <= 0;
     final isCritical = _warningLevel == 'CRITICAL_RED' || _daysLeft <= 3;
-    final showPaymentBanner = _isPendingPayment || _paymentStatus == 'PENDING';
+    final showPaymentBanner = _showBilling && (_isPendingPayment || _paymentStatus == 'PENDING');
 
     // If neither warning zone nor pending payment, hide banner
     if (!_warningZone && !showPaymentBanner) {
@@ -460,9 +462,9 @@ class _LicenseWarningBannerState extends State<LicenseWarningBanner> {
                 }
               },
               icon: const Icon(Icons.account_box_rounded, size: 16),
-              label: const Text(
-                'View Profile & Pay',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              label: Text(
+                _showBilling ? 'View Profile & Pay' : 'View Profile',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
               ),
             ),
           ],

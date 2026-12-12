@@ -1,5 +1,8 @@
+import rateLimit from 'express-rate-limit';
 import express, { Request, Response } from 'express';
+import clientPartner from './clientPartner.routes';
 const router = express.Router();
+router.use('/client-partner', clientPartner);
 const ctrl = require('../controllers/public/propertyInfo.controller');
 const {
   verifyOutletForRecovery,
@@ -66,8 +69,12 @@ router.post('/system/check-update', checkSystemUpdate);
 router.post('/emergency-reset/recover-username', recoverUsername);
 router.post('/emergency-reset/request-otp', requestPasswordResetOtp);
 router.post('/emergency-reset/verify-and-reset', resetPasswordWithOtp);
-router.post('/setup/request-otp', requestSetupOtp);
-router.post('/setup/verify-otp', verifySetupOtp);
+const setupVerificationLimit = rateLimit({
+  windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: 'Too many setup verification requests. Try again later.' },
+});
+router.post('/setup/request-otp', setupVerificationLimit, requestSetupOtp);
+router.post('/setup/verify-otp', setupVerificationLimit, verifySetupOtp);
 router.post('/verify-and-download', verifyAndRecoverConfig);
 router.post('/trigger-reinstall', triggerAutoReinstall);
 

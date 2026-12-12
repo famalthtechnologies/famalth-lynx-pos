@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const verificationController_1 = require("../../modules/verificationController");
 const outletCountry_1 = require("../../utils/outletCountry");
 const syncTracker_1 = require("../../utils/syncTracker");
 const bcrypt = require("bcryptjs");
@@ -7,7 +8,7 @@ const crypto = require("crypto");
 const loadConfig = require("../../utils/decryptConfig");
 const { resolveBusinessModule } = require('../../utils/moduleHelper');
 const { initClient } = require("../../modules/clientSetup");
-const { provisionRegistrationLicense } = require('../../services/masterSync.service');
+const { provisionRegistrationLicense, RegistrationReferralUnavailable } = require('../../services/masterSync.service');
 const { verifyLicenseOnline, invalidateLicenseCache } = require('./licenseManager');
 const propertyDb = require('../../db/propertyDb').default || require('../../db/propertyDb');
 const initMasterModels = require('../../models/master').default || require('../../models/master');
@@ -108,6 +109,20 @@ exports.createOutlet = async (req, res) => {
                 message: "A recovery PIN (minimum 4 characters) is required for secure account recovery."
             });
         }
+        const referralCode = typeof req.body.referral_code === 'string' ? req.body.referral_code.trim().toUpperCase() : '';
+        if (req.body.referral_code != null && typeof req.body.referral_code !== 'string' ||
+            referralCode && !/^[A-Z0-9-]{1,50}$/.test(referralCode)) {
+            return res.status(400).json({ success: false, message: 'Enter a valid partner referral code.' });
+        }
+        const inviteToken = typeof req.body.partner_activation_code === 'string'
+            ? req.body.partner_activation_code.trim().toLowerCase() : '';
+        if (req.body.partner_activation_code != null && typeof req.body.partner_activation_code !== 'string' ||
+            inviteToken && (!/^[a-f0-9]{64}$/.test(inviteToken) || referralCode)) {
+            return res.status(400).json({ success: false, message: 'Enter one valid partner referral or activation code.' });
+        }
+        if ((referralCode || inviteToken) && !(0, verificationController_1.hasVerifiedSetupEmail)(contact_email, req.body.setup_token)) {
+            return res.status(403).json({ success: false, message: 'Verify the outlet owner email before using a partner referral code.' });
+        }
         const exists = await req.propertyDb.models.outlets.findOne({
             where: { outlet_code }
         });
@@ -159,9 +174,11 @@ exports.createOutlet = async (req, res) => {
                 show_in_quick_login: false,
                 is_active: true
             }, { transaction });
-            const expiryDate = await provisionRegistrationLicense(req.propertyDb, outlet, transaction);
+            const expiryDate = await provisionRegistrationLicense(req.propertyDb, outlet, transaction, referralCode, inviteToken);
             return { outlet, expiryDate };
         });
+        if (referralCode || inviteToken)
+            (0, verificationController_1.clearVerifiedSetupEmail)(contact_email, req.body.setup_token);
         invalidateLicenseCache(outlet.outlet_code);
         const adminCredentials = { username: adminUsername, password: adminPassword };
         if (req.propertyDb.models.property_info) {
@@ -218,6 +235,9 @@ exports.createOutlet = async (req, res) => {
         });
     }
     catch (err) {
+        if (err instanceof RegistrationReferralUnavailable) {
+            return res.status(422).json({ success: false, message: err.message });
+        }
         res.status(500).json({
             success: false,
             message: err.message

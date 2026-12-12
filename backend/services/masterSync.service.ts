@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+import { QueryTypes, Transaction } from 'sequelize';
 import { normalizeOutletCountry } from '../utils/outletCountry';
 import { syncDatabaseOutletToMaster, ensureMasterDatabaseSync } from '../utils/masterSync';
 import initMasterModels from '../models/master';
@@ -5,21 +7,48 @@ import initMasterModels from '../models/master';
 export const registrationLicenseTier = 'REGISTRATION';
 const { isCloudEnvironment } = require('../utils/backupTracker');
 
-export async function provisionRegistrationLicense(db: any, outlet: any, transaction: any) {
+export async function findReferralReseller(db: any, code: string, transaction: Transaction): Promise<string | null> {
+    const [reseller] = await db.query(`
+        SELECT id FROM master_resellers WHERE reseller_code = :code AND is_active
+          AND kyc_status = 'APPROVED' AND fraud_strikes BETWEEN 0 AND 2 FOR UPDATE`,
+        { replacements: { code }, transaction, type: QueryTypes.SELECT });
+    return reseller?.id ?? null;
+}
+
+export async function redeemClientInvite(db: any, email: string, token: string, transaction: Transaction): Promise<string | null> {
+    const digest = createHash('sha256').update(token).digest('hex');
+    const [invite] = await db.query(`
+        UPDATE master_partner_client_invites i SET consumed_at = now()
+        FROM master_resellers r
+        WHERE i.token_digest = :digest AND i.owner_email = :email AND i.consumed_at IS NULL AND i.expires_at > now()
+          AND r.id = i.reseller_id AND r.is_active AND r.kyc_status = 'APPROVED' AND r.fraud_strikes BETWEEN 0 AND 2
+        RETURNING i.reseller_id`,
+        { replacements: { digest, email: email.trim().toLowerCase() }, transaction, type: QueryTypes.SELECT });
+    return invite?.reseller_id ?? null;
+}
+
+export class RegistrationReferralUnavailable extends Error {}
+
+export async function provisionRegistrationLicense(db: any, outlet: any, transaction: any, referralCode = "", inviteToken = "") {
     const { MasterTenant, MasterOutlet, MasterLicense } = initMasterModels(db);
     const code = outlet.outlet_code;
     const country = normalizeOutletCountry(outlet.country);
-    const [tenant] = await MasterTenant.findOrCreate({
+    const resellerId = inviteToken ? await redeemClientInvite(db, outlet.contact_email, inviteToken, transaction)
+        : referralCode ? await findReferralReseller(db, referralCode, transaction) : null;
+    if ((referralCode || inviteToken) && !resellerId) throw new RegistrationReferralUnavailable('This partner referral or activation code is unavailable.');
+    const [tenant, created] = await MasterTenant.findOrCreate({
         where: { client_code: code },
         defaults: {
             client_code: code, legal_name: outlet.outlet_name,
-            contact_email: outlet.contact_email || `admin_${code.toLowerCase()}@retailpos.local`,
+            contact_email: outlet.contact_email || '',
             contact_phone: String(outlet.contact_phone || ''), tax_identifier: outlet.tax_id || '',
             status: 'ACTIVE', pin_hash: outlet.recovery_pin_hash,
+            ...(resellerId ? { reseller_id: resellerId } : {}),
             ...(country ? { custom_metadata: { country } } : {}),
         },
         transaction,
     });
+    if ((referralCode || inviteToken) && !created) throw new RegistrationReferralUnavailable('Referral codes apply only to new clients.');
     const [masterOutlet] = await MasterOutlet.findOrCreate({
         where: { outlet_code: code },
         defaults: {

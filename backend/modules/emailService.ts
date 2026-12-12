@@ -310,6 +310,11 @@ export async function sendEmail(
     htmlContent: string, 
     attachments?: Array<{ filename: string; content?: any; path?: string; contentType?: string }>
 ): Promise<any> {
+    to = to.trim();
+    const recipient = to.toLowerCase();
+    if (!recipient || /@[^@\s>,;]+\.local\b/.test(recipient) || recipient === 'admin@client.com') {
+        return false;
+    }
     // Automatically guarantee Google-style Famalth Lynx footer & unsubscribe link in EVERY email
     htmlContent = injectFamalthLynxFooter(htmlContent, to);
 

@@ -1,5 +1,6 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { Router, Request, Response } from 'express';
+import { QueryTypes, Transaction } from 'sequelize';
 import propertyDb from '../db/propertyDb';
 import { requireControlPlaneAuth, requireStaffRole } from '../middlewares/controlPlaneAuth.middleware';
 import { sendEmail } from '../modules/emailService';
@@ -74,28 +75,160 @@ router.post('/', requireControlPlaneAuth, reseller, async (req, res) => {
   }
   const publicUrl = URL.canParse(process.env.PARTNER_CLAIM_PUBLIC_URL || '')
     ? new URL(process.env.PARTNER_CLAIM_PUBLIC_URL) : null;
-  if (publicUrl?.protocol !== 'https:' || publicUrl.username || publicUrl.password) {
-    return res.status(503).json({ success: false, message: 'Partner claim email links are unavailable' });
-  }
   try {
-    const staffId = req.masterStaff.staff_id;
-    const claim = await store.submit(staffId, tenantId, note);
-    const link = new URL('/api/v1/control-plane/partner-claims/' + claim.id + '/consent', publicUrl);
-    link.hash = claim.token;
-    let sent = false;
-    try {
-      sent = !!(await sendEmail(claim.email, 'Famalth Lynx partner confirmation', `
-        <p><strong>${escapeHtml(claim.resellerName)}</strong> has requested to be linked as your official
-        Famalth Partner &amp; Support Provider. Did they onboard or assist you?</p>
-        <p><a href="${escapeHtml(link.href)}">Review and answer the request</a>. This link expires after 48 hours.</p>`));
+    const claim = await store.submit(req.masterStaff.staff_id, tenantId, note);
+    let emailSent = false;
+    let review = '';
+    if (publicUrl?.protocol === 'https:' && !publicUrl.username && !publicUrl.password) {
+      const link = new URL('/api/v1/control-plane/partner-claims/' + claim.id + '/consent', publicUrl);
+      link.hash = claim.token;
+      review = `<p><a href="${escapeHtml(link.href)}">Review this request</a> within 48 hours.</p>`;
+    }
+  try {
+      emailSent = Boolean(await sendEmail(claim.email, 'Famalth Lynx partner confirmation', `
+        <p><strong>${escapeHtml(claim.resellerName)}</strong> requests to be your official Famalth Partner &amp; Support Provider.
+        Did they onboard or assist you?</p>
+        <p>Confirm or reject this request in your Famalth Lynx Dashboard.</p>${review}
+        <p>Only if you authorize this partner, you may give them the approval code
+        <strong>${claim.otp}</strong>. It expires in 10 minutes. Never share it with anyone else.</p>`));
     } catch {
       console.error('Partner claim email delivery failed');
     }
-    if (!sent) {
-      await store.cancelUndelivered(claim.id, staffId);
-      return res.status(502).json({ success: false, message: 'The consent email could not be sent. Try again later.' });
+    return res.status(201).json({
+      success: true, data: { id: claim.id, status: claim.status, emailSent },
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.post('/client-invites', requireControlPlaneAuth, reseller, async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, message: 'Enter the new client owner email.' });
+  }
+  const origin = URL.canParse(process.env.PARTNER_CLAIM_PUBLIC_URL || '')
+    ? new URL(process.env.PARTNER_CLAIM_PUBLIC_URL) : null;
+  if (origin?.protocol !== 'https:' || origin.username || origin.password) {
+    return res.status(503).json({ success: false, message: 'Client activation links are unavailable.' });
+  }
+  const id = randomUUID();
+  const token = randomBytes(32).toString('hex');
+  const digest = createHash('sha256').update(token).digest('hex');
+  try {
+    const [invite] = await propertyDb.transaction(async transaction => {
+      const staffId = req.masterStaff.staff_id;
+      const [staff] = await propertyDb.query<{ reseller_id: string }>(`
+        SELECT s.reseller_id FROM master_staff_users s
+        WHERE s.id = :staffId AND s.role = 'RESELLER_ADMIN' AND s.is_active FOR UPDATE`,
+        { replacements: { staffId }, transaction, type: QueryTypes.SELECT });
+      if (!staff?.reseller_id) return [];
+      return propertyDb.query<{ company_name: string }>(`
+        INSERT INTO master_partner_client_invites (id, reseller_id, owner_email, token_digest, created_by, expires_at)
+        SELECT :id, r.id, :email, :digest, :staffId, now() + interval '48 hours'
+        FROM master_resellers r
+        WHERE r.id = :resellerId AND r.is_active AND r.kyc_status = 'APPROVED' AND r.fraud_strikes BETWEEN 0 AND 2
+          AND NOT EXISTS (SELECT 1 FROM master_tenants t WHERE lower(trim(t.contact_email)) = :email)
+          AND NOT EXISTS (
+            SELECT 1 FROM master_partner_client_invites i
+            WHERE i.owner_email = :email AND i.reseller_id = r.id AND i.expires_at > now() AND i.consumed_at IS NULL
+          )
+          AND 20 > (
+            SELECT count(*) FROM master_partner_client_invites i WHERE i.reseller_id = r.id
+              AND i.created_at > now() - interval '24 hours'
+          )
+        RETURNING (SELECT company_name FROM master_resellers WHERE id = :resellerId) AS company_name`, {
+        replacements: { id, email, digest, staffId, resellerId: staff.reseller_id },
+        transaction, type: QueryTypes.SELECT,
+      });
+    });
+    if (!invite) throw new ClaimUnavailable('An invitation cannot be sent for this client.');
+    const link = new URL('/api/v1/control-plane/partner-claims/activate-client', origin);
+    link.hash = token;
+    let sent = false;
+    try {
+      sent = Boolean(await sendEmail(email, 'Activate your Famalth Lynx client account', `
+        <p>${escapeHtml(invite.company_name)} invited you to register as their Famalth Lynx client.</p>
+        <p><a href="${escapeHtml(link.href)}">Activate your client account</a> within 48 hours.
+        Complete New Registration in Famalth Lynx POS using this email address to accept the partner assignment.</p>`));
+    } catch {
+      console.error('Client activation email delivery failed');
     }
-    return res.status(201).json({ success: true, data: { id: claim.id, status: claim.status } });
+    if (!sent) {
+      await propertyDb.query('DELETE FROM master_partner_client_invites WHERE id = :id AND consumed_at IS NULL',
+        { replacements: { id } });
+      return res.status(502).json({ success: false, message: 'Could not send the client activation email.' });
+    }
+    return res.status(201).json({ success: true, data: { id } });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.get('/activate-client', (_req, res) => {
+  const nonce = randomBytes(18).toString('base64');
+  return consentPage(res, 200, `
+    <h2>Activate your client account</h2>
+    <p>In Famalth Lynx POS, open New Registration. Verify the invited email address,
+       then paste this code into Partner activation code to accept the partner assignment.</p>
+    <label for="code">Partner activation code</label>
+    <input id="code" readonly size="66">
+    <p id="missing">Open the full link from your invitation email to see the code.</p>
+    <script nonce="${nonce}">
+      const token = location.hash.slice(1);
+      if (/^[0-9a-f]{64}$/.test(token)) {
+        document.getElementById('code').value = token;
+        document.getElementById('missing').hidden = true;
+        history.replaceState(null, '', location.pathname);
+      }
+    </script>`, nonce);
+});
+
+router.post('/:claimId/email-consent', requireControlPlaneAuth, reseller, async (req, res) => {
+  const claimId = req.params.claimId;
+  const { code } = req.body || {};
+  if (typeof claimId !== 'string' || !uuid.test(claimId) || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid six-digit code.' });
+  }
+  try {
+    const status = await store.verifyEmailConsent(req.masterStaff.staff_id, claimId, code);
+    return res.json({ success: true, data: { status } });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.post('/:claimId/proof', requireControlPlaneAuth, reseller, async (req, res) => {
+  const claimId = req.params.claimId;
+  const { proofType, content } = req.body || {};
+  if (typeof claimId !== 'string' || !uuid.test(claimId) ||
+      !['PAYMENT_PROOF', 'SIGNED_ONBOARDING_SLIP'].includes(proofType) ||
+      typeof content !== 'string' || content.length > 2796204 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {
+    return res.status(400).json({ success: false, message: 'Upload a PDF, PNG or JPEG proof up to 2 MB.' });
+  }
+  const bytes = Buffer.from(content, 'base64');
+  const mediaType = bytes.subarray(0, 5).toString('ascii') === '%PDF-' ? 'application/pdf' :
+    bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png' :
+    bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
+  if (!mediaType || bytes.length > 2097152) {
+    return res.status(400).json({ success: false, message: 'Upload a PDF, PNG or JPEG proof up to 2 MB.' });
+  }
+  try {
+    await store.saveProof(req.masterStaff.staff_id, claimId, proofType, mediaType, bytes);
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.get('/:claimId/proof', requireControlPlaneAuth, owner, async (req, res) => {
+  const claimId = req.params.claimId;
+  if (typeof claimId !== 'string' || !uuid.test(claimId)) {
+    return res.status(400).json({ success: false, message: 'Invalid claim ID.' });
+  }
+  try {
+    const proof = await store.getProof(req.masterStaff.staff_id, claimId);
+    return res.set('Cache-Control', 'no-store').json({ success: true, data: proof });
   } catch (error) {
     return fail(res, error);
   }
@@ -138,6 +271,94 @@ router.post('/:claimId/consent', async (req: Request<{ claimId: string }>, res) 
     if (error instanceof ClaimUnavailable) return consentPage(res, 409, '<p>This request has expired or already been answered.</p>');
     console.error('Partner consent could not be recorded');
     return consentPage(res, 500, '<p>We could not record your answer. Try again later.</p>');
+  }
+});
+
+async function requireTransferReviewer(staffId: string, transaction?: Transaction) {
+  const [staff] = await propertyDb.query(`
+    SELECT id FROM master_staff_users WHERE id = :staffId AND is_active
+      AND role = 'SUPER_ADMIN' AND reseller_id IS NULL`, {
+    replacements: { staffId }, transaction, type: QueryTypes.SELECT,
+  });
+  if (!staff) throw new ClaimUnavailable('Software owner approval is required.');
+}
+
+router.get('/pending-counts', requireControlPlaneAuth, owner, async (req, res) => {
+  try {
+    await requireTransferReviewer(req.masterStaff.staff_id);
+    const [data] = await propertyDb.query(`
+      SELECT
+        (SELECT count(*)::int FROM master_partner_claims c
+         JOIN master_tenants t ON t.id = c.tenant_id
+         WHERE c.status = 'CLIENT_VERIFIED' OR
+           (c.status = 'PENDING_CLIENT' AND c.created_at <= now() - interval '48 hours'
+            AND (NULLIF(trim(t.contact_phone), '') IS NOT NULL OR
+              EXISTS (SELECT 1 FROM master_partner_claim_proofs p WHERE p.claim_id = c.id)))) AS claims,
+        (SELECT count(*)::int FROM master_partner_applications
+         WHERE status IN ('PENDING_ACCESS_APPROVAL', 'PENDING_KYC_APPROVAL')) AS applications,
+        (SELECT count(*)::int FROM master_partner_transfers WHERE status = 'PENDING') AS transfers
+    `, { type: QueryTypes.SELECT });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ success: true, data });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.get('/transfers', requireControlPlaneAuth, owner, async (req, res) => {
+  try {
+    await requireTransferReviewer(req.masterStaff.staff_id);
+    const data = await propertyDb.query(`
+      SELECT x.id, t.legal_name, current_partner.company_name AS current_partner,
+             new_partner.company_name AS requested_partner, x.reason, x.created_at
+      FROM master_partner_transfers x JOIN master_tenants t ON t.id = x.tenant_id
+      JOIN master_resellers current_partner ON current_partner.id = x.current_reseller_id
+      JOIN master_resellers new_partner ON new_partner.id = x.requested_reseller_id
+      WHERE x.status = 'PENDING' ORDER BY x.created_at, x.id`, { type: QueryTypes.SELECT });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.post('/transfers/:id/review', requireControlPlaneAuth, owner, async (req, res) => {
+  const { id } = req.params;
+  const { approved } = req.body || {};
+  if (typeof id !== 'string' || !uuid.test(id) || typeof approved !== 'boolean') {
+    return res.status(400).json({ success: false, message: 'Select a valid transfer and decision.' });
+  }
+  try {
+    const staffId = req.masterStaff.staff_id;
+    const status = await propertyDb.transaction(async transaction => {
+      await requireTransferReviewer(staffId, transaction);
+      const [ticket] = await propertyDb.query<{ tenant_id: string; current_reseller_id: string; requested_reseller_id: string }>(`
+        SELECT tenant_id, current_reseller_id, requested_reseller_id FROM master_partner_transfers
+        WHERE id = :id AND status = 'PENDING' FOR UPDATE`,
+        { replacements: { id }, transaction, type: QueryTypes.SELECT });
+      if (!ticket) throw new ClaimUnavailable('Transfer is unavailable or already reviewed.');
+      if (approved) {
+        const [partner] = await propertyDb.query(`
+          SELECT id FROM master_resellers WHERE id = :requested AND is_active AND kyc_status = 'APPROVED'
+            AND fraud_strikes BETWEEN 0 AND 2 FOR UPDATE`,
+          { replacements: { requested: ticket.requested_reseller_id }, transaction, type: QueryTypes.SELECT });
+        if (!partner) throw new ClaimUnavailable('The requested partner is unavailable.');
+        const [tenant] = await propertyDb.query(`
+          UPDATE master_tenants SET reseller_id = :requested, rm_id = NULL, updated_at = now()
+          WHERE id = :tenant AND reseller_id = :current RETURNING id`, {
+          replacements: { requested: ticket.requested_reseller_id, tenant: ticket.tenant_id, current: ticket.current_reseller_id },
+          transaction, type: QueryTypes.SELECT,
+        });
+        if (!tenant) throw new ClaimUnavailable('The client assignment has changed. Ask the client to submit a new ticket.');
+      }
+      const next = approved ? 'APPROVED' : 'DECLINED';
+      await propertyDb.query(`
+        UPDATE master_partner_transfers SET status = :next, reviewed_at = now(), reviewed_by = :staffId WHERE id = :id`,
+        { replacements: { next, staffId, id }, transaction });
+      return next;
+    });
+    return res.json({ success: true, data: { status } });
+  } catch (error) {
+    return fail(res, error);
   }
 });
 

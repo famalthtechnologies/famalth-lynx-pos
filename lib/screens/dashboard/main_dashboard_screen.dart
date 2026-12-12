@@ -56,6 +56,7 @@ import '../../controllers/community/community_controller.dart';
 import '../../widgets/cloud_feature_gate.dart';
 import '../../widgets/license_warning_banner.dart';
 import '../../widgets/support_helpdesk_dialog.dart';
+import '../../widgets/client_partner_dialog.dart';
 import '../settings/master_control_plane_screen.dart';
 import '../inventory/purchase_order_screen.dart';
 import '../inventory/goods_receiving_screen.dart';
@@ -294,6 +295,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   bool _showNotifications = true;
   bool _isSyncing = false;
   String _userRole = '';
+  bool _hasPartnerRequests = false;
   String _drawerSearchQuery = '';
   final TextEditingController _drawerSearchCtrl = TextEditingController();
   Set<String> _favoriteDrawerItems = {};
@@ -2129,6 +2131,21 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         _userRole = role!;
       });
     }
+    if (mounted && (role == 'ADMIN' || role == 'SUPER_ADMIN')) {
+      await _refreshPartnerRequests();
+    }
+  }
+
+  Future<void> _refreshPartnerRequests() async {
+    try {
+      final response = await ApiClient.get('/api/v1/public/client-partner', silent: true);
+      final claims = response['data']?['claims'];
+      if (mounted) {
+        setState(() => _hasPartnerRequests = claims is List && claims.isNotEmpty);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _hasPartnerRequests = false);
+    }
   }
 
   Future<void> _verifyDataProtection() async {
@@ -3449,6 +3466,21 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
           ],
         ),
         actions: [
+          if (_userRole == 'ADMIN' || _userRole == 'SUPER_ADMIN')
+            IconButton(
+              tooltip: 'Famalth Partner Requests',
+              icon: Badge(
+                isLabelVisible: _hasPartnerRequests,
+                child: const Icon(Icons.handshake_outlined),
+              ),
+              onPressed: () async {
+                await showDialog<void>(
+                  context: context,
+                  builder: (_) => const ClientPartnerDialog(),
+                );
+                if (mounted) await _refreshPartnerRequests();
+              },
+            ),
           if (_userRole == 'ADMIN' && AppConfig.isLocalServer)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8.0),
@@ -5014,6 +5046,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                       }
 
                       final hasRealLic = data['hasActiveLicense'] == true || (data['validTill'] != null && data['validTill'].toString().isNotEmpty);
+                      final showBilling = data['billingReleased'] == true;
                       final isPaid = data['paymentStatus'] == 'PAID';
                       final daysLeft = data['daysLeft'] ?? 0;
                       final validTill = data['validTill']?.toString().split('T').first ?? (hasRealLic ? 'Active' : 'Unassigned');
@@ -5159,7 +5192,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     const Text('Software Subscription Terms', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                                    Container(
+                                    if (showBilling) Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                       decoration: BoxDecoration(
                                         color: (isPaid ? const Color(0xFF10B981) : const Color(0xFFF59E0B)).withValues(alpha: 0.15),
@@ -5180,8 +5213,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                 const SizedBox(height: 8),
                                 Text('• Software Start: $startDate', style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
                                 Text('• License Renewal: $validTill ($daysLeft days remaining)', style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
-                                Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
-                                if (subtotal > 0 || totalAmount > 0)
+                                if (showBilling) Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
+                                if (showBilling && (subtotal > 0 || totalAmount > 0))
                                   Text(
                                     '• Admin Plan Amount: ${CurrencyService.format(subtotal)} + GST ($taxRate%) = ${CurrencyService.format(totalAmount)}',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
@@ -5193,7 +5226,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                           const SizedBox(height: 12),
 
                           // 3. Download Invoice Button
-                          if (tenantId != null)
+                          if (showBilling && tenantId != null)
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF0284C7),

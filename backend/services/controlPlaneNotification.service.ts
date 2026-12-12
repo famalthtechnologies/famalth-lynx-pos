@@ -1,3 +1,4 @@
+import { billingReleased } from './billingMode';
 import { sendEmail } from '../modules/emailService';
 import { generateSubscriptionInvoicePdf } from './subscriptionInvoicePdf.service';
 import initMasterModels from '../models/master';
@@ -361,7 +362,8 @@ export class ControlPlaneNotificationService {
         </div>
       `;
 
-      await sendEmail(recipient, subject, html, attachments);
+      if (!(await billingReleased())) return false;
+      if (!(await sendEmail(recipient, subject, html, attachments))) return false;
       console.log(`✅ [NOTIFY 10D INVOICE] 10-day renewal invoice email sent to ${recipient} for ${clientName}.`);
       await this.recordDailyNotificationSent(undefined, tenant, 'RENEWAL_10D', {
         invoiceNumber: invNum,
@@ -442,7 +444,8 @@ export class ControlPlaneNotificationService {
         </div>
       `;
 
-      await sendEmail(recipient, subject, html);
+      if (!(await billingReleased())) return false;
+      if (!(await sendEmail(recipient, subject, html))) return false;
       console.log(`✅ [NOTIFY EXPIRED] Expiry alert email sent to ${recipient} for ${clientName}.`);
       await this.recordDailyNotificationSent(undefined, tenant, 'EXPIRED_ALERT', {
         valid_till: validTill,
@@ -588,7 +591,8 @@ export class ControlPlaneNotificationService {
         </div>
       `;
 
-      await sendEmail(recipient, subject, html);
+      if (!(await billingReleased())) return false;
+      if (!(await sendEmail(recipient, subject, html))) return false;
       console.log(`✅ [NOTIFY PRICING] Pricing update email sent to ${recipient} for ${clientName}.`);
       await this.recordDailyNotificationSent(undefined, tenant, 'PRICING_UPDATED');
       return true;
@@ -758,7 +762,8 @@ export class ControlPlaneNotificationService {
         </div>
       `;
 
-      await sendEmail(recipient, subject, html, attachments.length > 0 ? attachments : undefined);
+      if (!(await billingReleased())) return false;
+      if (!(await sendEmail(recipient, subject, html, attachments.length > 0 ? attachments : undefined))) return false;
       console.log(`✅ [NOTIFY PAYMENT] Payment received & license extended email sent to ${recipient} (+${numDays} days).`);
       return true;
     } catch (err: any) {
@@ -771,6 +776,7 @@ export class ControlPlaneNotificationService {
    * Background Checker: Inspects all tenants, auto-dispatches 10-day renewal invoices & expiry alerts
    */
   public static async checkAndDispatchExpiryAndRenewalNotices(propertyDb: any): Promise<{ renewalCount: number; expiredCount: number }> {
+    if (!(await billingReleased())) return { renewalCount: 0, expiredCount: 0 };
     let renewalCount = 0;
     let expiredCount = 0;
 

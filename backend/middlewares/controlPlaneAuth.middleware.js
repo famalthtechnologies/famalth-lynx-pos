@@ -1,7 +1,20 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.requireStaffRole = exports.requireControlPlaneAuth = void 0;
+exports.requireStaffRole = exports.requireControlPlaneAuth = exports.partnerWorkspacePermission = void 0;
 const jwt_util_1 = require("../utils/jwt.util");
+exports.partnerWorkspacePermission = 'partner:workspace';
+function isPartnerWorkspaceRequest(req) {
+    const path = req.originalUrl.split('?')[0].replace(/\/$/, '');
+    const base = '/api/v1/control-plane';
+    if (req.method === 'GET') {
+        return /^\/api\/v1\/control-plane\/tenants\/[a-f0-9-]{36}\/renewals(?:\/invoices\/[a-f0-9-]{36}\/pdf)?$/i.test(path) || [
+            '/auth/me', '/partner-onboarding/clients', '/partner-onboarding/payout-profile', '/partner-claims',
+            '/partner-claims/directory', '/partner-claims/referral-code',
+        ].some(route => path === base + route);
+    }
+    return req.method === 'POST' && (/^\/api\/v1\/control-plane\/partner-onboarding\/clients\/[a-f0-9-]{36}\/extend-license$/i.test(path) || path === base + '/partner-onboarding/payout-profile' || path === base + '/partner-claims' || path === base + '/auth/change-password' || path === base + '/partner-claims/client-invites' ||
+        /^\/api\/v1\/control-plane\/partner-claims\/[a-f0-9-]{36}\/(email-consent|proof)$/i.test(path));
+}
 /**
  * Control Plane Staff Authentication Middleware
  * Strictly enforces that callers possess a valid Control Plane Staff JWT.
@@ -35,6 +48,10 @@ const requireControlPlaneAuth = async (req, res, next) => {
                 error_code: 'FORBIDDEN_CLIENT_TOKEN',
                 message: 'Access forbidden: Regular merchant tokens cannot access the Developer & Reseller Control Plane.',
             });
+        }
+        if (Array.isArray(decoded.permissions) && decoded.permissions.includes(exports.partnerWorkspacePermission) &&
+            !isPartnerWorkspaceRequest(req)) {
+            return res.status(403).json({ success: false, message: 'This action is outside the partner workspace.' });
         }
         req.masterStaff = decoded;
         return next();

@@ -1,3 +1,4 @@
+import '../control_plane/partner_payout_panel.dart';
 import '../../core/currency/currency_service.dart';
 import 'dart:async';
 import 'dart:io';
@@ -13,6 +14,9 @@ import '../../core/auth/control_plane_storage.dart';
 import '../../core/config/app_config.dart';
 import '../control_plane/control_plane_login_screen.dart';
 import '../control_plane/partner_claims_dialog.dart';
+import '../control_plane/partner_onboarding_dialog.dart';
+import '../control_plane/partner_transfer_review_dialog.dart';
+import '../control_plane/partner_workspace_screen.dart';
 import '../control_plane/renewal_history_dialog.dart';
 import 'data_dictionary_helper.dart';
 
@@ -38,11 +42,12 @@ class MasterControlPlaneScreen extends StatefulWidget {
   State<MasterControlPlaneScreen> createState() => _MasterControlPlaneScreenState();
 }
 
-class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> with SingleTickerProviderStateMixin {
+class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> with TickerProviderStateMixin {
   late TabController _tabController;
 
   bool _isLoading = true;
   String? _partnerClaimsRole;
+  bool _isPartnerWorkspace = false;
   String _selectedRole = 'OWNER'; // OWNER, RESELLER, DEVELOPER, SUPPORT_LEAD
 
   // Fleet Overview Data
@@ -694,20 +699,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
   void initState() {
     super.initState();
     ApiClient.isAdminConsole = true;
-    _tabController = TabController(length: 7, vsync: this);
-    _tabController.addListener(() {
-      if (_tabController.index == 2) {
-        _startSupportLiveTimer();
-      } else {
-        _stopSupportLiveTimer();
-      }
-      if (_tabController.index == 6) {
-        _startServerHealthTimer();
-        _fetchServerHealth(silent: false);
-      } else {
-        _stopServerHealthTimer();
-      }
-    });
+    _initTabs(0);
 
     // Continuous scrolling listeners: automatically reveals next 10 items on scroll
     _clientScrollController.addListener(() {
@@ -735,6 +727,197 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     _checkAuthAndLoad();
   }
 
+  String? _billingMode;
+  bool _savingMode = false;
+  static const _modePath = '/api/v1/control-plane/billing-mode';
+
+  Future<void> _loadBillingMode() async {
+    if (!_isSoftwareOwner || _savingMode) return;
+    try {
+      final result = await ApiClient.get(_modePath);
+      if (mounted && !_savingMode) {
+        setState(() => _billingMode = result?['data']?['mode'] as String?);
+      }
+    } catch (_) {
+      if (mounted && !_savingMode) setState(() => _billingMode = null);
+    }
+  }
+
+  Future<void> _changeBillingMode(String mode) async {
+    if (!_isSoftwareOwner || _savingMode || mode == _billingMode) return;
+    final release = mode == 'RELEASED';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(release ? 'Release client billing?' : 'Switch to Beta?'),
+        content: Text(release
+            ? 'All registered clients will be able to view Famalth invoices. Renewal, payment and pricing emails will be enabled.'
+            : 'Hide Famalth invoices and prices from all clients and stop automated billing emails. Internal renewal history stays available.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true),
+              child: Text(release ? 'Enable Released mode' : 'Switch to Beta')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _savingMode = true);
+    try {
+      final response = await ApiClient.post(_modePath, {'mode': mode});
+      if (response?['success'] != true || response?['data']?['mode'] != mode) {
+        throw StateError('Could not verify billing mode');
+      }
+      if (mounted) setState(() => _billingMode = mode);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _billingMode = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not verify billing mode. Refresh to check the saved setting.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingMode = false);
+    }
+  }
+
+  Widget _billingModeSelector() {
+    if (_billingMode == null) {
+      return IconButton(
+        tooltip: 'Reload billing mode',
+        onPressed: _loadBillingMode,
+        icon: const Icon(Icons.sync_problem_outlined),
+      );
+    }
+    final released = _billingMode == 'RELEASED';
+    return PopupMenuButton<String>(
+      tooltip: 'Famalth client billing mode',
+      enabled: !_savingMode,
+      initialValue: _billingMode,
+      onSelected: _changeBillingMode,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 'BETA', child: Text('Beta · Hide invoices and stop billing emails')),
+        PopupMenuItem(value: 'RELEASED', child: Text('Released · Show invoices and send billing emails')),
+      ],
+      child: Chip(
+        backgroundColor: released ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+        avatar: Icon(released ? Icons.check_circle_outline : Icons.science_outlined, size: 16),
+        label: Text(_savingMode ? 'Saving…' : released ? 'Released ▾' : 'Beta ▾'),
+      ),
+    );
+  }
+
+  Timer? _requestTimer;
+  int _countVersion = 0;
+  int _claimCount = 0;
+  int _applicationCount = 0;
+  int _transferCount = 0;
+
+  Future<void> _refreshRequestCounts() async {
+    if (!mounted || !_isSoftwareOwner) return;
+    final version = ++_countVersion;
+    try {
+      final result = await ApiClient.get('/api/v1/control-plane/partner-claims/pending-counts');
+      if (!mounted || !_isSoftwareOwner || version != _countVersion) return;
+      final data = result['data'];
+      final claims = data['claims'] as int;
+      final applications = data['applications'] as int;
+      final transfers = data['transfers'] as int;
+      if (claims == _claimCount && applications == _applicationCount && transfers == _transferCount) return;
+      setState(() {
+        _claimCount = claims;
+        _applicationCount = applications;
+        _transferCount = transfers;
+      });
+    } catch (_) {
+      // Keep the last successful counts until the next refresh.
+    }
+  }
+
+  Tab _requestTab(String label, int count, {bool main = false}) {
+    return Tab(
+      icon: main ? const Icon(Icons.inbox_outlined, size: 18) : null,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          if (count > 0) ...[
+            const SizedBox(width: 7),
+            Tooltip(
+              message: '$count awaiting owner review',
+              child: Badge(
+                backgroundColor: const Color(0xFFDC2626),
+                textColor: Colors.white,
+                label: Text('$count'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  bool _isSoftwareOwner = false;
+
+  void _initTabs(int index) {
+    _tabController = TabController(length: _isSoftwareOwner ? 8 : 7, initialIndex: index, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.index == 2) {
+        _startSupportLiveTimer();
+      } else {
+        _stopSupportLiveTimer();
+      }
+      if (_tabController.index == 6) {
+        _startServerHealthTimer();
+        _fetchServerHealth(silent: false);
+      } else {
+        _stopServerHealthTimer();
+      }
+    });
+  }
+
+  Widget _buildRequestsTab() {
+    return DefaultTabController(
+      length: 6,
+      child: Material(
+        color: Colors.white,
+        child: Column(
+          children: [
+            TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelColor: Color(0xFF0284C7),
+              unselectedLabelColor: Color(0xFF64748B),
+              indicatorColor: Color(0xFF0284C7),
+              tabs: [
+                _requestTab('Partner Claims', _claimCount),
+                _requestTab('Resellers & KYC', _applicationCount),
+                _requestTab('Partner Transfer Tickets', _transferCount),
+                const Tab(text: 'Rejected KYC History'),
+                const Tab(text: 'Seller Payouts'),
+                const Tab(text: 'Payment History'),
+              ],
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: TabBarView(
+                  children: [
+                    PartnerClaimsDialog(isReseller: false, onApproved: _fetchTenants, onRefresh: _refreshRequestCounts),
+                    PartnerReviewPanel(onRefresh: _refreshRequestCounts),
+                    PartnerTransferReviewPanel(onApproved: _fetchTenants, onRefresh: _refreshRequestCounts),
+                    PartnerReviewPanel(rejected: true, onRefresh: _refreshRequestCounts),
+                    const PartnerPayoutPanel(owner: true),
+                    const PartnerPayoutPanel(owner: true, historyOnly: true),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _checkAuthAndLoad() async {
     final isAuth = await ControlPlaneStorage.isAuthenticated();
     if (!isAuth && mounted) {
@@ -745,13 +928,33 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     }
     final user = await ControlPlaneStorage.getUser();
     if (mounted) {
-      setState(() => _partnerClaimsRole = user?['role']?.toString());
-      _loadAllControlPlaneData();
+      final permissions = user?['permissions'];
+      final isPartner = user?['role'] == 'RESELLER_ADMIN' &&
+          permissions is List && permissions.contains('partner:workspace');
+      setState(() {
+        _partnerClaimsRole = user?['role']?.toString();
+        _isPartnerWorkspace = isPartner;
+        final owner = _partnerClaimsRole == 'SUPER_ADMIN' &&
+            user?['reseller_id'] == null && user?['resellerId'] == null;
+        if (_isSoftwareOwner != owner) {
+          _isSoftwareOwner = owner;
+          final index = _tabController.index;
+          _tabController.dispose();
+          _initTabs(index > 6 ? 0 : index);
+        }
+      });
+      if (_isSoftwareOwner) {
+        _loadBillingMode();
+        _refreshRequestCounts();
+        _requestTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshRequestCounts());
+      }
+      if (!isPartner) _loadAllControlPlaneData();
     }
   }
 
   @override
   void dispose() {
+    _requestTimer?.cancel();
     ApiClient.isAdminConsole = false;
     _stopSupportLiveTimer();
     _stopServerHealthTimer();
@@ -3292,7 +3495,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Automated confirmation email stating "Payment Done — License Increased by +$days Days" and attached Paid Tax Invoice PDF will be sent to ${tenant['contact_email'] ?? 'registered email'}.',
+                              'Released mode sends a paid tax invoice to the registered email. Beta keeps the renewal internal.',
                               style: const TextStyle(color: Color(0xFF1E40AF), fontSize: 11, fontWeight: FontWeight.w500),
                             ),
                           ),
@@ -3331,7 +3534,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                         backgroundColor: const Color(0xFF059669),
                         content: Text(res != null && res['message'] != null
                             ? res['message'].toString()
-                            : 'Payment approved! License increased by $extendDays days and confirmation email sent to ${tenant['contact_email'] ?? 'registered email'}.'),
+                            : 'Payment approved. License increased by $extendDays days.'),
                       ),
                     );
                   }
@@ -3659,6 +3862,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
 
   @override
   Widget build(BuildContext context) {
+    if (_isPartnerWorkspace) return const PartnerWorkspaceScreen();
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9),
       appBar: _buildEnterpriseAppBar(),
@@ -3678,6 +3882,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                       _buildRelationshipManagersTab(),
                       _buildStaffManagementTab(),
                       _buildServerHealthTab(),
+                      if (_isSoftwareOwner) _buildRequestsTab(),
                     ],
                   ),
                 ),
@@ -3711,6 +3916,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
         ],
       ),
       actions: [
+        if (_isSoftwareOwner) _billingModeSelector(),
         // Role Selector Dropdown (Software Owner, Reseller, Developer, Support Lead)
         Container(
           margin: const EdgeInsets.symmetric(vertical: 8),
@@ -3752,7 +3958,11 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
         IconButton(
           icon: const Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8)),
           tooltip: 'Refresh Telemetry',
-          onPressed: _loadAllControlPlaneData,
+          onPressed: () {
+            _loadBillingMode();
+            _refreshRequestCounts();
+            _loadAllControlPlaneData();
+          },
         ),
         IconButton(
           icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
@@ -3776,14 +3986,16 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
         indicatorWeight: 3,
         labelColor: const Color(0xFF0284C7),
         unselectedLabelColor: const Color(0xFF64748B),
-        tabs: const [
-          Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 18), text: 'Fleet Overview'),
-          Tab(icon: Icon(Icons.apartment_rounded, size: 18), text: 'Tenants & Outlets'),
-          Tab(icon: Icon(Icons.headset_mic_rounded, size: 18), text: 'Support Console'),
-          Tab(icon: Icon(Icons.terminal_rounded, size: 18), text: 'Data Doctor (SQL)'),
-          Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Relationship Managers'),
-          Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 18), text: 'Staff & IAM Roles'),
-          Tab(icon: Icon(Icons.monitor_heart_rounded, size: 18), text: 'Server Health'),
+        tabs: [
+          const Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 18), text: 'Fleet Overview'),
+          const Tab(icon: Icon(Icons.apartment_rounded, size: 18), text: 'Tenants & Outlets'),
+          const Tab(icon: Icon(Icons.headset_mic_rounded, size: 18), text: 'Support Console'),
+          const Tab(icon: Icon(Icons.terminal_rounded, size: 18), text: 'Data Doctor (SQL)'),
+          const Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Relationship Managers'),
+          const Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 18), text: 'Staff & IAM Roles'),
+          const Tab(icon: Icon(Icons.monitor_heart_rounded, size: 18), text: 'Server Health'),
+          if (_isSoftwareOwner)
+            _requestTab('Requests', _claimCount + _applicationCount + _transferCount, main: true),
         ],
       ),
     );
@@ -4905,20 +5117,16 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_partnerClaimsRole == 'SUPER_ADMIN' || _partnerClaimsRole == 'RESELLER_ADMIN')
+          if (_partnerClaimsRole == 'RESELLER_ADMIN')
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.handshake_outlined),
-                label: Text(_partnerClaimsRole == 'RESELLER_ADMIN'
-                    ? 'Client Directory & Claims'
-                    : 'Partner Claims'),
+                label: const Text('Client Directory & Claims'),
                 onPressed: () async {
                   await showDialog<void>(
                     context: context,
-                    builder: (_) => PartnerClaimsDialog(
-                      isReseller: _partnerClaimsRole == 'RESELLER_ADMIN',
-                    ),
+                    builder: (_) => const PartnerClaimsDialog(isReseller: true),
                   );
                   if (mounted) await _fetchTenants();
                 },
@@ -5542,7 +5750,9 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                   const SizedBox(height: 16),
 
                                   // Section 4: Action Buttons Row
-                                  Row(
+                                  Wrap(
+                                    spacing: 10,
+                                    runSpacing: 8,
                                     children: [
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
@@ -5553,7 +5763,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         icon: const Icon(Icons.local_offer_outlined, size: 16),
                                         label: const Text('Send Offer / Update'),
                                       ),
-                                      const SizedBox(width: 10),
+                                      if (_billingMode == 'RELEASED')
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: const Color(0xFF0284C7),
@@ -5563,7 +5773,6 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
                                         label: const Text('Download Tax Invoice'),
                                       ),
-                                      const SizedBox(width: 10),
                                       if (_partnerClaimsRole == 'SUPER_ADMIN' ||
                                           _partnerClaimsRole == 'RESELLER_ADMIN') ...[
                                         OutlinedButton.icon(
@@ -5577,7 +5786,6 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                           icon: const Icon(Icons.history, size: 16),
                                           label: const Text('Renewal History'),
                                         ),
-                                        const SizedBox(width: 10),
                                       ],
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
@@ -5588,7 +5796,6 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         icon: const Icon(Icons.edit_note, size: 16),
                                         label: const Text('License & Pricing Quota'),
                                       ),
-                                      const SizedBox(width: 8),
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: const Color(0xFFD97706),
@@ -5598,7 +5805,6 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         icon: const Icon(Icons.more_time_rounded, size: 16),
                                         label: const Text('Extend Expiry (Max 30d)'),
                                       ),
-                                      const SizedBox(width: 8),
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: const Color(0xFF059669),
@@ -5608,7 +5814,6 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                                         icon: const Icon(Icons.paid_outlined, size: 16),
                                         label: const Text('Approve Payment (+Days)'),
                                       ),
-                                      const SizedBox(width: 10),
                                       OutlinedButton.icon(
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: const Color(0xFF10B981),

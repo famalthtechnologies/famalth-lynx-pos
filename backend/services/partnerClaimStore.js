@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PartnerClaimStore = exports.ClaimUnavailable = void 0;
+const bcryptjs_1 = require("bcryptjs");
 const crypto_1 = require("crypto");
 const sequelize_1 = require("sequelize");
 const partnerClaimPolicy_1 = require("./partnerClaimPolicy");
@@ -42,10 +43,68 @@ class PartnerClaimStore {
             const id = (0, crypto_1.randomUUID)();
             await this.db.query('INSERT INTO master_partner_claims(id,tenant_id,reseller_id,requested_by,note) VALUES (:id,:tenantId,:reseller,:staffId,:note)', { replacements: { id, tenantId, reseller: staff.reseller_id, staffId, note: note.slice(0, 2000) }, transaction: tx });
             await this.event(id, 'SUBMITTED', staffId, tx);
+            const otp = (0, crypto_1.randomInt)(1000000).toString().padStart(6, '0');
             const token = (0, crypto_1.randomBytes)(32).toString('hex');
-            await this.db.query(`INSERT INTO master_partner_claim_challenges (claim_id, secret_digest, expires_at)
-         VALUES (:id, :digest, :expiresAt)`, { replacements: { id, digest: consentDigest(token), expiresAt: new Date(Date.now() + partnerClaimPolicy_1.CONSENT_WAIT_MS) }, transaction: tx });
-            return { id, status: 'PENDING_CLIENT', token, email: tenant.contact_email.trim(), resellerName: reseller.company_name };
+            await this.db.query(`INSERT INTO master_partner_claim_challenges (claim_id, secret_digest, expires_at, recipient_email, otp_hash, otp_expires_at)
+         VALUES (:id, :digest, :expiresAt, :recipient, :otpHash, now() + interval '10 minutes')`, { replacements: { id, otpHash: await (0, bcryptjs_1.hash)(otp, 10), digest: consentDigest(token), expiresAt: new Date(Date.now() + partnerClaimPolicy_1.CONSENT_WAIT_MS), recipient: tenant.contact_email.trim().toLowerCase() }, transaction: tx });
+            return { id, status: 'PENDING_CLIENT', token, email: tenant.contact_email.trim(), resellerName: reseller.company_name, otp };
+        });
+    }
+    async verifyEmailConsent(staffId, claimId, otp) {
+        const status = await this.db.transaction(async (tx) => {
+            const staff = await this.staff(staffId, tx);
+            if (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id)
+                throw new ClaimUnavailable('Reseller required');
+            const [challenge] = await this.rows(`
+        SELECT p.otp_hash, c.reseller_id
+        FROM master_partner_claims c JOIN master_partner_claim_challenges p ON p.claim_id = c.id
+        JOIN master_tenants t ON t.id = c.tenant_id
+        WHERE c.id = :claimId AND c.reseller_id = :resellerId AND c.status = 'PENDING_CLIENT'
+          AND t.reseller_id IS NULL AND p.otp_hash IS NOT NULL AND p.otp_expires_at > now() AND p.recipient_email = lower(trim(t.contact_email)) AND p.consumed_at IS NULL AND p.attempts < 5
+        FOR UPDATE OF c, p`, { claimId, resellerId: staff.reseller_id }, tx);
+            if (!challenge)
+                return null;
+            if (!(await (0, bcryptjs_1.compare)(otp, challenge.otp_hash))) {
+                await this.db.query('UPDATE master_partner_claim_challenges SET attempts = attempts + 1 WHERE claim_id = :claimId', { replacements: { claimId }, transaction: tx });
+                return null;
+            }
+            await this.db.query('UPDATE master_partner_claim_challenges SET consumed_at = now() WHERE claim_id = :claimId', { replacements: { claimId }, transaction: tx });
+            return this.finishConsent(claimId, challenge.reseller_id, true, 'REGISTERED_EMAIL_OTP', null, tx);
+        });
+        if (!status)
+            throw new ClaimUnavailable('The verification code is invalid or expired.');
+        return status;
+    }
+    async saveProof(staffId, claimId, proofType, mediaType, bytes) {
+        return this.db.transaction(async (tx) => {
+            const staff = await this.staff(staffId, tx);
+            if (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id)
+                throw new ClaimUnavailable('Reseller required');
+            const [claim] = await this.rows(`
+        SELECT id FROM master_partner_claims WHERE id = :claimId AND reseller_id = :resellerId
+          AND status = 'PENDING_CLIENT' FOR UPDATE`, { claimId, resellerId: staff.reseller_id }, tx);
+            if (!claim)
+                throw new ClaimUnavailable('This claim is unavailable for proof upload.');
+            await this.db.query(`
+        INSERT INTO master_partner_claim_proofs (claim_id, proof_type, media_type, content, uploaded_by)
+        VALUES (:claimId, :proofType, :mediaType, decode(:encoded, 'base64'), :staffId)
+        ON CONFLICT (claim_id) DO UPDATE SET proof_type = EXCLUDED.proof_type, media_type = EXCLUDED.media_type,
+          content = EXCLUDED.content, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`, { replacements: { claimId, proofType, mediaType, encoded: bytes.toString('base64'), staffId }, transaction: tx });
+            await this.event(claimId, 'PROOF_UPLOADED', staffId, tx);
+        });
+    }
+    async getProof(staffId, claimId) {
+        return this.db.transaction(async (tx) => {
+            const staff = await this.staff(staffId, tx);
+            if (staff.role !== 'SUPER_ADMIN' || staff.reseller_id !== null)
+                throw new ClaimUnavailable('Main owner required');
+            const [proof] = await this.rows(`
+        SELECT p.media_type, replace(encode(p.content, 'base64'), chr(10), '') AS content
+        FROM master_partner_claim_proofs p JOIN master_partner_claims c ON p.claim_id = c.id
+        WHERE c.id = :claimId AND c.created_at <= now() - interval '48 hours'`, { claimId }, tx);
+            if (!proof)
+                throw new ClaimUnavailable('Proof is unavailable for review.');
+            return proof;
         });
     }
     async getReferralCode(staffId) {
@@ -95,6 +154,7 @@ class PartnerClaimStore {
             if (staff.role === 'SUPER_ADMIN' && staff.reseller_id === null) {
                 return this.rows(`
           SELECT c.id, c.status, c.created_at, c.verified_at, c.note,
+                 (SELECT proof_type FROM master_partner_claim_proofs p WHERE p.claim_id = c.id) AS proof_type,
                  (c.status = 'PENDING_CLIENT' AND c.created_at <= now() - interval '48 hours') AS manual_followup,
                  CASE WHEN c.status = 'PENDING_CLIENT' AND c.created_at <= now() - interval '48 hours'
                       THEN NULLIF(TRIM(t.contact_phone), '') END AS callback_phone,
@@ -108,48 +168,69 @@ class PartnerClaimStore {
             if (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id)
                 throw new ClaimUnavailable('Reseller required');
             return this.rows(`
-        SELECT c.id, c.status, c.created_at, c.verified_at, t.legal_name AS property_name
+        SELECT c.id, c.status, c.created_at, c.verified_at, t.legal_name AS property_name,
+               EXISTS (SELECT 1 FROM master_partner_claim_proofs p WHERE p.claim_id = c.id) AS has_proof,
+               EXISTS (SELECT 1 FROM master_partner_claim_challenges p WHERE p.claim_id = c.id
+                       AND p.otp_hash IS NOT NULL AND p.otp_expires_at > now() AND p.recipient_email = lower(trim(t.contact_email)) AND p.consumed_at IS NULL AND p.attempts < 5) AS email_otp_available
         FROM master_partner_claims c JOIN master_tenants t ON t.id = c.tenant_id
         WHERE c.reseller_id = :resellerId ORDER BY c.created_at DESC LIMIT 100`, { resellerId: staff.reseller_id }, tx);
-        });
-    }
-    async cancelUndelivered(id, staffId) {
-        await this.db.transaction(async (tx) => {
-            const changed = await this.rows(`
-        UPDATE master_partner_claims SET status = 'EXPIRED', decided_at = now()
-        WHERE id = :id AND status = 'PENDING_CLIENT' RETURNING id`, { id }, tx);
-            if (changed.length)
-                await this.event(id, 'EMAIL_DELIVERY_FAILED', staffId, tx);
         });
     }
     async recordConsent(claimId, token, confirmed) {
         return this.db.transaction(async (tx) => {
             const [claim] = await this.rows(`
-        SELECT id, reseller_id FROM master_partner_claims
-        WHERE id = :claimId AND status = 'PENDING_CLIENT' FOR UPDATE`, { claimId }, tx);
+        SELECT c.id, c.reseller_id, lower(trim(t.contact_email)) AS recipient_email
+        FROM master_partner_claims c JOIN master_tenants t ON t.id = c.tenant_id
+        WHERE c.id = :claimId AND c.status = 'PENDING_CLIENT' AND t.reseller_id IS NULL FOR UPDATE OF c`, { claimId }, tx);
             if (!claim)
                 throw new ClaimUnavailable('Consent request is unavailable or already answered');
             const consumed = await this.rows(`
         UPDATE master_partner_claim_challenges SET consumed_at = now()
         WHERE claim_id = :claimId AND secret_digest = :digest
-          AND consumed_at IS NULL AND expires_at > now() RETURNING claim_id`, { claimId, digest: consentDigest(token) }, tx);
+          AND consumed_at IS NULL AND expires_at > now()
+          AND (recipient_email IS NULL OR recipient_email = :recipient) RETURNING claim_id`, { claimId, digest: consentDigest(token), recipient: claim.recipient_email }, tx);
             if (!consumed.length)
                 throw new ClaimUnavailable('Consent request is unavailable or expired');
-            const status = confirmed ? 'CLIENT_VERIFIED' : 'CLIENT_REJECTED';
-            await this.db.query(`
-        UPDATE master_partner_claims SET status = :status,
-          verified_at = CASE WHEN :confirmed THEN now() END,
-          decided_at = CASE WHEN NOT :confirmed THEN now() END,
-          verification_method = 'REGISTERED_EMAIL'
-        WHERE id = :claimId`, { replacements: { claimId, status, confirmed }, transaction: tx });
-            if (!confirmed) {
-                await this.db.query('UPDATE master_resellers SET fraud_strikes = fraud_strikes + 1 WHERE id = :id', { replacements: { id: claim.reseller_id }, transaction: tx });
-            }
-            await this.db.query(`
-        INSERT INTO master_partner_claim_events (claim_id, event_type, actor_type)
-        VALUES (:claimId, :event, 'CLIENT')`, { replacements: { claimId, event: confirmed ? 'CLIENT_CONFIRMED' : 'FRAUD_FLAG' }, transaction: tx });
-            return status;
+            return this.finishConsent(claimId, claim.reseller_id, confirmed, 'REGISTERED_EMAIL', null, tx);
         });
+    }
+    async listForClient(tenantId) {
+        return this.db.query(`
+      SELECT c.id, r.company_name AS reseller_name, c.created_at
+      FROM master_partner_claims c JOIN master_resellers r ON r.id = c.reseller_id
+      WHERE c.tenant_id = :tenantId AND c.status = 'PENDING_CLIENT'
+      ORDER BY c.created_at DESC`, { replacements: { tenantId }, type: sequelize_1.QueryTypes.SELECT });
+    }
+    async recordDashboardConsent(tenantId, userId, claimId, confirmed) {
+        return this.db.transaction(async (tx) => {
+            const [claim] = await this.rows(`
+        SELECT c.reseller_id FROM master_partner_claims c
+        JOIN master_tenants t ON t.id = c.tenant_id
+        WHERE c.id = :claimId AND c.tenant_id = :tenantId AND c.status = 'PENDING_CLIENT'
+          AND t.reseller_id IS NULL FOR UPDATE OF c`, { claimId, tenantId }, tx);
+            if (!claim)
+                throw new ClaimUnavailable('Consent request is unavailable or already answered');
+            await this.db.query(`
+        UPDATE master_partner_claim_challenges SET consumed_at = now()
+        WHERE claim_id = :claimId AND consumed_at IS NULL`, { replacements: { claimId }, transaction: tx });
+            return this.finishConsent(claimId, claim.reseller_id, confirmed, 'FAMALTH_LYNX_DASHBOARD', userId, tx);
+        });
+    }
+    async finishConsent(claimId, resellerId, confirmed, method, actorId, tx) {
+        const status = confirmed ? 'CLIENT_VERIFIED' : 'CLIENT_REJECTED';
+        await this.db.query(`
+      UPDATE master_partner_claims SET status = :status,
+        verified_at = CASE WHEN :confirmed THEN now() END,
+        decided_at = CASE WHEN NOT :confirmed THEN now() END,
+        verification_method = :method
+      WHERE id = :claimId`, { replacements: { claimId, status, confirmed, method }, transaction: tx });
+        if (!confirmed) {
+            await this.db.query('UPDATE master_resellers SET fraud_strikes = fraud_strikes + 1 WHERE id = :id', { replacements: { id: resellerId }, transaction: tx });
+        }
+        await this.db.query(`
+      INSERT INTO master_partner_claim_events (claim_id, event_type, actor_type, actor_id)
+      VALUES (:claimId, :event, 'CLIENT', :actorId)`, { replacements: { claimId, event: confirmed ? 'CLIENT_CONFIRMED' : 'FRAUD_FLAG', actorId }, transaction: tx });
+        return status;
     }
     async recordAdminCall(staffId, claimId, confirmed, detail) {
         return this.db.transaction(async (tx) => {
