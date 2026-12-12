@@ -26,8 +26,9 @@ function resolveCurrencySymbol(currency, explicitSym) {
         case 'AED':
             return 'AED ';
         case 'INR':
-        default:
             return '₹';
+        default:
+            return c + ' ';
     }
 }
 /**
@@ -268,6 +269,10 @@ function generateSubscriptionInvoicePdf(data) {
             detY += renderDottedRow('Licensed seats', `${data.license.maxTerminals} Terminal(s)`, detY);
             detY += renderDottedRow('Licensed outlets', `${data.license.maxOutlets} Outlet(s)`, detY);
             detY += renderDottedRow('Account ID', data.tenant.clientCode, detY);
+            if (data.pricing.exchange) {
+                const { rate, date } = data.pricing.exchange;
+                detY += renderDottedRow('USD reference rate', `INR 1 = USD ${rate} (${date})`, detY);
+            }
             detY += 18;
             // =========================================================================
             // 4. AUTOMATIC PAYMENT / REMITTANCE NOTICE (Google style statement)

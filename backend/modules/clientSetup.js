@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.initClient = initClient;
 exports.restoreLocalStateAfterLogin = restoreLocalStateAfterLogin;
+const outletCountry_1 = require("../utils/outletCountry");
 const os_1 = __importDefault(require("os"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
@@ -93,6 +94,12 @@ async function initClient(config, outlet) {
         clientIndex = clients.length - 1;
         needsSave = true;
     }
+    const country = (0, outletCountry_1.normalizeOutletCountry)(outlet.country);
+    if (country && client.country !== country) {
+        client.country = country;
+        needsSave = true;
+        (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', false);
+    }
     if (needsSave) {
         try {
             const dataStr = JSON.stringify(clients, null, 2);
@@ -110,7 +117,6 @@ async function initClient(config, outlet) {
             logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
         }
     }
-
     // Fetch synchronization state specific to this outlet
     if (!Object.hasOwn((0, syncTracker_1.getAllSyncStates)(), client.outlet_code)) {
         (0, syncTracker_1.updateSyncState)(client.outlet_code, 'folder_created', false);
@@ -153,8 +159,9 @@ async function initClient(config, outlet) {
     if (!syncState.sheet_synced) {
         try {
             logToFile(`[INIT] Synchronizing ledger for outlet: ${client.outlet_code}`);
-            await (0, driveService_1.upsertClient)(client);
-            (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', true);
+            if (await (0, driveService_1.upsertClient)(client)) {
+                (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', true);
+            }
         }
         catch (err) {
             logToFile(`[INIT] Ledger synchronization failed: ${err.message}`, true);

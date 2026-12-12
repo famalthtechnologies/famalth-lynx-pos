@@ -466,7 +466,8 @@ else if (action === 'verify_and_get_client') {
             contact_email: data[r][10] || "",
             contact_phone: data[r][11] || "",
             tax_id: data[r][12] || "",
-            recovery_pin_hash: data[r][13] || "" 
+            recovery_pin_hash: data[r][13] || "",
+            country: data[r][14] || ""
           };
           break;
         }

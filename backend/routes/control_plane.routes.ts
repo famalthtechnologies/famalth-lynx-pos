@@ -1,4 +1,5 @@
 import express from 'express';
+import partnerClaims from './partnerClaims.routes';
 import ControlPlaneController from '../controllers/control_plane/controlPlane.controller';
 import SupportConsoleController from '../controllers/control_plane/supportConsole.controller';
 import StaffManagementController from '../controllers/control_plane/staffManagement.controller';
@@ -6,6 +7,7 @@ import MaintenanceController from '../controllers/system/maintenance.controller'
 import { requireControlPlaneAuth, requireStaffRole } from '../middlewares/controlPlaneAuth.middleware';
 
 const router = express.Router();
+router.use('/partner-claims', partnerClaims);
 
 /* ==========================================================================
    AUTHENTICATION & IAM (Exclusively for Developers, Resellers, and Master Admins)
@@ -68,6 +70,8 @@ router.get('/license-and-rm-status', ControlPlaneController.getLicenseAndRMStatu
 // 8. Invoices, Payments & Bulk Subscriptions
 router.post('/check-expiry-notices', requireControlPlaneAuth, ControlPlaneController.triggerExpiryAndRenewalNotices);
 router.post('/licenses/bulk-extend', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.bulkExtendSubscriptions);
+router.get('/tenants/:tenantId/renewals', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.getRenewalHistory);
+router.get('/tenants/:tenantId/renewals/invoices/:invoiceId/pdf', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.reprintRenewalInvoice);
 router.post('/licenses/approve-payment/:tenantId', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.approvePaymentAndExtend);
 router.get('/invoices/download/:tenantId', ControlPlaneController.downloadInvoicePdf);
 router.get('/invoices/download-by-id/:invoiceId', ControlPlaneController.downloadInvoicePdf);

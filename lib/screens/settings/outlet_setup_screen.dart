@@ -33,6 +33,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   // Base Fields
   final _outletCode = TextEditingController();
   final _outletName = TextEditingController();
+  final _country = TextEditingController();
   String _outletType = 'RETAIL';
   String _businessModule = 'RETAIL';
   Set<String> _selectedModules = {'RETAIL', 'INVENTORY'};
@@ -79,6 +80,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   void dispose() {
     _outletCode.dispose();
     _outletName.dispose();
+    _country.dispose();
     _contactEmail.dispose();
     _contactPhone.dispose();
     _recoveryPin.dispose();
@@ -105,6 +107,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
       _formKey.currentState?.reset();
       _outletName.clear();
+      _country.clear();
       _contactEmail.clear();
       _contactPhone.clear();
       _recoveryPin.clear();
@@ -141,6 +144,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
       final res = await outletCtrl.createOutlet({
         'outlet_code': _outletCode.text.trim(),
         'outlet_name': _outletName.text.trim(),
+        'country': _country.text.trim(),
         'outlet_type': _outletType,
         'business_module': _businessModule,
         'contact_email': _contactEmail.text.trim(),
@@ -188,6 +192,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         code,
         adminUsername,
         adminPassword,
+        sheetPending: dataMap?['sheet_synced'] == false,
       );
     } catch (e) {
       _showError(e.toString());
@@ -1426,6 +1431,20 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
             const SizedBox(width: 14),
             Expanded(child: _modernModuleSelector(scheme)),
           ],
+        ),
+        const SizedBox(height: 14),
+        _modernInputField(
+          controller: _country,
+          label: "Country *",
+          hint: "e.g. India or United Arab Emirates",
+          icon: Icons.public_rounded,
+          scheme: scheme,
+          validator: (value) {
+            final country = value?.trim() ?? '';
+            if (country.isEmpty) return 'Enter the country where this outlet operates.';
+            if (country.length > 100) return 'Enter a country name of up to 100 characters.';
+            return null;
+          },
         ),
         if (_businessModule.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -2833,7 +2852,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   Future<void> _showCredentialsDialog(
-      String outletCode, String username, String password) async {
+      String outletCode, String username, String password, {bool sheetPending = false}) async {
     final scheme = Theme.of(context).colorScheme;
     final String exportText =
         "=== SYSTEM SETUP CREDENTIALS ===\nDate: ${DateTime.now().toString().split('.')[0]}\nBusiness ID: $outletCode\nAdmin Username: $username\nAdmin Password: $password\n================================\nPlease keep this file secure.";
@@ -2881,6 +2900,10 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                         ],
                       ),
                     ),
+                    if (sheetPending) ...[
+                      const SizedBox(height: 12),
+                      const Text('Outlet saved. Google Sheets sync is pending.'),
+                    ],
                     const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.all(14),

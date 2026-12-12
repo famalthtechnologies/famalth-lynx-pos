@@ -5886,6 +5886,94 @@ COMMIT;
         );
       `);
         }
+    },
+    {
+        version: 146,
+        description: 'Create partner claims and consent audit tables',
+        up: async (db) => {
+            await db.transaction(async (transaction) => {
+                await db.query(`
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS kyc_status text NOT NULL DEFAULT 'PENDING';
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS fraud_strikes integer NOT NULL DEFAULT 0 CHECK (fraud_strikes >= 0);
+          CREATE TABLE IF NOT EXISTS master_partner_claims (
+           id uuid PRIMARY KEY,
+           tenant_id uuid NOT NULL REFERENCES master_tenants(id),
+           reseller_id uuid NOT NULL REFERENCES master_resellers(id),
+           requested_by uuid NOT NULL REFERENCES master_staff_users(id),
+           status text NOT NULL DEFAULT 'PENDING_CLIENT' CHECK (status IN ('PENDING_CLIENT','CLIENT_VERIFIED','CLIENT_REJECTED','APPROVED','ADMIN_REJECTED','EXPIRED')),
+           note text,
+           created_at timestamptz NOT NULL DEFAULT now(),
+           verified_at timestamptz,
+           verification_method text,
+           decided_at timestamptz,
+           decided_by uuid REFERENCES master_staff_users(id),
+           CHECK (status NOT IN ('CLIENT_VERIFIED','APPROVED') OR verified_at IS NOT NULL)
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS master_partner_claims_pending_tenant ON master_partner_claims(tenant_id) WHERE status IN ('PENDING_CLIENT','CLIENT_VERIFIED');
+          CREATE INDEX IF NOT EXISTS master_partner_claims_reseller ON master_partner_claims(reseller_id,created_at DESC);
+          CREATE TABLE IF NOT EXISTS master_partner_claim_challenges (
+           claim_id uuid PRIMARY KEY REFERENCES master_partner_claims(id),
+           secret_digest text NOT NULL,
+           expires_at timestamptz NOT NULL,
+           attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+           consumed_at timestamptz
+          );
+          CREATE TABLE IF NOT EXISTS master_partner_claim_events (
+           id bigserial PRIMARY KEY,
+           claim_id uuid NOT NULL REFERENCES master_partner_claims(id),
+           event_type text NOT NULL,
+           actor_type text NOT NULL,
+           actor_id text,
+           created_at timestamptz NOT NULL DEFAULT now()
+          );
+          ALTER TABLE master_partner_claim_events ADD COLUMN IF NOT EXISTS detail text;
+        `, { transaction });
+            });
+        }
+    },
+    {
+        version: 147,
+        description: 'Record license renewal history',
+        up: async (db) => {
+            await db.transaction(async (transaction) => {
+                await db.query(`
+          CREATE TABLE IF NOT EXISTS master_license_renewals (
+            id bigserial PRIMARY KEY,
+            tenant_id uuid NOT NULL REFERENCES master_tenants(id) ON DELETE CASCADE,
+            previous_expiry date NOT NULL,
+            renewed_until date NOT NULL,
+            days_added integer NOT NULL CHECK (days_added > 0),
+            renewed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+            invoice_id uuid REFERENCES master_invoices(id) ON DELETE SET NULL
+          );
+          CREATE INDEX IF NOT EXISTS master_license_renewals_tenant
+            ON master_license_renewals (tenant_id, renewed_at DESC, id DESC);
+          CREATE OR REPLACE FUNCTION record_master_license_renewal() RETURNS trigger AS $$
+          DECLARE
+            renewal_start date := GREATEST(OLD.valid_till, (statement_timestamp() AT TIME ZONE 'UTC')::date);
+          BEGIN
+            IF NEW.valid_till > renewal_start THEN
+              INSERT INTO master_license_renewals (tenant_id, previous_expiry, renewed_until, days_added, invoice_id)
+              VALUES (NEW.tenant_id, OLD.valid_till, NEW.valid_till, NEW.valid_till - renewal_start,
+                      NULLIF(current_setting('famalth.renewal_invoice_id', true), '')::uuid);
+            END IF;
+            RETURN NEW;
+          END;
+          $$ LANGUAGE plpgsql;
+          DROP TRIGGER IF EXISTS record_master_license_renewal ON master_licenses;
+          CREATE TRIGGER record_master_license_renewal
+            AFTER UPDATE OF valid_till ON master_licenses FOR EACH ROW
+            WHEN (NEW.valid_till > OLD.valid_till) EXECUTE FUNCTION record_master_license_renewal();
+        `, { transaction });
+            });
+        }
+    },
+    {
+        version: 148,
+        description: 'Save the registered country for each outlet',
+        up: async (db) => {
+            await db.query('ALTER TABLE outlets ADD COLUMN IF NOT EXISTS country VARCHAR(100)');
+        }
     }
 ];
 exports.default = exports.migrations;

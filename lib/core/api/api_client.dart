@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -107,6 +108,21 @@ class ApiClient {
       headers: await _headers(path, token),
     ).timeout(_resolveTimeout(path, timeout));
     return _handleResponse(response, path: path, silent: silent);
+  }
+
+  static Future<Uint8List> getPdf(String path) async {
+    final response = await http.get(
+      _uri(path),
+      headers: await _headers(path, null),
+    ).timeout(_resolveTimeout(path, null));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _handleResponse(response, path: path);
+      throw Exception('Could not load invoice PDF.');
+    }
+    if (!(response.headers['content-type'] ?? '').startsWith('application/pdf')) {
+      throw Exception('The server did not return an invoice PDF.');
+    }
+    return response.bodyBytes;
   }
 
   // ---------------- POST ----------------

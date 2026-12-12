@@ -1,3 +1,4 @@
+import { normalizeOutletCountry } from '../utils/outletCountry';
 import os from "os";
 import fs from "fs";
 import path from "path";
@@ -98,6 +99,13 @@ export async function initClient(config: any, outlet: any): Promise<any> {
         needsSave = true;
     }
 
+    const country = normalizeOutletCountry(outlet.country);
+    if (country && client.country !== country) {
+        client.country = country;
+        needsSave = true;
+        updateSyncState(client.outlet_code, 'sheet_synced', false);
+    }
+
     if (needsSave) {
         try {
             const dataStr = JSON.stringify(clients, null, 2);
@@ -160,8 +168,9 @@ export async function initClient(config: any, outlet: any): Promise<any> {
     if (!syncState.sheet_synced) {
         try {
             logToFile(`[INIT] Synchronizing ledger for outlet: ${client.outlet_code}`);
-            await upsertClient(client);
-            updateSyncState(client.outlet_code, 'sheet_synced', true);
+            if (await upsertClient(client)) {
+                updateSyncState(client.outlet_code, 'sheet_synced', true);
+            }
         } catch (err: any) {
             logToFile(`[INIT] Ledger synchronization failed: ${err.message}`, true);
         }
