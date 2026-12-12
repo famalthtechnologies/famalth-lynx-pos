@@ -121,8 +121,8 @@ async function verifyLicenseOnline(outletCode) {
             let message = 'License active';
 
             if (daysRemaining <= 0 || activeLic.status === 'EXPIRED') {
-                if (!isCloudEnvironment()) {
-                    // On local offline server, license never expires from online migration
+                if (!isCloudEnvironment() && activeLic.tier_name !== 'REGISTRATION') {
+                    // Legacy Local Server licenses retain their migration behavior.
                     licenseState = 'VALID';
                     daysRemaining = 365;
                     message = 'Offline license active.';
@@ -134,7 +134,7 @@ async function verifyLicenseOnline(outletCode) {
                     } catch (_) {}
                 } else {
                     licenseState = 'EXPIRED';
-                    message = `Software license expired on ${expiryDate.toLocaleDateString()}. Cloud subscription must be activated via Management Console.`;
+                    message = `Software license expired on ${expiryDate.toLocaleDateString()}. Please renew to continue.`;
                 }
             } else if (daysRemaining <= (activeLic.warning_zone_days || 15)) {
                 licenseState = 'WARNING';

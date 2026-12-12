@@ -36,7 +36,7 @@ function logToFile(message: string, isError: boolean = false): void {
 // Use a Set to track running backup jobs per outlet to prevent duplicate executions
 const activeBackupJobs = new Set<string>();
 
-export async function initClient(config: any, outlet: any): Promise<any> {
+export async function initClient(config: any, outlet: any, registrationExpiry?: string | Date): Promise<any> {
     if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -87,7 +87,7 @@ export async function initClient(config: any, outlet: any): Promise<any> {
             db_name: config.db_database,
             created_at: new Date().toISOString(),
             status: "ACTIVE",
-            expiry_date: "",
+            expiry_date: registrationExpiry || "",
             contact_email: outlet.contact_email || "",
             contact_phone: outlet.contact_phone || "",
             tax_id: outlet.tax_id || "",

@@ -36,7 +36,7 @@ function logToFile(message, isError = false) {
 }
 // Use a Set to track running backup jobs per outlet to prevent duplicate executions
 const activeBackupJobs = new Set();
-async function initClient(config, outlet) {
+async function initClient(config, outlet, registrationExpiry) {
     if (!fs_1.default.existsSync(DATA_DIR)) {
         fs_1.default.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -83,7 +83,7 @@ async function initClient(config, outlet) {
             db_name: config.db_database,
             created_at: new Date().toISOString(),
             status: "ACTIVE",
-            expiry_date: "",
+            expiry_date: registrationExpiry || "",
             contact_email: outlet.contact_email || "",
             contact_phone: outlet.contact_phone || "",
             tax_id: outlet.tax_id || "",
@@ -110,7 +110,6 @@ async function initClient(config, outlet) {
             logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
         }
     }
-
     // Fetch synchronization state specific to this outlet
     if (!Object.hasOwn((0, syncTracker_1.getAllSyncStates)(), client.outlet_code)) {
         (0, syncTracker_1.updateSyncState)(client.outlet_code, 'folder_created', false);
