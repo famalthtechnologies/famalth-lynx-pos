@@ -1092,7 +1092,7 @@ class ControlPlaneController {
                 });
             }
             const country = (0, outletCountry_1.normalizeOutletCountry)(countryInput);
-            if (!country) {
+            if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
                 return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
             }
             if (referral_code != null && (typeof referral_code !== 'string' || referral_code.trim().length > 50)) {

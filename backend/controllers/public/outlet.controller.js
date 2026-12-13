@@ -100,7 +100,7 @@ exports.createOutlet = async (req, res) => {
             });
         }
         const country = (0, outletCountry_1.normalizeOutletCountry)(countryInput);
-        if (!country) {
+        if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
             return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
         }
         if (!recovery_pin || recovery_pin.toString().length < 4) {

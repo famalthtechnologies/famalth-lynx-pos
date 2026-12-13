@@ -217,7 +217,7 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
                   _field('Phone', _phone, keyboard: TextInputType.phone),
                   DropdownMenuFormField<String>(
                     enabled: !_busy,
-                    label: const Text('Country'),
+                    label: const Text('Country (optional)'),
                     hintText: 'Select or search for a country',
                     enableFilter: true,
                     requestFocusOnTap: true,
@@ -228,8 +228,6 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
                         DropdownMenuEntry(value: country, label: country),
                     ],
                     onSelected: (value) => _country = value,
-                    validator: (value) =>
-                        value == null ? 'Select a country' : null,
                   ),
                 ],
                 if (_busy) const LinearProgressIndicator(),
@@ -436,7 +434,7 @@ class _PartnerReviewPanelState extends State<PartnerReviewPanel> {
                                   style:
                                       Theme.of(context).textTheme.titleMedium),
                               Text(
-                                  '${_accountType(row['account_type'])} · ${row['country']}'),
+                                  '${_accountType(row['account_type'])}${(row['country'] ?? '').toString().isEmpty ? '' : ' · ${row['country']}'}'),
                               Text(
                                   "${row['full_name']} · ${row['email']} · ${row['phone']}"),
                               Text(

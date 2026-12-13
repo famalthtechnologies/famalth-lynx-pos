@@ -147,12 +147,15 @@ router.post('/applications', publicLimit, handle(async (req, res) => {
   const email = clean(req.body?.email).toLowerCase();
   const phone = clean(req.body?.phone);
   const country = normalizeOutletCountry(countryInput);
-  if (!['INDIVIDUAL', 'ORGANIZATION'].includes(accountType) || !country ||
+  if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
+    throw new OnboardingError(400, 'Enter a valid country.');
+  }
+  if (!['INDIVIDUAL', 'ORGANIZATION'].includes(accountType) ||
       !fullName || fullName.length > 150 || organizationName.length > 255 ||
       (accountType === 'ORGANIZATION' && !organizationName) ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 150 ||
       !/^[+\d(). -]{7,30}$/.test(phone) || phone.replace(/\D/g, '').length < 7) {
-    throw new OnboardingError(400, 'Enter your name, email, phone, country and partner account details.');
+    throw new OnboardingError(400, 'Enter your name, email, phone and partner account details.');
   }
   const id = randomUUID();
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -171,7 +174,7 @@ router.post('/applications', publicLimit, handle(async (req, res) => {
     WHERE master_partner_applications.status = 'PENDING_EMAIL' AND master_partner_applications.otp_expires_at <= now()
     RETURNING id`, {
     id, accountType, fullName, organizationName: accountType === 'ORGANIZATION' ? organizationName : '',
-    email, phone, country, otpHash, taxId,
+    email, phone, country: country ?? '', otpHash, taxId,
   });
   if (!created.length) throw new OnboardingError(409, 'An account or application already exists. Check its status or wait for the current code to expire.');
   let sent = false;

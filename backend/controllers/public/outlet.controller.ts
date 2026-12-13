@@ -132,7 +132,7 @@ exports.createOutlet = async (req, res) => {
 
 
         const country = normalizeOutletCountry(countryInput);
-        if (!country) {
+        if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
             return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
         }
 

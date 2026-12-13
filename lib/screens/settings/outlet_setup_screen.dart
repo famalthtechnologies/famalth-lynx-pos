@@ -47,6 +47,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   String? _selectedCountry;
 
   String get _registrationCountry {
+    if (_countrySearch.text.trim().isEmpty) return '';
     if (_selectedCountry != _otherCountryOption) {
       return outletRegistrationCountries[_selectedCountry] ?? '';
     }
@@ -1474,7 +1475,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         DropdownMenuFormField<String>(
           controller: _countrySearch,
           enabled: !_isLoading,
-          label: const Text('Country *'),
+          label: const Text('Country (optional)'),
           hintText: 'Select or search for a country',
           leadingIcon: const Icon(Icons.public_rounded, size: 20),
           expandedInsets: EdgeInsets.zero,
@@ -1498,6 +1499,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
           },
           onSelected: (value) => setState(() => _selectedCountry = value),
           validator: (value) {
+            if (_countrySearch.text.trim().isEmpty) return null;
             final label = value == _otherCountryOption
                 ? 'Other'
                 : outletRegistrationCountries[value];
