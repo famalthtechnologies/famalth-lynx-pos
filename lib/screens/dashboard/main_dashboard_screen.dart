@@ -66,6 +66,7 @@ import '../inventory/stock_transfer_screen.dart';
 import '../inventory/stock_dispatch_screen.dart';
 import '../inventory/stock_receive_screen.dart';
 import '../reports/transfer_progress_dashboard_screen.dart';
+import '../reports/overall_properties_dashboard_screen.dart';
 import '../inventory/assembly_screen.dart';
 import '../inventory/return_issue_screen.dart';
 import '../inventory/stock_taking_screen.dart';
@@ -187,10 +188,10 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   UserProfile? user;
   // 🔥 SUPPLIER FINANCE DATA
   // KPI
-  int todayIn = 24;
-  int todayOut = 31;
-  int lowStock = 12;
-  double stockValue = 642300;
+  int todayIn = 0;
+  int todayOut = 0;
+  int lowStock = 0;
+  double stockValue = 0;
   double totalRevenue = 0;
   double totalProfit = 0;
   double totalLoss = 0;
@@ -5769,6 +5770,13 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OutletHierarchyLinkingScreen())),
       },
       {
+        'category': 'Dashboard',
+        'icon': Icons.grid_view_rounded,
+        'label': 'Overall Outlets',
+        'keywords': ['overall outlets', 'overall properties', 'multi outlet', 'child outlet dashboard', 'consolidated sales', 'all outlets'],
+        'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen())),
+      },
+      {
         'category': _isHospitalityBusiness ? 'Masters & Departments' : 'Masters',
         'icon': Icons.location_on_outlined,
         'label': _isHospitalityBusiness ? 'Department' : 'Stock Dispatch Location',
@@ -7299,6 +7307,30 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                       );
                     }),
                 ] else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      tileColor: isDark ? const Color(0xFF1E1B4B) : const Color(0xFFF5F3FF),
+                      leading: const Icon(Icons.grid_view_rounded, color: Color(0xFF6D28D9)),
+                      title: const Text(
+                        'Overall Outlets',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF4C1D95)),
+                      ),
+                      subtitle: Text(
+                        'View all outlets & direct login',
+                        style: TextStyle(fontSize: 11, color: textSecondaryColor),
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF6D28D9)),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen()),
+                        );
+                      },
+                    ),
+                  ),
                   // FAVORITES SECTION (Show all starred features directly, no expansion tile)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),

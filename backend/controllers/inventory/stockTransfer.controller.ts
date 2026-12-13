@@ -24,11 +24,72 @@ export const createDispatch = async (req: Request, res: Response) => {
         }
 
         const models = (req as any).propertyDb.models;
+        const db = (req as any).propertyDb;
 
         // Verify destination outlet exists
         const destOutlet = await models.outlets.findByPk(destination_outlet_id, { bypassOutletFilter: true });
         if (!destOutlet) {
             return res.status(404).json({ success: false, message: 'Destination outlet not found' });
+        }
+
+        // Validate stock availability BEFORE creating any transfer header or items
+        const sourceSettings = models.system_settings
+            ? await models.system_settings.findOne({
+                where: { outlet_id: source_outlet_id },
+                bypassOutletFilter: true
+            }).catch(() => null)
+            : null;
+        const allowNegStock = Boolean(sourceSettings?.allow_negative_stock);
+
+        if (!allowNegStock && models.stock_ledger) {
+            const requestedByCode = new Map<string, { qty: number; label: string }>();
+            for (const it of items) {
+                const code = String(it.item_code || '').trim();
+                const q = parseFloat(it.transfer_qty) || 0;
+                const rawName = String(it.item_name || '').trim();
+                const rawBrand = String(it.brand || '').trim();
+                const label = rawName
+                    ? (rawBrand && !rawName.toLowerCase().includes(`(${rawBrand.toLowerCase()})`) ? `${rawName} (${rawBrand})` : rawName)
+                    : code;
+                if (code) {
+                    const prev = requestedByCode.get(code);
+                    requestedByCode.set(code, { qty: (prev?.qty || 0) + q, label: prev?.label || label });
+                }
+            }
+            for (const [code, info] of requestedByCode.entries()) {
+                const reqQty = info.qty;
+                let displayLabel = info.label;
+                const lastLedger = await models.stock_ledger.findOne({
+                    where: { outlet_id: source_outlet_id, item_code: code },
+                    order: [['id', 'DESC']],
+                    bypassOutletFilter: true
+                });
+                let avail = lastLedger && lastLedger.balance !== null ? parseFloat(lastLedger.balance || 0) : NaN;
+                if (models.item_master) {
+                    const im = await models.item_master.findOne({
+                        where: { outlet_id: source_outlet_id, item_code: code },
+                        attributes: ['opening_balance', 'item_name', 'brand'],
+                        bypassOutletFilter: true
+                    });
+                    if (im) {
+                        const imName = String(im.item_name || '').trim();
+                        const imBrand = String(im.brand || '').trim();
+                        if (imName) {
+                            displayLabel = imBrand ? `${imName} (${imBrand})` : imName;
+                        }
+                        if (isNaN(avail)) {
+                            avail = im.opening_balance ? parseFloat(im.opening_balance) : 0;
+                        }
+                    }
+                }
+                if (isNaN(avail)) avail = 0;
+                if (avail - reqQty < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Insufficient stock for ${displayLabel} (${code}). Available: ${avail}, Requested: ${reqQty}. Negative stock is disabled.`
+                    });
+                }
+            }
         }
 
         // Generate unique transfer number ST-YYYYMMDD-XXXX
@@ -46,98 +107,66 @@ export const createDispatch = async (req: Request, res: Response) => {
             totalAmount += (qty * cost);
         });
 
-        // Create Header
-        const header = await models.stock_transfer_headers.create({
-            transfer_no,
-            source_outlet_id,
-            destination_outlet_id,
-            status: 'DISPATCHED',
-            dispatch_date: new Date(),
-            total_qty: totalQty,
-            total_amount: totalAmount,
-            dispatched_by_user_id: (req as any).user?.id || null,
-            notes: notes || ''
-        }, { bypassOutletFilter: true });
+        const t = await db.transaction();
+        let header: any;
+        try {
+            // Create Header inside transaction
+            header = await models.stock_transfer_headers.create({
+                transfer_no,
+                source_outlet_id,
+                destination_outlet_id,
+                status: 'DISPATCHED',
+                dispatch_date: new Date(),
+                total_qty: totalQty,
+                total_amount: totalAmount,
+                dispatched_by_user_id: (req as any).user?.id || null,
+                notes: notes || ''
+            }, { transaction: t, bypassOutletFilter: true });
 
-        // Validate stock availability when allow_negative_stock is disabled
-        const sourceSettings = models.system_settings
-            ? await models.system_settings.findOne({
-                where: { outlet_id: source_outlet_id },
-                bypassOutletFilter: true
-            }).catch(() => null)
-            : null;
-        const allowNegStock = Boolean(sourceSettings?.allow_negative_stock);
+            // Create Items & Debit Stock Ledger for Source Outlet inside transaction
+            for (const item of items) {
+                const qty = parseFloat(item.transfer_qty) || 0;
+                const cost = parseFloat(item.unit_cost) || 0;
 
-        if (!allowNegStock && models.stock_ledger) {
-            const requestedByCode = new Map<string, number>();
-            for (const it of items) {
-                const code = String(it.item_code || '').trim();
-                const q = parseFloat(it.transfer_qty) || 0;
-                if (code) requestedByCode.set(code, (requestedByCode.get(code) || 0) + q);
-            }
-            for (const [code, reqQty] of requestedByCode.entries()) {
-                const lastLedger = await models.stock_ledger.findOne({
-                    where: { outlet_id: source_outlet_id, item_code: code },
-                    order: [['id', 'DESC']],
-                    bypassOutletFilter: true
-                });
-                let avail = lastLedger && lastLedger.balance !== null ? parseFloat(lastLedger.balance || 0) : NaN;
-                if (isNaN(avail) && models.item_master) {
-                    const im = await models.item_master.findOne({
-                        where: { outlet_id: source_outlet_id, item_code: code },
-                        attributes: ['opening_balance'],
+                await models.stock_transfer_items.create({
+                    transfer_id: header.id,
+                    item_id: item.item_id || null,
+                    item_code: item.item_code,
+                    item_name: item.item_name || item.item_code,
+                    transfer_qty: qty,
+                    unit_cost: cost,
+                    total_cost: qty * cost
+                }, { transaction: t, bypassOutletFilter: true });
+
+                // Record Debit in stock_ledger for Source Outlet
+                if (models.stock_ledger) {
+                    const lastLedger = await models.stock_ledger.findOne({
+                        where: { outlet_id: source_outlet_id, item_code: item.item_code },
+                        order: [['id', 'DESC']],
+                        transaction: t,
                         bypassOutletFilter: true
                     });
-                    avail = im?.opening_balance ? parseFloat(im.opening_balance) : 0;
-                }
-                if (isNaN(avail)) avail = 0;
-                if (avail - reqQty < 0) {
-                    return res.status(400).json({
-                        success: false,
-                        message: `Insufficient stock for item ${code}. Available: ${avail}, Requested: ${reqQty}. Negative stock is disabled.`
-                    });
+
+                    const currentBal = lastLedger ? parseFloat(lastLedger.balance || 0) : 0;
+                    const newBal = currentBal - qty;
+
+                    await models.stock_ledger.create({
+                        outlet_id: source_outlet_id,
+                        item_code: item.item_code,
+                        txn_date: new Date().toISOString().split('T')[0],
+                        txn_type: 'TRANSFER_DISPATCH_OUT',
+                        ref_no: transfer_no,
+                        qty_in: 0,
+                        qty_out: qty,
+                        balance: newBal
+                    }, { transaction: t, bypassOutletFilter: true });
                 }
             }
-        }
 
-        // Create Items & Debit Stock Ledger for Source Outlet
-        for (const item of items) {
-            const qty = parseFloat(item.transfer_qty) || 0;
-            const cost = parseFloat(item.unit_cost) || 0;
-
-            await models.stock_transfer_items.create({
-                transfer_id: header.id,
-                item_id: item.item_id || null,
-                item_code: item.item_code,
-                item_name: item.item_name || item.item_code,
-                transfer_qty: qty,
-                unit_cost: cost,
-                total_cost: qty * cost
-            }, { bypassOutletFilter: true });
-
-            // Record Debit in stock_ledger for Source Outlet (100 transferred = 100 debited)
-            if (models.stock_ledger) {
-                // Get current stock balance for item at source outlet
-                const lastLedger = await models.stock_ledger.findOne({
-                    where: { outlet_id: source_outlet_id, item_code: item.item_code },
-                    order: [['id', 'DESC']],
-                    bypassOutletFilter: true
-                });
-
-                const currentBal = lastLedger ? parseFloat(lastLedger.balance || 0) : 0;
-                const newBal = currentBal - qty;
-
-                await models.stock_ledger.create({
-                    outlet_id: source_outlet_id,
-                    item_code: item.item_code,
-                    txn_date: new Date().toISOString().split('T')[0],
-                    txn_type: 'TRANSFER_DISPATCH_OUT',
-                    ref_no: transfer_no,
-                    qty_in: 0,
-                    qty_out: qty,
-                    balance: newBal
-                }, { bypassOutletFilter: true });
-            }
+            await t.commit();
+        } catch (txErr) {
+            await t.rollback();
+            throw txErr;
         }
 
         return res.json({
@@ -866,10 +895,193 @@ export const verifyLinkOtp = async (req: Request, res: Response) => {
     }
 };
 
+export const getOverallPropertiesDashboard = async (req: Request, res: Response) => {
+    try {
+        const models = (req as any).propertyDb.models;
+        const db = (req as any).propertyDb;
+        const currentOutletId = Number((req as any).outlet?.id || (req as any).user?.outlet_id || 1);
+        const period = String(req.query.period || 'today').trim().toLowerCase();
+
+        const now = new Date();
+        const start = new Date(now);
+        const end = new Date(now);
+        if (period === 'yesterday') {
+            start.setDate(start.getDate() - 1);
+            start.setHours(0, 0, 0, 0);
+            end.setDate(end.getDate() - 1);
+            end.setHours(23, 59, 59, 999);
+        } else if (period === 'week') {
+            start.setDate(start.getDate() - 6);
+            start.setHours(0, 0, 0, 0);
+            end.setHours(23, 59, 59, 999);
+        } else if (period === 'month') {
+            start.setDate(1);
+            start.setHours(0, 0, 0, 0);
+            end.setHours(23, 59, 59, 999);
+        } else {
+            start.setHours(0, 0, 0, 0);
+            end.setHours(23, 59, 59, 999);
+        }
+
+        const allOutlets = await models.outlets.findAll({
+            where: { is_active: true },
+            order: [['id', 'ASC']],
+            bypassOutletFilter: true
+        });
+
+        const currentOutlet = allOutlets.find((o: any) => Number(o.id) === currentOutletId);
+        const masterId = currentOutlet?.parent_outlet_id ? Number(currentOutlet.parent_outlet_id) : currentOutletId;
+
+        const linkedOutlets = allOutlets.filter((o: any) => {
+            const oid = Number(o.id);
+            return oid === masterId || Number(o.parent_outlet_id) === masterId || oid === currentOutletId;
+        });
+
+        const seenIds = new Set<number>();
+        const uniqueOutlets = linkedOutlets.filter((o: any) => {
+            const oid = Number(o.id);
+            if (!oid || seenIds.has(oid)) return false;
+            seenIds.add(oid);
+            return true;
+        });
+
+        const outletIds = uniqueOutlets.map((o: any) => Number(o.id));
+        const salesByOutlet = new Map<number, { pos_sale: number; online_sale: number; total_sale: number; bill_count: number; client_count: number; item_count: number }>();
+        for (const oid of outletIds) {
+            salesByOutlet.set(oid, { pos_sale: 0, online_sale: 0, total_sale: 0, bill_count: 0, client_count: 0, item_count: 0 });
+        }
+
+        if (outletIds.length > 0 && models.sales_headers) {
+            const [rows] = await db.query(
+                `SELECT 
+                    outlet_id,
+                    COALESCE(order_type, '') AS order_type,
+                    COALESCE(sale_source, '') AS sale_source,
+                    COALESCE(net_amount, 0) AS net_amount
+                 FROM sales_headers
+                 WHERE outlet_id IN (:outletIds)
+                   AND sale_date >= :startDate
+                   AND sale_date <= :endDate`,
+                {
+                    replacements: {
+                        outletIds,
+                        startDate: start.toISOString(),
+                        endDate: end.toISOString()
+                    }
+                }
+            );
+
+            if (Array.isArray(rows)) {
+                for (const row of rows) {
+                    const oid = Number(row.outlet_id);
+                    const bucket = salesByOutlet.get(oid);
+                    if (!bucket) continue;
+                    const amt = parseFloat(row.net_amount || 0) || 0;
+                    const oType = String(row.order_type || '').toUpperCase();
+                    const sSource = String(row.sale_source || '').toUpperCase();
+                    const isOnline = sSource === 'APP' || sSource.includes('ONLINE') || sSource.includes('WEB') || sSource.includes('AMAZON') || sSource.includes('FLIPKART') || oType.includes('DELIVERY') || oType.includes('ONLINE');
+                    if (isOnline) {
+                        bucket.online_sale += amt;
+                    } else {
+                        bucket.pos_sale += amt;
+                    }
+                    bucket.total_sale += amt;
+                    bucket.bill_count += 1;
+                }
+            }
+        }
+
+        if (outletIds.length > 0 && models.customers) {
+            const [custRows] = await db.query(
+                `SELECT outlet_id, COUNT(*)::int AS cnt FROM customers WHERE outlet_id IN (:outletIds) GROUP BY outlet_id`,
+                { replacements: { outletIds } }
+            ).catch(() => [[]]);
+            if (Array.isArray(custRows)) {
+                for (const r of custRows) {
+                    const b = salesByOutlet.get(Number(r.outlet_id));
+                    if (b) b.client_count = Number(r.cnt || 0);
+                }
+            }
+        }
+
+        if (outletIds.length > 0 && models.item_master) {
+            const [itemRows] = await db.query(
+                `SELECT outlet_id, COUNT(*)::int AS cnt FROM item_master WHERE outlet_id IN (:outletIds) AND is_active = true GROUP BY outlet_id`,
+                { replacements: { outletIds } }
+            ).catch(() => [[]]);
+            if (Array.isArray(itemRows)) {
+                for (const r of itemRows) {
+                    const b = salesByOutlet.get(Number(r.outlet_id));
+                    if (b) b.item_count = Number(r.cnt || 0);
+                }
+            }
+        }
+
+        let totalPos = 0;
+        let totalOnline = 0;
+        let totalAll = 0;
+        let totalBills = 0;
+        let totalClients = 0;
+
+        for (const stats of salesByOutlet.values()) {
+            totalPos += stats.pos_sale;
+            totalOnline += stats.online_sale;
+            totalAll += stats.total_sale;
+            totalBills += stats.bill_count;
+            totalClients += stats.client_count;
+        }
+
+        const outletCards = uniqueOutlets.map((o: any) => {
+            const oid = Number(o.id);
+            const stats = salesByOutlet.get(oid) || { pos_sale: 0, online_sale: 0, total_sale: 0, bill_count: 0, client_count: 0, item_count: 0 };
+            const isLinkedGroup = uniqueOutlets.length > 1;
+            const isMaster = oid === masterId && uniqueOutlets.some((c: any) => Number(c.parent_outlet_id) === oid);
+            const roleLabel = !isLinkedGroup
+                ? 'OUTLET'
+                : (isMaster || o.is_master ? 'MASTER' : 'CHILD');
+            return {
+                outlet_id: oid,
+                outlet_code: o.outlet_code || `OUTLET_${oid}`,
+                outlet_name: o.outlet_name || `Outlet #${oid}`,
+                role: roleLabel,
+                is_current: oid === currentOutletId,
+                business_module: o.business_module || o.outlet_type || 'RETAIL',
+                pos_sale: Number(stats.pos_sale.toFixed(2)),
+                online_sale: Number(stats.online_sale.toFixed(2)),
+                total_sale: Number(stats.total_sale.toFixed(2)),
+                bill_count: stats.bill_count,
+                client_count: stats.client_count,
+                item_count: stats.item_count,
+                share_percent: totalAll > 0 ? Number(((stats.total_sale / totalAll) * 100).toFixed(1)) : 0
+            };
+        });
+
+        return res.json({
+            success: true,
+            data: {
+                period,
+                summary: {
+                    pos_sale: Number(totalPos.toFixed(2)),
+                    online_sale: Number(totalOnline.toFixed(2)),
+                    total_sale: Number(totalAll.toFixed(2)),
+                    bill_count: totalBills,
+                    client_count: totalClients,
+                    outlet_count: outletCards.length
+                },
+                outlets: outletCards
+            }
+        });
+    } catch (error: any) {
+        console.error('Error getting overall properties dashboard:', error);
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
 const stockTransferController = {
     createDispatch,
     receiveTransfer,
     getOverallProgress,
+    getOverallPropertiesDashboard,
     getIndividualOutletProgress,
     listTransfers,
     getTransferDetails,

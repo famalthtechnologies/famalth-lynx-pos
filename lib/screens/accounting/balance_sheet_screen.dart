@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../controllers/accounting/financial_reports_controller.dart';
 import '../../core/currency/currency_service.dart';
+import '../../core/utils/country_tax_helper.dart';
 
 class BalanceSheetScreen extends StatefulWidget {
   final String? outletId;
@@ -44,17 +45,17 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
             Text('Corporate Balance Sheet Architecture', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ],
         ),
-        content: const SingleChildScrollView(
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              const Text(
                 'The Balance Sheet follows standard corporate dual-entry accounting:\n'
                 'Total Assets = Shareholders\' Equity + Non-Current Liabilities + Current Liabilities',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
               ),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Text(
                 '🏛️ ASSETS (Application of Funds):\n'
                 '• Non-Current Assets: Fixed assets (machinery, store fixtures, vehicles) recorded at Gross Block less Accumulated Depreciation (wear & tear) to yield Net Block, plus long-term investments.\n'
@@ -62,7 +63,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 '💼 LIABILITIES & EQUITY (Source of Funds):\n'
                 '• Shareholders\' Equity: Owner\'s capital + Retained earnings (including current year Net Profit / PAT from P&L).\n'
                 '• Non-Current Liabilities: Long-term bank borrowings and term loans.\n'
-                '• Current Liabilities: Trade creditors/payables, customer advances, and Output GST/tax liabilities.',
+                '• Current Liabilities: Trade creditors/payables, customer advances, and Output ${CountryTaxHelper.taxName()} liabilities.',
                 style: TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.45),
               ),
             ],
@@ -899,7 +900,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 // 3. Current Liabilities Header
                 _sectionHeaderBadge(
                   title: '3. CURRENT LIABILITIES',
-                  subtitle: 'Trade Payables, Vendor Dues, Customer Advances & Statutory GST',
+                  subtitle: 'Trade Payables, Vendor Dues, Customer Advances & Statutory ${CountryTaxHelper.taxName()}',
                   color: const Color(0xFFDC2626),
                   icon: Icons.receipt_rounded,
                 ),

@@ -115,54 +115,8 @@ class MarketplaceController extends ChangeNotifier {
       debugPrint('Marketplace API fetch note: $e');
     }
 
-    // 2. Load other registered platform outlets from community merchants
-    try {
-      final res = await ApiClient.get('/api/community/merchants');
-      if (res['success'] == true && res['data'] is List) {
-        for (final m in (res['data'] as List)) {
-          final id = (m['id'] ?? m['outlet_code'] ?? '').toString();
-          final code = (m['outlet_code'] ?? id).toString();
-          final name = (m['business_name'] ?? m['property_name'] ?? '').toString().trim();
-          final gst = (m['gstin'] ?? m['gst_no'] ?? '').toString().trim();
-
-          if (name.isEmpty) continue;
-          if (isSelf(id, code, name, gst)) continue;
-
-          if (!publicVendors.any((v) =>
-              v.vendorCode.toLowerCase() == code.toLowerCase() ||
-              (gst.isNotEmpty && v.gstin.toLowerCase() == gst.toLowerCase()) ||
-              v.businessName.toLowerCase() == name.toLowerCase())) {
-            publicVendors.add(
-              MarketplaceVendor(
-                id: id,
-                vendorCode: code,
-                businessName: name,
-                tradeName: (m['trade_name'] ?? name).toString(),
-                address: (m['address'] ?? 'Wholesale Merchant Outlet').toString(),
-                city: (m['city'] ?? 'Global').toString(),
-                state: (m['state'] ?? '').toString(),
-                phone: (m['phone'] ?? '').toString(),
-                email: (m['email'] ?? '').toString(),
-                gstin: gst,
-                isVerified: gst.isNotEmpty,
-                isB2BSupplier: true,
-                isB2CRetailer: false,
-                minOrderAmount: 1000.0,
-                deliveryEstimate: 'Same Day / Global Dispatch',
-                categories: const ['Wholesale Supply', 'Distributor', 'All Products'],
-                isOpen: true,
-                rating: 4.9,
-                totalReviews: 120,
-              ),
-            );
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error loading community merchants into marketplace: $e');
-    }
-
-    // (Note: supplier_master is strictly NOT queried, as suppliers in supplier master are not registered system distributors)
+    // (Note: supplier_master and un-onboarded community merchants are NOT queried,
+    //  so only outlets explicitly onboarded as public B2B distributors are shown.)
 
     // Update dynamically available global cities
     final Set<String> citySet = {

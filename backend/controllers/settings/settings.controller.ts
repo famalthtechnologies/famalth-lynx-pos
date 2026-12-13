@@ -586,7 +586,18 @@ exports.getOnboardingStatus = async (req: any, res: any) => {
         ] = await Promise.all([
             db.models.property_info ? db.models.property_info.findOne({
                 where: { outlet_id: outletId },
-                attributes: ['property_name', 'business_type']
+                attributes: [
+                    'property_name',
+                    'business_type',
+                    'legal_name',
+                    'address',
+                    'city',
+                    'state',
+                    'pin_code',
+                    'contact_person',
+                    'mobile',
+                    'email'
+                ]
             }).catch(() => null) : null,
             db.models.system_settings ? db.models.system_settings.findOne({
                 where: { outlet_id: outletId },
@@ -602,9 +613,18 @@ exports.getOnboardingStatus = async (req: any, res: any) => {
             db.models.outlets ? db.models.outlets.findByPk(outletId).catch(() => null) : null
         ]);
 
+        const hasVal = (v: any) => !!(v && v.toString().trim().length > 0);
         const propConfigured = !!(
-            (propInfo?.property_name && propInfo.property_name.toString().trim().length > 0) ||
-            (outletObj?.outlet_name && outletObj.outlet_name.toString().trim().length > 0)
+            propInfo &&
+            hasVal(propInfo.property_name) &&
+            hasVal(propInfo.legal_name) &&
+            hasVal(propInfo.address) &&
+            hasVal(propInfo.city) &&
+            hasVal(propInfo.state) &&
+            hasVal(propInfo.pin_code) &&
+            hasVal(propInfo.contact_person) &&
+            hasVal(propInfo.mobile) &&
+            hasVal(propInfo.email)
         );
         const settingsConfigured = !!(systemSettings && (systemSettings.base_currency_symbol || systemSettings.billing_country));
         const taxGroupConfigured = (taxGroupsCount > 0);

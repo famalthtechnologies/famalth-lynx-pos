@@ -608,7 +608,28 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Payment & Settlement Management', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Row(
+              children: [
+                const Text('Payment & Settlement Management', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'BETA',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             Row(
               children: [
                 Icon(
@@ -873,11 +894,64 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
     );
   }
 
+  Widget _buildUpcomingGatewayBanner() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.upcoming_rounded, color: Color(0xFFD97706), size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Upcoming Payment Gateway Integration',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF92400E)),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD97706),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'BETA',
+                        style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.6),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Live third-party payment gateway integrations are currently in BETA and coming soon. You can continue adding and managing POS payment methods under the "Payment Methods & Settlement" tab.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF78350F)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildIndiaTab() {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          _buildUpcomingGatewayBanner(),
           // 1. UPI Dynamic QR
           _buildCard(
             title: '1. Dynamic UPI QR (PhonePe / Google Pay / Paytm / BHIM)',
@@ -1087,6 +1161,7 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          _buildUpcomingGatewayBanner(),
           // 1. Stripe Terminal
           _buildCard(
             title: '1. Stripe Terminal & Readers (USA, Canada, Americas)',
@@ -1198,6 +1273,7 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          _buildUpcomingGatewayBanner(),
           _buildCard(
             title: 'PayPal & European Digital Gateways (EU / UK / Global)',
             subtitle: 'Accept EUR, GBP, and multi-currency PayPal checkout and digital wallets',
@@ -1253,6 +1329,7 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          _buildUpcomingGatewayBanner(),
           _buildCard(
             title: 'Safaricom M-Pesa Daraja 2.0 (Kenya & East Africa)',
             subtitle: 'STK Push (Lipa Na M-Pesa Online), Till Numbers (Buy Goods), and Paybill with instant customer mobile PIN prompt',

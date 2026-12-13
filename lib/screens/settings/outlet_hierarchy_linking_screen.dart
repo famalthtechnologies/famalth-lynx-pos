@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../inventory/stock_dispatch_screen.dart';
 import '../reports/transfer_progress_dashboard_screen.dart';
+import '../reports/overall_properties_dashboard_screen.dart';
 
 class OutletHierarchyLinkingScreen extends StatefulWidget {
   const OutletHierarchyLinkingScreen({super.key});
@@ -483,6 +484,19 @@ class _OutletHierarchyLinkingScreenState extends State<OutletHierarchyLinkingScr
                                     ),
                                     icon: const Icon(Icons.analytics_outlined, size: 18),
                                     label: const Text('Transfer Progress Dashboard', style: TextStyle(fontWeight: FontWeight.w600)),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF6D28D9),
+                                      side: const BorderSide(color: Color(0xFFDDD6FE)),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen()),
+                                    ),
+                                    icon: const Icon(Icons.grid_view_rounded, size: 18),
+                                    label: const Text('Overall Outlets Dashboard', style: TextStyle(fontWeight: FontWeight.w600)),
                                   ),
                                 ],
                               ),

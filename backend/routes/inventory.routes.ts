@@ -199,6 +199,8 @@ router.post('/stock-transfers/toggle-contact-sharing', stockTransferCtrl.toggleC
 router.post('/stock-transfers/dispatch', stockTransferCtrl.createDispatch);
 router.post('/stock-transfers/:id/receive', stockTransferCtrl.receiveTransfer);
 router.get('/stock-transfers/overall-progress', stockTransferCtrl.getOverallProgress);
+router.get('/stock-transfers/overall-properties', stockTransferCtrl.getOverallPropertiesDashboard);
+router.get('/stock-transfers/overall-outlets', stockTransferCtrl.getOverallPropertiesDashboard);
 router.get('/stock-transfers/outlet-progress', stockTransferCtrl.getIndividualOutletProgress);
 router.get('/stock-transfers/outlet-progress/:outlet_id', stockTransferCtrl.getIndividualOutletProgress);
 router.get('/stock-transfers', stockTransferCtrl.listTransfers);

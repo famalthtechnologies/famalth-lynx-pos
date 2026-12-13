@@ -68,14 +68,17 @@ class _StockDispatchScreenState extends State<StockDispatchScreen> {
     }
 
     setState(() {
-      final nameWithBrand = _currentItem!.brand.trim().isNotEmpty
-          ? '${_currentItem!.itemName} (${_currentItem!.brand.trim()})'
-          : _currentItem!.itemName;
+      final brand = _currentItem!.brand.trim();
+      final itemName = _currentItem!.itemName.trim();
+      final nameWithBrand = (brand.isNotEmpty && !itemName.toLowerCase().contains('(${brand.toLowerCase()})'))
+          ? '$itemName ($brand)'
+          : itemName;
 
       _selectedItems.add({
         'item_id': _currentItem!.id,
         'item_code': _currentItem!.itemCode,
         'item_name': nameWithBrand,
+        'brand': brand,
         'transfer_qty': qty,
         'unit_cost': _currentItem!.rate,
       });
@@ -308,11 +311,16 @@ class _StockDispatchScreenState extends State<StockDispatchScreen> {
                                     itemCount: _selectedItems.length,
                                     itemBuilder: (context, index) {
                                       final item = _selectedItems[index];
+                                      final brand = (item['brand'] ?? '').toString().trim();
+                                      final itemName = (item['item_name'] ?? '').toString().trim();
+                                      final displayName = (brand.isNotEmpty && !itemName.toLowerCase().contains('(${brand.toLowerCase()})'))
+                                          ? '$itemName ($brand)'
+                                          : itemName;
                                       return ListTile(
                                         tileColor: const Color(0xFFF8FAFC),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                         leading: const Icon(Icons.inventory),
-                                        title: Text('${item['item_name']} (${item['item_code']})'),
+                                        title: Text('$displayName (${item['item_code']})'),
                                         subtitle: Text('Transfer Qty: ${item['transfer_qty']} | Unit Rate: ${CurrencyService.format(double.tryParse(item['unit_cost']?.toString() ?? '0') ?? 0)}'),
                                         trailing: IconButton(
                                           icon: const Icon(Icons.delete, color: Colors.red),

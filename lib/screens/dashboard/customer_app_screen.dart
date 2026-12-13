@@ -1466,8 +1466,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
     }
 
     final bool isB2bOrPosUser = widget.isB2BMode ||
-        widget.buyerPropertyInfo != null ||
-        _currentUser != null;
+        widget.buyerPropertyInfo != null;
     if (_loggedInCustomer == null && !isB2bOrPosUser) {
       final shouldLogin = await showDialog<bool>(
         context: context,
@@ -4677,8 +4676,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
 
   Widget _buildCartAndCheckoutSection(ThemeData theme, bool isMobile) {
     final bool isB2bOrPosUser = widget.isB2BMode ||
-        widget.buyerPropertyInfo != null ||
-        _currentUser != null;
+        widget.buyerPropertyInfo != null;
     return Container(
       decoration: BoxDecoration(
         border: isMobile
@@ -5210,8 +5208,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
 
   Widget _buildHistoryView(ThemeData theme) {
     final bool isB2bOrPosUser = widget.isB2BMode ||
-        widget.buyerPropertyInfo != null ||
-        _currentUser != null;
+        widget.buyerPropertyInfo != null;
 
     if (_loggedInCustomer == null && !isB2bOrPosUser) {
       return _buildCustomerAuthView(theme);
@@ -7728,8 +7725,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
     // ── LOGIN GATE ──────────────────────────────────────────────
     // Only block external anonymous public retail consumers; POS & B2B buyers bypass seamlessly
     final bool isB2bOrPosUser = widget.isB2BMode ||
-        widget.buyerPropertyInfo != null ||
-        _currentUser != null;
+        widget.buyerPropertyInfo != null;
 
     if (_loggedInCustomer == null &&
         !isB2bOrPosUser &&

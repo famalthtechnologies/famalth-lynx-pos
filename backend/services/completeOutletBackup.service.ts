@@ -44,6 +44,8 @@ async function loadTables(db: any, transaction: any): Promise<Map<string, Table>
         ['milk_subscription_items', 'subscription_id', 'milk_subscriptions'],
         ['hr_pay_structure_components', 'pay_structure_id', 'hr_pay_structures'],
         ['hr_loan_transactions', 'loan_id', 'hr_loans'], ['hr_payroll_details', 'payroll_run_id', 'hr_payroll_runs'],
+        ['stock_transfer_items', 'transfer_id', 'stock_transfer_headers'],
+        ['damage_items', 'damage_id', 'damage_headers'],
     ];
     for (const [child, column, parent] of legacyLinks) {
         const table = tables.get(child);

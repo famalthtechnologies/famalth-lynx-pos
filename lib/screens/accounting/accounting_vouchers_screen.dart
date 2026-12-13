@@ -1036,7 +1036,7 @@ class _AccountingVouchersScreenState extends State<AccountingVouchersScreen> {
               await _printVoucherSlip(voucher);
             },
             icon: const Icon(Icons.print, color: Colors.white, size: 16),
-            label: const Text('Print POS Slip', style: TextStyle(color: Colors.white)),
+            label: const Text('Print Slip', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),

@@ -1171,33 +1171,70 @@ export class TenantBackupService {
       targetDirectory = tenantPaths.backupsDir;
       filename = `outlet_backup_${outletCode}_${timestamp}.fambak`;
 
-      const outletScopedTables = [
-        'item_master', 'batches', 'stock_locations', 'stock_ledger', 'item_modifiers', 'item_boms',
-        'customers', 'customer_advances', 'customer_repayments', 'sales_headers', 'restaurant_tables',
-        'table_reservations', 'kot_headers', 'purchase_orders', 'goods_receipts', 'supplier_master',
-        'supplier_bills', 'supplier_payments', 'clinic_appointments',
-        // Complete HR Master & Scoped Tables (including Offices)
-        'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
-        'hr_pay_structures', 'hr_employees', 'hr_biometric_devices', 'hr_attendance_punches',
-        'hr_leave_applications', 'hr_leave_balances', 'hr_salary_revisions', 'hr_arrears',
-        'hr_loans', 'hr_sales_commissions', 'hr_cashier_handovers', 'hr_payroll_runs',
-        'expenses', 'accounting_vouchers', 'bank_accounts', 'cash_ledger',
-        'milk_subscriptions', 'milk_subscription_consumptions', 'user_notes', 'numbering_settings'
-      ];
+      // Dynamically discover ALL outlet-scoped tables in public schema (not just a hardcoded list)
+      let outletScopedTables: string[] = [];
+      try {
+        const scopedRows: any[] = await activeDb.query(
+          `SELECT DISTINCT table_name
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND column_name IN ('outlet_id', 'outlet_code')
+             AND table_name NOT IN ('outlets', 'cloud_backup_snapshots', 'schema_version')
+           ORDER BY table_name;`,
+          { type: QueryTypes.SELECT }
+        );
+        outletScopedTables = scopedRows
+          .map((r: any) => r.table_name || r.TABLE_NAME)
+          .filter(Boolean);
+      } catch (_) {
+        outletScopedTables = [];
+      }
 
-      const hrSharedMasterSet = new Set([
-        'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types',
-        'hr_salary_components', 'hr_pay_structures'
-      ]);
+      if (outletScopedTables.length === 0) {
+        outletScopedTables = [
+          'property_info', 'system_settings', 'app_branding', 'tax_groups', 'payment_methods', 'sale_sources',
+          'item_master', 'batches', 'stock_locations', 'stock_ledger', 'item_modifiers', 'item_boms',
+          'customers', 'customer_advances', 'customer_repayments', 'sales_headers', 'restaurant_tables',
+          'table_reservations', 'kot_headers', 'purchase_orders', 'goods_receipts', 'supplier_master',
+          'supplier_bills', 'supplier_payments', 'clinic_appointments', 'stock_transfer_headers',
+          'hr_offices', 'hr_departments', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
+          'hr_pay_structures', 'hr_employees', 'hr_biometric_devices', 'hr_attendance_punches',
+          'hr_leave_applications', 'hr_leave_balances', 'hr_salary_revisions', 'hr_arrears',
+          'hr_loans', 'hr_sales_commissions', 'hr_cashier_handovers', 'hr_payroll_runs',
+          'expenses', 'accounting_vouchers', 'bank_accounts', 'cash_ledger',
+          'milk_subscriptions', 'milk_subscription_consumptions', 'user_notes', 'numbering_settings'
+        ];
+      }
+
+      const colLookupRows: any[] = await activeDb.query(
+        `SELECT table_name, column_name
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND column_name IN ('outlet_id', 'outlet_code');`,
+        { type: QueryTypes.SELECT }
+      ).catch(() => []);
+      const tableColsMap = new Map<string, Set<string>>();
+      for (const r of colLookupRows) {
+        const tn = r.table_name || r.TABLE_NAME;
+        const cn = r.column_name || r.COLUMN_NAME;
+        if (!tn || !cn) continue;
+        if (!tableColsMap.has(tn)) tableColsMap.set(tn, new Set());
+        tableColsMap.get(tn)!.add(cn);
+      }
 
       for (const tbl of outletScopedTables) {
         try {
-          const sql = hrSharedMasterSet.has(tbl)
-            ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR outlet_id = 1 OR outlet_id IS NULL;`
-            : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`;
+          const cols = tableColsMap.get(tbl);
+          const hasId = !cols || cols.has('outlet_id');
+          const hasCode = Boolean(cols && cols.has('outlet_code'));
+          const sql = hasId && hasCode
+            ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR (outlet_id IS NULL AND UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode));`
+            : (hasCode
+              ? `SELECT * FROM "${tbl}" WHERE UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode);`
+              : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`);
           const rows: any[] = await activeDb.query(
             sql,
-            { replacements: { targetOutletId: outletId }, type: QueryTypes.SELECT }
+            { replacements: { targetOutletId: outletId, targetOutletCode: outletCode }, type: QueryTypes.SELECT }
           ).catch(() => []);
           const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
           backupData[tbl] = rowList;
@@ -1218,6 +1255,8 @@ export class TenantBackupService {
         { name: 'hr_pay_structure_components', fk: 'pay_structure_id', parentTable: 'hr_pay_structures' },
         { name: 'hr_loan_transactions', fk: 'loan_id', parentTable: 'hr_loans' },
         { name: 'hr_payroll_details', fk: 'payroll_run_id', parentTable: 'hr_payroll_runs' },
+        { name: 'damage_items', fk: 'damage_id', parentTable: 'damage_headers' },
+        { name: 'tax_group_components', fk: 'tax_group_id', parentTable: 'tax_groups' },
       ];
 
       for (const child of childTables) {
@@ -1576,7 +1615,7 @@ export class TenantBackupService {
 
     const masterEntityTables = new Set<string>([
       'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
-      'system_settings', 'app_branding', 'paymentMethod', 'saleSource', 'numbering_settings',
+      'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
       'stock_locations', 'item_master', 'item_modifiers', 'item_boms', 'product_templates', 'item_attributes',
       'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors', 'kitchen_stations', 'kot_printers', 'table_reservations',
       'taxes_master', 'tax_profiles', 'document_sequences', 'bill_value_promos', 'sales_schemes',
@@ -1590,7 +1629,7 @@ export class TenantBackupService {
       // 1. Masters
       'users',
       'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
-      'system_settings', 'app_branding', 'paymentMethod', 'saleSource', 'numbering_settings',
+      'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
       'stock_locations', 'item_master', 'item_modifiers', 'item_boms',
       'customers', 'supplier_master', 'bank_accounts', 'restaurant_tables', 'table_reservations',
       'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
@@ -1741,7 +1780,48 @@ export class TenantBackupService {
           }
         }
 
-        for (const tbl of restoreOrder) {
+        const childParentLinks: Record<string, { fk: string; parentTable: string }> = {
+          sales_items: { fk: 'sale_id', parentTable: 'sales_headers' },
+          kot_items: { fk: 'kot_header_id', parentTable: 'kot_headers' },
+          purchase_order_items: { fk: 'po_id', parentTable: 'purchase_orders' },
+          goods_receipt_items: { fk: 'grn_id', parentTable: 'goods_receipts' },
+          voucher_lines: { fk: 'voucher_id', parentTable: 'accounting_vouchers' },
+          milk_subscription_items: { fk: 'subscription_id', parentTable: 'milk_subscriptions' },
+          hr_pay_structure_components: { fk: 'pay_structure_id', parentTable: 'hr_pay_structures' },
+          hr_loan_transactions: { fk: 'loan_id', parentTable: 'hr_loans' },
+          hr_payroll_details: { fk: 'payroll_run_id', parentTable: 'hr_payroll_runs' },
+          damage_items: { fk: 'damage_id', parentTable: 'damage_headers' },
+          tax_group_components: { fk: 'tax_group_id', parentTable: 'tax_groups' },
+        };
+        const allowedParentIdsCache = new Map<string, Set<number>>();
+        const getAllowedParentIds = (parentTable: string): Set<number> => {
+          if (allowedParentIdsCache.has(parentTable)) return allowedParentIdsCache.get(parentTable)!;
+          const pRows = Array.isArray(tables[parentTable]) ? tables[parentTable] : [];
+          const idSet = new Set<number>();
+          for (const pr of pRows) {
+            if (!pr || typeof pr !== 'object') continue;
+            const matchesOutlet = ('outlet_id' in pr && Number(pr.outlet_id) === sourceOutletId) ||
+              (!('outlet_id' in pr) && 'outlet_code' in pr && String(pr.outlet_code).toLowerCase() === selectedCode.toLowerCase());
+            if (matchesOutlet && pr.id != null) {
+              idSet.add(Number(pr.id));
+            }
+          }
+          allowedParentIdsCache.set(parentTable, idSet);
+          return idSet;
+        };
+
+        const fullRestoreList = [
+          ...restoreOrder,
+          ...Object.keys(tables).filter(
+            (tName) =>
+              !restoreOrder.includes(tName) &&
+              tName !== 'outlets' &&
+              tName !== 'schema_version' &&
+              tName !== 'cloud_backup_snapshots'
+          ),
+        ];
+
+        for (const tbl of fullRestoreList) {
           if (existingTables.size > 0 && !existingTables.has(tbl)) continue;
           const rawRows = tables[tbl];
           if (!Array.isArray(rawRows) || rawRows.length === 0) continue;
@@ -1750,11 +1830,16 @@ export class TenantBackupService {
           const pks = pkMap.get(tbl) || [];
 
           // Filter rows strictly for this specific outlet (never pull or overwrite another outlet's rows)
+          const childLink = childParentLinks[tbl];
           const scopedRows = rawRows.filter(row => {
             if (!row || typeof row !== 'object') return false;
             if ('outlet_id' in row) return Number(row.outlet_id) === sourceOutletId;
             if ('outlet_code' in row) return String(row.outlet_code).toLowerCase() === selectedCode.toLowerCase();
-            return true; // Global master table rows included
+            if (childLink) {
+              const allowedParents = getAllowedParentIds(childLink.parentTable);
+              return allowedParents.has(Number(row[childLink.fk]));
+            }
+            return manifest.scope === 'OUTLET';
           });
 
           if (scopedRows.length === 0) continue;
@@ -1778,7 +1863,7 @@ export class TenantBackupService {
               : validColMap?.has('outlet_code') && 'outlet_code' in rowCopy ? 'outlet_code' : undefined;
             const shouldUpsert = Boolean(ownerColumn) && tbl !== 'users' &&
               (options.overwriteExisting === true || masterEntityTables.has(tbl));
-            if (shouldUpsert && MASTER_NATURAL_KEYS[tbl]) {
+            if (MASTER_NATURAL_KEYS[tbl]) {
               const existingMasterId = await findExistingMasterByNaturalKey(activeDb, tbl, rowCopy, validColMap, t);
               if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
                 if (shouldUpsert && pks.includes('id')) {
@@ -1890,7 +1975,18 @@ export class TenantBackupService {
     } else {
       // Full Enterprise Restore
       await activeDb.transaction(async (t: any) => {
-        for (const tbl of restoreOrder) {
+        const fullRestoreList = [
+          ...restoreOrder,
+          ...Object.keys(tables).filter(
+            (tName) =>
+              !restoreOrder.includes(tName) &&
+              tName !== 'outlets' &&
+              tName !== 'schema_version' &&
+              tName !== 'cloud_backup_snapshots'
+          ),
+        ];
+
+        for (const tbl of fullRestoreList) {
           if (existingTables.size > 0 && !existingTables.has(tbl)) continue;
           const rows = tables[tbl];
           if (!Array.isArray(rows) || rows.length === 0) continue;

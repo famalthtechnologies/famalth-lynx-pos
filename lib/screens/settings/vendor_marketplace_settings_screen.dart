@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
+import '../../core/auth/token_storage.dart';
 import '../../controllers/inventory/item_controller.dart';
 import '../../controllers/settings/property_info_controller.dart';
 import '../../core/config/app_config.dart';
@@ -239,12 +240,18 @@ class _VendorMarketplaceSettingsViewState
       await LocalPreferences.setMarketplaceVendorConfig(vendorConfig);
 
       // Sync distributor status to backend
-      try {
-        await ApiClient.post('/api/marketplace/distributor-status', {
-          'is_distributor': _isVendorEnabled,
-        });
-      } catch (err) {
-        debugPrint('Distributor status backend sync note: $err');
+      final userMap = await TokenStorage.getUser();
+      final dynamic rawOutletId = userMap?['outlet_id'] ??
+          userMap?['outletId'] ??
+          userMap?['outlet_code'] ??
+          (AppConfig.outlets.isNotEmpty ? AppConfig.outlets.first : null);
+      final res = await ApiClient.post('/api/marketplace/distributor-status', {
+        'is_distributor': _isVendorEnabled,
+        if (rawOutletId != null && rawOutletId.toString().trim().isNotEmpty)
+          'outlet_id': rawOutletId,
+      });
+      if (res['success'] == false) {
+        throw Exception(res['message'] ?? 'Failed to sync marketplace status');
       }
 
       // 3. Save Item Overrides separately from Item Master
