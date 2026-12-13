@@ -348,30 +348,34 @@ export function extractSchemaFromMigrations(): MigrationSchemaResult {
   }
 
   // 2. Parse ALTER TABLE ADD COLUMN statements
-  const alterRegex = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([a-zA-Z0-9_]+(?:\([0-9,\s]+\))?)([^;]*);/gi;
-  while ((match = alterRegex.exec(migrationContent)) !== null) {
-    const tableName = match[1].toLowerCase();
-    const colName = match[2];
-    const colType = match[3];
-    const rest = match[4] || '';
+  const alterRegex = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+(ADD\s+COLUMN[^;\x60]*)(?=[;\x60])/gi;
+  const statements = [...migrationContent.matchAll(alterRegex)];
+  for (const [, table, statement] of statements) {
+    const tableName = table.toLowerCase();
+    const additions = statement.split(/,\s*(?=ADD\s+COLUMN\b)/i);
+    for (const addition of additions) {
+      const column = addition.match(/^ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?("?)([a-zA-Z0-9_]+)\1\s+([a-zA-Z0-9_]+(?:\([0-9,\s]+\))?)([\s\S]*)/i);
+      if (!column) continue;
+      const [, , colName, colType, rest] = column;
 
-    let comment = '';
-    const commentMatch = rest.match(/--\s*(.*)$/);
-    if (commentMatch) comment = commentMatch[1].trim();
+      let comment = '';
+      const commentMatch = rest.match(/--\s*(.*)$/);
+      if (commentMatch) comment = commentMatch[1].trim();
 
-    if (tablesMap[tableName]) {
-      if (!tablesMap[tableName].columns.find((c) => c.name.toLowerCase() === colName.toLowerCase())) {
-        const notNull = /NOT\s+NULL/i.test(rest);
-        const isFk = /REFERENCES|_id\b/i.test(colName) || /REFERENCES/i.test(rest);
+      if (tablesMap[tableName]) {
+        if (!tablesMap[tableName].columns.find((c) => c.name.toLowerCase() === colName.toLowerCase())) {
+          const notNull = /NOT\s+NULL/i.test(rest);
+          const isFk = /REFERENCES|_id\b/i.test(colName) || /REFERENCES/i.test(rest);
 
-        tablesMap[tableName].columns.push({
-          name: colName,
-          type: colType.toUpperCase(),
-          isPrimaryKey: false,
-          isForeignKey: isFk,
-          isNullable: !notNull,
-          description: comment || '',
-        });
+          tablesMap[tableName].columns.push({
+            name: colName,
+            type: colType.toUpperCase(),
+            isPrimaryKey: false,
+            isForeignKey: isFk,
+            isNullable: !notNull,
+            description: comment || '',
+          });
+        }
       }
     }
   }

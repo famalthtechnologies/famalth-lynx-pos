@@ -17,11 +17,12 @@ export async function runMigrations(db: any, { strict = false } = {}): Promise<v
     for (const migration of migrations) {
         if (migration.version > currentVersion) {
             console.log("Running migration:", migration.version);
+            const stopOnFailure = strict || migration.version >= 146;
 
             try {
                 await migration.up(db);
             } catch (migErr: any) {
-                if (strict) throw new Error(`Migration ${migration.version}: ${migErr.message}`);
+                if (stopOnFailure) throw new Error(`Migration ${migration.version}: ${migErr.message}`);
                 console.warn(`⚠️ Migration ${migration.version} notice:`, migErr.message);
                 await db.query("ROLLBACK;").catch(() => {});
             }
@@ -32,7 +33,7 @@ export async function runMigrations(db: any, { strict = false } = {}): Promise<v
                     { bind: [migration.version] }
                 );
             } catch (error) {
-                if (strict) throw error;
+                if (stopOnFailure) throw error;
             }
 
             currentVersion = migration.version;

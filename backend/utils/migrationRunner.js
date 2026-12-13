@@ -17,11 +17,12 @@ async function runMigrations(db, { strict = false } = {}) {
     for (const migration of migrations_1.default) {
         if (migration.version > currentVersion) {
             console.log("Running migration:", migration.version);
+            const stopOnFailure = strict || migration.version >= 146;
             try {
                 await migration.up(db);
             }
             catch (migErr) {
-                if (strict)
+                if (stopOnFailure)
                     throw new Error(`Migration ${migration.version}: ${migErr.message}`);
                 console.warn(`⚠️ Migration ${migration.version} notice:`, migErr.message);
                 await db.query("ROLLBACK;").catch(() => { });
@@ -30,7 +31,7 @@ async function runMigrations(db, { strict = false } = {}) {
                 await db.query("INSERT INTO schema_version(version) VALUES ($1) ON CONFLICT (version) DO NOTHING", { bind: [migration.version] });
             }
             catch (error) {
-                if (strict)
+                if (stopOnFailure)
                     throw error;
             }
             currentVersion = migration.version;

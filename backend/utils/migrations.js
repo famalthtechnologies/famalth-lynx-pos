@@ -6150,6 +6150,75 @@ COMMIT;
         );
       `);
         }
+    },
+    {
+        version: 158,
+        description: 'Repair skipped partner, registration and billing migrations',
+        up: async (db) => {
+            // Older runners could advance the schema version after a migration failed.
+            // These migrations can be reapplied safely and run in dependency order.
+            for (const migration of exports.migrations) {
+                if (migration.version >= 146 && migration.version <= 157) {
+                    await migration.up(db);
+                }
+            }
+        }
+    },
+    {
+        version: 159,
+        description: 'Provision tax compliance and Notes schema through migrations',
+        up: async (db) => {
+            await db.query(`
+            CREATE TABLE IF NOT EXISTS tax_compliance_configs (
+                id SERIAL PRIMARY KEY,
+                outlet_id INTEGER NOT NULL,
+                gstin VARCHAR(20),
+                legal_name VARCHAR(150),
+                trade_name VARCHAR(150),
+                pan_number VARCHAR(15),
+                gst_username VARCHAR(100),
+                gsp_provider VARCHAR(50) DEFAULT 'SANDBOX',
+                gsp_client_id VARCHAR(150),
+                gsp_client_secret TEXT,
+                eri_provider VARCHAR(50) DEFAULT 'STANDARD',
+                eri_client_id VARCHAR(150),
+                eri_client_secret TEXT,
+                is_sandbox BOOLEAN DEFAULT TRUE,
+                auto_sync_enabled BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS tax_filing_logs (
+                id SERIAL PRIMARY KEY,
+                outlet_id INTEGER NOT NULL,
+                filing_type VARCHAR(30) NOT NULL,
+                return_period VARCHAR(20) NOT NULL,
+                financial_year VARCHAR(20),
+                filing_mode VARCHAR(30) DEFAULT 'DIRECT_GSP_API',
+                status VARCHAR(30) DEFAULT 'FILED',
+                ack_number VARCHAR(100),
+                filing_response JSONB,
+                taxable_turnover NUMERIC(14,2) DEFAULT 0.00,
+                total_tax_liability NUMERIC(14,2) DEFAULT 0.00,
+                created_by INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            ALTER TABLE user_notes
+              ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT now(),
+              ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now(),
+              ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMPTZ;
+            UPDATE user_notes SET
+              "createdAt" = COALESCE("createdAt", created_at, now()),
+              "updatedAt" = COALESCE("updatedAt", updated_at, now())
+            WHERE "createdAt" IS NULL OR "updatedAt" IS NULL;
+            ALTER TABLE user_notes
+              ALTER COLUMN "createdAt" SET DEFAULT now(),
+              ALTER COLUMN "updatedAt" SET DEFAULT now();
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;
