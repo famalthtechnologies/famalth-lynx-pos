@@ -332,7 +332,7 @@ class _OverallPropertiesDashboardScreenState
             valueColor: const Color(0xFF047857),
           ),
           _summaryTile(
-            label: 'Total Sale ($clients Clients)',
+            label: 'Total Sale ($clients Customers)',
             value: CurrencyService.format(total),
             bg: const Color(0xFFF5F3FF),
             border: const Color(0xFFDDD6FE),
@@ -657,7 +657,7 @@ class _OverallPropertiesDashboardScreenState
                   ),
                   Expanded(
                     child: _metricCol(
-                      'Total ($bills bills • $clients clients)',
+                      'Total ($bills bills • $clients customers)',
                       CurrencyService.format(total),
                       _purple,
                     ),

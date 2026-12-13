@@ -1472,42 +1472,72 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
           ],
         ),
         const SizedBox(height: 14),
-        DropdownMenuFormField<String>(
-          controller: _countrySearch,
-          enabled: !_isLoading,
-          label: const Text('Country (optional)'),
-          hintText: 'Select or search for a country',
-          leadingIcon: const Icon(Icons.public_rounded, size: 20),
-          expandedInsets: EdgeInsets.zero,
-          menuHeight: 320,
-          enableFilter: true,
-          requestFocusOnTap: true,
-          inputDecorationTheme: InputDecorationTheme(
-            filled: true,
-            fillColor: const Color(0xFFF8FAFC),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DropdownMenuFormField<String>(
+                controller: _countrySearch,
+                enabled: !_isLoading,
+                label: const Text('Country (optional)'),
+                hintText: 'Select country',
+                leadingIcon: const Icon(Icons.public_rounded, size: 19),
+                expandedInsets: EdgeInsets.zero,
+                menuHeight: 320,
+                enableFilter: true,
+                requestFocusOnTap: true,
+                inputDecorationTheme: InputDecorationTheme(
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                dropdownMenuEntries: _countryEntries,
+                filterCallback: (entries, search) {
+                  final query = search.trim().toLowerCase();
+                  return entries.where((entry) =>
+                      entry.value == _otherCountryOption ||
+                      entry.label.toLowerCase().contains(query) ||
+                      entry.value.toLowerCase() == query).toList();
+                },
+                onSelected: (value) => setState(() => _selectedCountry = value),
+                validator: (value) {
+                  if (_countrySearch.text.trim().isEmpty) return null;
+                  final label = value == _otherCountryOption
+                      ? 'Other'
+                      : outletRegistrationCountries[value];
+                  if (label == null || _countrySearch.text.trim() != label) {
+                    return 'Select a country or choose Other.';
+                  }
+                  return null;
+                },
+              ),
             ),
-          ),
-          dropdownMenuEntries: _countryEntries,
-          filterCallback: (entries, search) {
-            final query = search.trim().toLowerCase();
-            return entries.where((entry) =>
-                entry.value == _otherCountryOption ||
-                entry.label.toLowerCase().contains(query) ||
-                entry.value.toLowerCase() == query).toList();
-          },
-          onSelected: (value) => setState(() => _selectedCountry = value),
-          validator: (value) {
-            if (_countrySearch.text.trim().isEmpty) return null;
-            final label = value == _otherCountryOption
-                ? 'Other'
-                : outletRegistrationCountries[value];
-            if (label == null || _countrySearch.text.trim() != label) {
-              return 'Select a country or choose Other.';
-            }
-            return null;
-          },
+            const SizedBox(width: 14),
+            Expanded(
+              child: _modernInputField(
+                controller: _partnerReferral,
+                label: 'Partner Referral Code (Opt)',
+                hint: 'Enter or paste partner code',
+                icon: Icons.handshake_outlined,
+                scheme: scheme,
+                required: false,
+                validator: (value) {
+                  final code = value?.trim() ?? '';
+                  return code.isEmpty || RegExp(r'^(?:[A-Za-z0-9-]{1,50}|[a-fA-F0-9]{64})$').hasMatch(code)
+                      ? null
+                      : 'Enter a valid partner referral or activation code.';
+                },
+              ),
+            ),
+          ],
         ),
         if (_selectedCountry == _otherCountryOption) ...[
           const SizedBox(height: 12),
@@ -1527,21 +1557,6 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
             },
           ),
         ],
-        const SizedBox(height: 12),
-        _modernInputField(
-          controller: _partnerReferral,
-          label: 'Partner referral or activation code (optional)',
-          hint: 'Enter or paste the code from your Famalth Partner',
-          icon: Icons.handshake_outlined,
-          scheme: scheme,
-          required: false,
-          validator: (value) {
-            final code = value?.trim() ?? '';
-            return code.isEmpty || RegExp(r'^(?:[A-Za-z0-9-]{1,50}|[a-fA-F0-9]{64})$').hasMatch(code)
-                ? null
-                : 'Enter a valid partner referral or activation code.';
-          },
-        ),
         if (_businessModule.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
