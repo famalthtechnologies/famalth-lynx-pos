@@ -35,6 +35,7 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
   final _taxId = TextEditingController();
   final _email = TextEditingController();
   final _phone = TextEditingController();
+  final _address = TextEditingController();
   final _code = TextEditingController();
   final _password = TextEditingController();
   String? _kycReference;
@@ -54,6 +55,7 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
       _taxId,
       _email,
       _phone,
+      _address,
       _code,
       _password,
     ]) {
@@ -98,6 +100,7 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
           if (_type == 'ORGANIZATION') 'taxId': _taxId.text.trim(),
           'email': _email.text.trim(),
           'phone': _phone.text.trim(),
+          'address': _address.text.trim(),
           'country': _country,
         });
         if (mounted) setState(() => _id = result['data']['id'] as String);
@@ -215,6 +218,7 @@ class _PartnerRegistrationDialogState extends State<PartnerRegistrationDialog> {
                   ],
                   _field('Email', _email, keyboard: TextInputType.emailAddress),
                   _field('Phone', _phone, keyboard: TextInputType.phone),
+                  _field('Address *', _address, length: 500),
                   DropdownMenuFormField<String>(
                     enabled: !_busy,
                     label: const Text('Country (optional)'),
@@ -391,17 +395,54 @@ class _PartnerReviewPanelState extends State<PartnerReviewPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-              widget.rejected ? 'Rejected KYC History' : 'Resellers & KYC'),
-          trailing: IconButton(
-            tooltip: 'Refresh',
-            onPressed:
-                _busy ? null : () => setState(() => _reviews = _loadRequests()),
-            icon: const Icon(Icons.refresh),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: widget.rejected ? const Color(0xFFFEF2F2) : const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  widget.rejected ? Icons.history_toggle_off_rounded : Icons.verified_user_outlined,
+                  color: widget.rejected ? const Color(0xFFDC2626) : const Color(0xFF4F46E5),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.rejected ? 'Rejected KYC History' : 'Resellers & KYC Governance',
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                    ),
+                    Text(
+                      widget.rejected
+                          ? 'Review declined partner applications or reopen them for verification'
+                          : 'Approve partner onboarding, manage revenue share %, and copy Partner Codes',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => setState(() => _reviews = _loadRequests()),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Refresh'),
+              ),
+            ],
           ),
         ),
+        const SizedBox(height: 14),
         Expanded(
           child: FutureBuilder<dynamic>(
             future: _reviews,
@@ -424,80 +465,7 @@ class _PartnerReviewPanelState extends State<PartnerReviewPanel> {
                           ? 'No rejected applications.'
                           : 'No applications awaiting review.'),
                     for (final row in rows)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(row['organization_name'] ?? row['full_name'],
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium),
-                              Text(
-                                  '${_accountType(row['account_type'])}${(row['country'] ?? '').toString().isEmpty ? '' : ' · ${row['country']}'}'),
-                              Text(
-                                  "${row['full_name']} · ${row['email']} · ${row['phone']}"),
-                              Text(
-                                row['status'] == 'ACTIVE_RESELLER'
-                                    ? 'Active reseller'
-                                    : _statusLabels[row['status']] ??
-                                        row['status'],
-                              ),
-                              if (row['account_type'] == 'ORGANIZATION')
-                                Text(
-                                    "Tax ID · ${row['tax_id'] ?? 'Not provided'}"),
-                              if (row['kyc_reference'] != null)
-                                Text("KYC reference · ${row['kyc_reference']}"),
-                              if (widget.rejected && row['rejected_at'] != null)
-                                Text(
-                                    "Rejected on ${row['rejected_at'].toString().split('T').first}"),
-                              if (widget.rejected &&
-                                  row['status'] == 'REJECTED')
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FilledButton(
-                                    onPressed: () => _review(row, 'reopen'),
-                                    child: const Text('Reopen for Review'),
-                                  ),
-                                ),
-                              if (!widget.rejected &&
-                                  row['status'] == 'ACTIVE_RESELLER')
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: OutlinedButton.icon(
-                                    icon: const Icon(Icons.percent_rounded),
-                                    onPressed: () =>
-                                        _review(row, 'set_commission'),
-                                    label: Text(
-                                        "Revenue share ${row['commission_rate'] ?? 0}%"),
-                                  ),
-                                ),
-                              if (!widget.rejected &&
-                                  row['status'] != 'ACTIVE_RESELLER')
-                                Wrap(
-                                  alignment: WrapAlignment.end,
-                                  spacing: 8,
-                                  children: [
-                                    TextButton(
-                                        onPressed: () => _review(row, 'reject'),
-                                        child: const Text('Decline')),
-                                    if (row['status'] ==
-                                        'PENDING_ACCESS_APPROVAL')
-                                      FilledButton(
-                                          onPressed: () =>
-                                              _review(row, 'approve_access'),
-                                          child: const Text('Approve Access')),
-                                    if (row['status'] == 'PENDING_KYC_APPROVAL')
-                                      FilledButton(
-                                          onPressed: () =>
-                                              _review(row, 'approve_kyc'),
-                                          child: const Text('Approve KYC')),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
+                      _buildEnterpriseReviewCard(context, row),
                   ],
                 ),
               );
@@ -505,6 +473,188 @@ class _PartnerReviewPanelState extends State<PartnerReviewPanel> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildEnterpriseReviewCard(BuildContext context, dynamic row) {
+    final isActive = row['status'] == 'ACTIVE_RESELLER';
+    final isDeclined = row['status'] == 'REJECTED';
+    final code = (row['reseller_code'] ?? '').toString().trim();
+    final statusLabel = isActive ? 'Active Reseller' : (_statusLabels[row['status']] ?? row['status'].toString());
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                backgroundColor: isActive
+                    ? const Color(0xFFDCFCE7)
+                    : (isDeclined ? const Color(0xFFFEF2F2) : const Color(0xFFEEF2FF)),
+                child: Icon(
+                  isActive ? Icons.verified_rounded : (isDeclined ? Icons.cancel_outlined : Icons.business_outlined),
+                  color: isActive
+                      ? const Color(0xFF059669)
+                      : (isDeclined ? const Color(0xFFDC2626) : const Color(0xFF4F46E5)),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          (row['organization_name'] ?? row['full_name']).toString(),
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isActive
+                                ? const Color(0xFFDCFCE7)
+                                : (isDeclined ? const Color(0xFFFEF2F2) : const Color(0xFFFEF3C7)),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isActive
+                                  ? const Color(0xFF166534)
+                                  : (isDeclined ? const Color(0xFF991B1B) : const Color(0xFF92400E)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${_accountType(row['account_type'])}${(row['country'] ?? '').toString().isEmpty ? '' : ' · ${row['country']}'} · ${row['full_name']} · ${row['email']} · ${row['phone']}',
+                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.rejected && row['status'] == 'REJECTED')
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                  onPressed: () => _review(row, 'reopen'),
+                  icon: const Icon(Icons.replay_rounded, size: 16),
+                  label: const Text('Reopen for Review'),
+                )
+              else if (!widget.rejected && isActive)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.percent_rounded, size: 16),
+                  onPressed: () => _review(row, 'set_commission'),
+                  label: Text('Revenue share ${row['commission_rate'] ?? 0}%'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (code.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: code));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Copied Partner Code: $code')),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFC7D2FE)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.qr_code_2_rounded, size: 15, color: Color(0xFF4F46E5)),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Partner Code: $code',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF3730A3)),
+                        ),
+                        const SizedBox(width: 6),
+                        const Icon(Icons.copy_rounded, size: 13, color: Color(0xFF4F46E5)),
+                      ],
+                    ),
+                  ),
+                ),
+              if (row['account_type'] == 'ORGANIZATION')
+                _metaChip('Tax ID', (row['tax_id'] ?? 'Not provided').toString()),
+              if ((row['address'] ?? '').toString().trim().isNotEmpty)
+                _metaChip('Address', row['address'].toString()),
+              if (row['kyc_reference'] != null)
+                _metaChip('KYC Ref', row['kyc_reference'].toString()),
+              if (widget.rejected && row['rejected_at'] != null)
+                _metaChip('Rejected', row['rejected_at'].toString().split('T').first),
+            ],
+          ),
+          if (!widget.rejected && !isActive) ...[
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => _review(row, 'reject'),
+                  child: const Text('Decline', style: TextStyle(color: Colors.red)),
+                ),
+                const SizedBox(width: 8),
+                if (row['status'] == 'PENDING_ACCESS_APPROVAL')
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                    onPressed: () => _review(row, 'approve_access'),
+                    child: const Text('Approve Access'),
+                  ),
+                if (row['status'] == 'PENDING_KYC_APPROVAL')
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+                    onPressed: () => _review(row, 'approve_kyc'),
+                    child: const Text('Approve KYC & Send Agreement'),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _metaChip(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Text(
+        '$label: $value',
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+      ),
     );
   }
 }

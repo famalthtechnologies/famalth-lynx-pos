@@ -17,12 +17,17 @@ function isPartnerWorkspaceRequest(req: Request): boolean {
   const path = req.originalUrl.split('?')[0].replace(/\/$/, '');
   const base = '/api/v1/control-plane';
   if (req.method === 'GET') {
-    return /^\/api\/v1\/control-plane\/tenants\/[a-f0-9-]{36}\/renewals(?:\/invoices\/[a-f0-9-]{36}\/pdf)?$/i.test(path) || [
-      '/auth/me', '/partner-onboarding/clients', '/partner-onboarding/payout-profile', '/partner-claims',
-      '/partner-claims/directory', '/partner-claims/referral-code',
+    return /^\/api\/v1\/control-plane\/tenants\/[a-f0-9-]{36}\/renewals(?:\/invoices\/[a-f0-9-]{36}\/pdf)?$/i.test(path) ||
+      /^\/api\/v1\/control-plane\/partner-onboarding\/profile-documents\/[a-f0-9-]{36}$/i.test(path) ||
+      /^\/api\/v1\/control-plane\/partner-onboarding\/payout-profile\/[a-f0-9-]{36}$/i.test(path) || [
+      '/auth/me', '/partner-onboarding/clients', '/partner-onboarding/analytics', '/partner-onboarding/payout-profile',
+      '/partner-onboarding/profile-documents', '/partner-claims', '/partner-claims/directory', '/partner-claims/referral-code',
     ].some(route => path === base + route);
   }
-  return req.method === 'POST' && (/^\/api\/v1\/control-plane\/partner-onboarding\/clients\/[a-f0-9-]{36}\/extend-license$/i.test(path) || path === base + '/partner-onboarding/payout-profile' || path === base + '/partner-claims' || path === base + '/auth/change-password' || path === base + '/partner-claims/client-invites' ||
+  if (req.method === 'DELETE') {
+    return /^\/api\/v1\/control-plane\/partner-onboarding\/profile-documents\/[a-f0-9-]{36}$/i.test(path);
+  }
+  return req.method === 'POST' && (/^\/api\/v1\/control-plane\/partner-onboarding\/clients\/[a-f0-9-]{36}\/extend-license$/i.test(path) || path === base + '/partner-onboarding/payout-profile' || path === base + '/partner-onboarding/profile-upgrade' || path === base + '/partner-onboarding/profile-documents' || path === base + '/partner-onboarding/commission-requests' || path === base + '/partner-claims' || path === base + '/auth/change-password' || path === base + '/partner-claims/client-invites' ||
     /^\/api\/v1\/control-plane\/partner-claims\/[a-f0-9-]{36}\/(email-consent|proof)$/i.test(path));
 }
 

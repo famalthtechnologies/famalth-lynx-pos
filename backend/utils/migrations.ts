@@ -6294,6 +6294,96 @@ COMMIT;
         DELETE FROM stock_transfer_headers h WHERE NOT EXISTS (SELECT 1 FROM stock_transfer_items i WHERE i.transfer_id = h.id);
       `);
     }
+  },
+  {
+    version: 162,
+    description: 'Add tax_id to master_resellers and create master_partner_profile_requests table',
+    up: async (db: any) => {
+      await db.query(`
+        ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100);
+        CREATE TABLE IF NOT EXISTS master_partner_profile_requests (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          company_name VARCHAR(255),
+          contact_name VARCHAR(150),
+          phone VARCHAR(50),
+          country VARCHAR(100),
+          tax_id VARCHAR(100),
+          account_type VARCHAR(30),
+          status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          notes TEXT,
+          reviewed_by UUID,
+          reviewed_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `);
+    }
+  },
+  {
+    version: 163,
+    description: 'Add address to master_resellers and master_partner_profile_requests and create master_partner_profile_documents table',
+    up: async (db: any) => {
+      await db.query(`
+        ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS address TEXT;
+        ALTER TABLE master_partner_profile_requests ADD COLUMN IF NOT EXISTS address TEXT;
+        CREATE TABLE IF NOT EXISTS master_partner_profile_documents (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          profile_request_id UUID REFERENCES master_partner_profile_requests(id) ON DELETE SET NULL,
+          document_type VARCHAR(60) NOT NULL DEFAULT 'TAX_ID_PROOF',
+          file_name VARCHAR(255) NOT NULL,
+          mime_type VARCHAR(100) NOT NULL,
+          file_size INT NOT NULL,
+          content_bytes BYTEA NOT NULL,
+          verification_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          verified_at TIMESTAMPTZ,
+          expires_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_partner_profile_docs_reseller ON master_partner_profile_documents(reseller_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_partner_profile_docs_expires ON master_partner_profile_documents(expires_at) WHERE expires_at IS NOT NULL;
+      `);
+    }
+  },
+  {
+    version: 164,
+    description: 'Create master_partner_commission_requests table for higher revenue share requests',
+    up: async (db: any) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_commission_requests (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          current_rate NUMERIC(5,2) NOT NULL,
+          requested_rate NUMERIC(5,2) NOT NULL,
+          approved_rate NUMERIC(5,2),
+          reason TEXT,
+          admin_note TEXT,
+          status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          reviewed_by UUID,
+          reviewed_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_partner_commission_req_reseller ON master_partner_commission_requests(reseller_id, created_at DESC);
+      `);
+    }
+  },
+  {
+    version: 165,
+    description: 'Add address column to master_partner_applications',
+    up: async (db: any) => {
+      try {
+        await db.query(`
+          ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS address TEXT;
+        `);
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (err?.original?.code === '42501' || msg.includes('must be owner of table')) {
+          console.warn(`⚠️ Migration 165 skipped altering master_partner_applications (${msg})`);
+        } else {
+          throw err;
+        }
+      }
+    }
   }
 ];
 

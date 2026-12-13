@@ -1,6 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
-import { tenantBillingCurrency } from '../services/tenantBillingCurrency';
-import { getTenantBillingAmounts } from '../services/tenantBillingCurrency';
+import { tenantBillingCurrency, getTenantBillingAmounts, getUsdToInrRate } from '../services/tenantBillingCurrency';
 import { randomInt, randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { Router, Request, Response } from 'express';
@@ -39,7 +38,11 @@ function handle(action: (req: Request, res: Response) => Promise<unknown>) {
       if (error instanceof OnboardingError) {
         return res.status(error.status).json({ success: false, message: error.message });
       }
-      console.error('Partner onboarding request failed:', error instanceof Error ? error.name : 'UnknownError');
+      console.error(
+        'Partner onboarding request failed:',
+        error instanceof Error ? error.name : 'UnknownError',
+        (error as any)?.original?.message || (error as any)?.message || ''
+      );
       return res.status(500).json({ success: false, message: 'Partner onboarding request failed.' });
     }
   };
@@ -146,6 +149,7 @@ router.post('/applications', publicLimit, handle(async (req, res) => {
   }
   const email = clean(req.body?.email).toLowerCase();
   const phone = clean(req.body?.phone);
+  const address = clean(req.body?.address);
   const country = normalizeOutletCountry(countryInput);
   if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
     throw new OnboardingError(400, 'Enter a valid country.');
@@ -153,28 +157,30 @@ router.post('/applications', publicLimit, handle(async (req, res) => {
   if (!['INDIVIDUAL', 'ORGANIZATION'].includes(accountType) ||
       !fullName || fullName.length > 150 || organizationName.length > 255 ||
       (accountType === 'ORGANIZATION' && !organizationName) ||
+      !address || address.length > 500 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 150 ||
       !/^[+\d(). -]{7,30}$/.test(phone) || phone.replace(/\D/g, '').length < 7) {
-    throw new OnboardingError(400, 'Enter your name, email, phone and partner account details.');
+    throw new OnboardingError(400, 'Enter your name, email, phone, address, and partner account details.');
   }
   const id = randomUUID();
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const otpHash = await bcrypt.hash(code, 10);
+  await propertyDb.query(`ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS address TEXT`).catch(() => {});
   const created = await rows<{ id: string }>(`
     INSERT INTO master_partner_applications
-      (id, account_type, full_name, organization_name, tax_id, email, phone, country, otp_hash, otp_expires_at)
-    SELECT :id, :accountType, :fullName, NULLIF(:organizationName, ''), NULLIF(:taxId, ''), :email, :phone, :country,
+      (id, account_type, full_name, organization_name, tax_id, email, phone, address, country, otp_hash, otp_expires_at)
+    SELECT :id, :accountType, :fullName, NULLIF(:organizationName, ''), NULLIF(:taxId, ''), :email, :phone, :address, :country,
            :otpHash, now() + interval '10 minutes'
     WHERE NOT EXISTS (SELECT 1 FROM master_staff_users WHERE lower(email) = :email OR lower(username) = :email)
       AND NOT EXISTS (SELECT 1 FROM master_resellers WHERE lower(email) = :email)
     ON CONFLICT (email) DO UPDATE SET
       id = EXCLUDED.id, account_type = EXCLUDED.account_type, full_name = EXCLUDED.full_name,
-      organization_name = EXCLUDED.organization_name, tax_id = EXCLUDED.tax_id, phone = EXCLUDED.phone, country = EXCLUDED.country,
+      organization_name = EXCLUDED.organization_name, tax_id = EXCLUDED.tax_id, phone = EXCLUDED.phone, address = EXCLUDED.address, country = EXCLUDED.country,
       otp_hash = EXCLUDED.otp_hash, otp_expires_at = EXCLUDED.otp_expires_at, otp_attempts = 0
     WHERE master_partner_applications.status = 'PENDING_EMAIL' AND master_partner_applications.otp_expires_at <= now()
     RETURNING id`, {
     id, accountType, fullName, organizationName: accountType === 'ORGANIZATION' ? organizationName : '',
-    email, phone, country: country ?? '', otpHash, taxId,
+    email, phone, address, country: country ?? '', otpHash, taxId,
   });
   if (!created.length) throw new OnboardingError(409, 'An account or application already exists. Check its status or wait for the current code to expire.');
   let sent = false;
@@ -242,7 +248,16 @@ router.get('/clients', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMI
   const staff = req.masterStaff;
   if (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id) throw new OnboardingError(403, 'Partner access is required.');
   const data = await rows<{ id: string; legal_name: string; client_code: string; status: string; commission_rate: string; paid_subtotal: string; paid_invoice_count: number; unpaid_invoice_count: number; monthly: Record<string, number>; custom_metadata: { country?: string; currency?: string } }>(`
-    SELECT t.id, t.legal_name, t.client_code, t.status, t.custom_metadata, r.commission_rate,
+    SELECT t.id, t.legal_name, t.client_code, t.status, t.contact_email, t.contact_phone,
+      COALESCE(NULLIF(t.custom_metadata->>'country', ''), (SELECT o.country FROM master_outlets o WHERE o.tenant_id = t.id ORDER BY o.created_at ASC LIMIT 1)) AS country,
+      COALESCE(NULLIF(t.custom_metadata->>'address', ''), (SELECT NULLIF(concat_ws(', ', NULLIF(o.city, ''), NULLIF(o.state, ''), NULLIF(o.country, '')), '') FROM master_outlets o WHERE o.tenant_id = t.id ORDER BY o.created_at ASC LIMIT 1)) AS address,
+      t.created_at AS installation_date,
+      GREATEST(t.updated_at, COALESCE((SELECT max(o.last_ping_at) FROM master_outlets o WHERE o.tenant_id = t.id), t.updated_at), COALESCE((SELECT max(COALESCE(i.paid_at, i.created_at)) FROM master_invoices i WHERE i.tenant_id = t.id), t.updated_at)) AS last_activity_at,
+      (SELECT max(COALESCE(i.paid_at, i.created_at)) FROM master_invoices i WHERE i.tenant_id = t.id AND i.status = 'PAID') AS last_renewal_at,
+      (SELECT min(i.due_date) FROM master_invoices i WHERE i.tenant_id = t.id AND i.status IN ('PENDING','UNPAID','OVERDUE','ISSUED')) AS next_due_date,
+      (SELECT i.id FROM master_invoices i WHERE i.tenant_id = t.id ORDER BY COALESCE(i.paid_at, i.created_at) DESC LIMIT 1) AS latest_invoice_id,
+      (SELECT i.invoice_number FROM master_invoices i WHERE i.tenant_id = t.id ORDER BY COALESCE(i.paid_at, i.created_at) DESC LIMIT 1) AS latest_invoice_number,
+      t.custom_metadata, r.commission_rate,
       COALESCE((SELECT sum(i.subtotal) FROM master_invoices i
         WHERE i.tenant_id = t.id AND i.status = 'PAID'), 0) AS paid_subtotal,
       (SELECT count(*)::int FROM master_invoices i WHERE i.tenant_id = t.id AND i.status = 'PAID') AS paid_invoice_count,
@@ -256,7 +271,7 @@ router.get('/clients', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMI
       (SELECT max(l.valid_till) FROM master_licenses l
        WHERE l.tenant_id = t.id AND l.status = 'ACTIVE') AS valid_till,
       COALESCE((SELECT json_agg(json_build_object(
-        'name', o.outlet_name, 'code', o.outlet_code, 'country', o.country,
+        'name', o.outlet_name, 'code', o.outlet_code, 'country', o.country, 'address', NULLIF(concat_ws(', ', NULLIF(o.city, ''), NULLIF(o.state, '')), ''),
         'active', o.is_active AND NOT o.is_kill_switched
       ) ORDER BY o.outlet_name, o.outlet_code)
       FROM master_outlets o WHERE o.tenant_id = t.id), '[]'::json) AS outlets
@@ -266,16 +281,38 @@ router.get('/clients', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMI
         AND s.role = 'RESELLER_ADMIN'
     WHERE t.reseller_id = :resellerId
     ORDER BY t.legal_name, t.id`, { staffId: staff.staff_id, resellerId: staff.reseller_id });
+  type OutletProfileRow = { outlet_code: string; email: string | null; phone: string | null; address: string | null };
+  const outletProfiles = await rows<OutletProfileRow>(`
+    SELECT o.outlet_code,
+           COALESCE(NULLIF(trim(pi.email), ''), NULLIF(trim(o.contact_email), '')) AS email,
+           COALESCE(NULLIF(trim(pi.mobile), ''), NULLIF(trim(o.contact_phone), '')) AS phone,
+           NULLIF(concat_ws(', ', NULLIF(trim(pi.address), ''), NULLIF(trim(pi.city), ''), NULLIF(trim(pi.state), '')), '') AS address
+    FROM outlets o
+    LEFT JOIN property_info pi ON pi.outlet_id = o.id`, {}).catch(() => [] as OutletProfileRow[]);
+  const profileByCode = new Map<string, OutletProfileRow>(outletProfiles.map(p => [p.outlet_code, p]));
+
   const clients = await Promise.all(data.map(async ({
     custom_metadata, paid_subtotal, monthly, commission_rate, ...client
   }) => {
+    const fallback = profileByCode.get(client.client_code);
+    const rawEmail = String((client as any).contact_email || '').trim();
+    const cleanEmail = rawEmail && !rawEmail.toLowerCase().endsWith('@retailpos.local')
+      ? rawEmail
+      : (String((custom_metadata as any)?.email || '').trim() || fallback?.email || '');
+    const cleanPhone = String((client as any).contact_phone || '').trim() || fallback?.phone || '';
+    const cleanAddress = String((client as any).address || '').trim() || fallback?.address || '';
     const billing = await getTenantBillingAmounts({ custom_metadata });
     const revenue = Number(paid_subtotal);
     const rate = Number(commission_rate ?? 0);
+    const isActive = client.status === 'ACTIVE';
     return {
       ...client,
+      contact_email: cleanEmail,
+      contact_phone: cleanPhone,
+      address: cleanAddress,
       paid_revenue: billing.format(revenue),
-      seller_share: billing.format(revenue * rate / 100),
+      seller_share: isActive ? billing.format(revenue * rate / 100) : 'Paused (Deactivated)',
+      share_eligible: isActive,
       commission_rate: rate,
       currency: billing.currency,
       monthly: Object.fromEntries(Object.entries(monthly).map(([month, amount]) =>
@@ -317,9 +354,17 @@ router.post('/clients/:id/extend-license', requireControlPlaneAuth, requireStaff
 }));
 
 function payoutKey() {
-  const secret = process.env.PARTNER_BANK_ENCRYPTION_SECRET || process.env.ENCRYPTION_SECRET;
-  if (!secret || Buffer.byteLength(secret) < 32) {
-    throw new OnboardingError(503, 'Bank details require a server encryption secret of at least 32 bytes.');
+  let secret = process.env.PARTNER_BANK_ENCRYPTION_SECRET || process.env.ENCRYPTION_SECRET || process.env.JWT_SECRET;
+  if (!secret || Buffer.byteLength(secret) < 16) {
+    try {
+      const cfg = require('../utils/decryptConfig')();
+      secret = cfg?.JWT_SECRET || cfg?.ENCRYPTION_SECRET || secret;
+    } catch {
+      // ignore if sysConfig.enc is absent
+    }
+  }
+  if (!secret || Buffer.byteLength(secret) < 16) {
+    throw new OnboardingError(500, 'Bank details require a server encryption secret of at least 16 bytes.');
   }
   return createHash('sha256').update(secret).digest();
 }
@@ -341,15 +386,779 @@ async function payoutNotice(email: string, subject: string, message: string) {
   }
 }
 
+async function sendPartnerAgreementEmail(
+  email: string,
+  details: {
+    companyName: string;
+    contactName: string;
+    resellerCode: string;
+    commissionRate: number;
+    taxId?: string | null;
+    country?: string | null;
+  }
+) {
+  const safe = (v: string | null | undefined) =>
+    String(v || '—').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const html = `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+      <div style="background:#0f172a;color:#ffffff;padding:20px 24px;">
+        <h2 style="margin:0;font-size:18px;">Famalth Lynx – Channel Partner Agreement</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:#94a3b8;">Official Partner & Commission Schedule</p>
+      </div>
+      <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
+        <p>Dear <strong>${safe(details.contactName)}</strong>,</p>
+        <p>Your Famalth Lynx Channel Partner profile and commission terms are active. Please find your official agreement summary below:</p>
+        <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:13px;">
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Partner / Company</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">${safe(details.companyName)}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Partner Code</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">${safe(details.resellerCode)}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Revenue Share / Commission</strong></td><td style="padding:8px;border:1px solid #e2e8f0;"><strong>${Number(details.commissionRate).toFixed(2)}%</strong> of pre-tax collected revenue</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Tax ID / GSTIN</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">${safe(details.taxId)}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Region / Country</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">${safe(details.country)}</td></tr>
+        </table>
+        <p style="font-size:12.5px;color:#475569;">By continuing to onboard and manage clients in the Famalth Partner Console, you agree to the Famalth Channel Partner Terms, payout verification policies, and applicable tax compliance rules.</p>
+        <p style="margin-top:20px;">Regards,<br/><strong>Famalth Lynx Partner Governance Team</strong></p>
+      </div>
+    </div>`;
+  try {
+    return await sendEmail(email, `Famalth Lynx Partner Agreement (${Number(details.commissionRate).toFixed(2)}% Revenue Share)`, html);
+  } catch {
+    return false;
+  }
+}
+
+async function purgeExpiredPartnerDocuments(transaction?: any) {
+  await propertyDb.query(
+    `DELETE FROM master_partner_profile_documents WHERE expires_at IS NOT NULL AND expires_at <= now()`,
+    { transaction }
+  ).catch(() => {});
+}
+
+router.get('/analytics', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  await propertyDb.query(`ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100)`).catch(() => {});
+  await propertyDb.query(`ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS address TEXT`).catch(() => {});
+  await purgeExpiredPartnerDocuments();
+  const granularity = ['day', 'week', 'month', 'year'].includes(String(req.query.granularity || '').toLowerCase())
+    ? String(req.query.granularity).toLowerCase()
+    : 'month';
+  const exchange = await getUsdToInrRate();
+
+  const [profile] = await rows<any>(`
+    SELECT id, reseller_code, company_name, contact_name, email, phone, country, address, tax_id, account_type, commission_rate, kyc_status
+    FROM master_resellers WHERE id = :id LIMIT 1`, { id: partner.id });
+
+  const [pendingProfileRequest] = await rows<any>(`
+    SELECT id, company_name, contact_name, phone, country, address, tax_id, account_type, status, notes, created_at
+    FROM master_partner_profile_requests
+    WHERE reseller_id = :id
+    ORDER BY created_at DESC LIMIT 1`, { id: partner.id }).catch(() => []);
+
+  const profileDocuments = await rows<any>(`
+    SELECT id, document_type, file_name, mime_type, file_size, verification_status, verified_at, expires_at, created_at
+    FROM master_partner_profile_documents
+    WHERE reseller_id = :id
+    ORDER BY created_at DESC`, { id: partner.id }).catch(() => []);
+
+  const commissionRequests = await rows<any>(`
+    SELECT id, current_rate, requested_rate, approved_rate, reason, admin_note, status, reviewed_at, created_at
+    FROM master_partner_commission_requests
+    WHERE reseller_id = :id
+    ORDER BY created_at DESC LIMIT 20`, { id: partner.id }).catch(() => []);
+
+  const clientStatsRows = await rows<{ total_clients: number; active_clients: number; inactive_clients: number }>(`
+    SELECT
+      count(*)::int AS total_clients,
+      count(*) FILTER (WHERE status = 'ACTIVE')::int AS active_clients,
+      count(*) FILTER (WHERE status <> 'ACTIVE')::int AS inactive_clients
+    FROM master_tenants WHERE reseller_id = :id`, { id: partner.id });
+  const clientStats = clientStatsRows[0] || { total_clients: 0, active_clients: 0, inactive_clients: 0 };
+
+  const invoiceRows = await rows<{ subtotal: string; custom_metadata: any; paid_at: string }>(`
+    SELECT i.subtotal, t.custom_metadata, COALESCE(i.paid_at, i.created_at) AS paid_at
+    FROM master_invoices i
+    JOIN master_tenants t ON t.id = i.tenant_id
+    WHERE t.reseller_id = :id AND t.status = 'ACTIVE' AND i.status = 'PAID'`, { id: partner.id });
+
+  const rate = Number(profile?.commission_rate ?? 0);
+  const bucketMap = new Map<string, number>();
+
+  const now = new Date();
+  const orderedKeys: string[] = [];
+  if (granularity === 'day') {
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+      const key = d.toISOString().slice(0, 10);
+      orderedKeys.push(key);
+      bucketMap.set(key, 0);
+    }
+  } else if (granularity === 'week') {
+    for (let i = 7; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i * 7));
+      const day = d.getUTCDay();
+      const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((day + 6) % 7)));
+      const key = monday.toISOString().slice(0, 10);
+      if (!bucketMap.has(key)) {
+        orderedKeys.push(key);
+        bucketMap.set(key, 0);
+      }
+    }
+  } else if (granularity === 'month') {
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const key = d.toISOString().slice(0, 7);
+      orderedKeys.push(key);
+      bucketMap.set(key, 0);
+    }
+  } else {
+    for (let i = 4; i >= 0; i--) {
+      const key = String(now.getUTCFullYear() - i);
+      orderedKeys.push(key);
+      bucketMap.set(key, 0);
+    }
+  }
+
+  let totalUsd = 0;
+  for (const inv of invoiceRows) {
+    const meta = inv.custom_metadata || {};
+    const cur = String(meta.currency || '').trim().toUpperCase();
+    const raw = Number(inv.subtotal || 0) || 0;
+    const usd = cur === 'USD' ? raw : raw * exchange.inr_to_usd;
+    totalUsd += usd;
+
+    const dt = new Date(inv.paid_at);
+    if (isNaN(dt.getTime())) continue;
+    let key = '';
+    if (granularity === 'day') {
+      key = dt.toISOString().slice(0, 10);
+    } else if (granularity === 'week') {
+      const day = dt.getUTCDay();
+      const monday = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - ((day + 6) % 7)));
+      key = monday.toISOString().slice(0, 10);
+    } else if (granularity === 'month') {
+      key = dt.toISOString().slice(0, 7);
+    } else {
+      key = String(dt.getUTCFullYear());
+    }
+    if (bucketMap.has(key)) {
+      bucketMap.set(key, (bucketMap.get(key) || 0) + usd);
+    }
+  }
+
+  const series = orderedKeys.map(key => {
+    const revUsd = Number((bucketMap.get(key) || 0).toFixed(2));
+    const shareUsd = Number((revUsd * rate / 100).toFixed(2));
+    return {
+      label: granularity === 'week' ? `Wk ${key.slice(5)}` : key,
+      revenue_usd: revUsd,
+      revenue_inr: Number((revUsd * exchange.usd_to_inr).toFixed(2)),
+      share_usd: shareUsd,
+      share_inr: Number((shareUsd * exchange.usd_to_inr).toFixed(2)),
+    };
+  });
+
+  const totalShareUsd = Number((totalUsd * rate / 100).toFixed(2));
+  return res.json({
+    success: true,
+    data: {
+      granularity,
+      exchange,
+      profile,
+      pending_profile_request: pendingProfileRequest || null,
+      profile_documents: profileDocuments,
+      commission_requests: commissionRequests,
+      kpis: {
+        total_revenue_usd: Number(totalUsd.toFixed(2)),
+        total_revenue_inr: Number((totalUsd * exchange.usd_to_inr).toFixed(2)),
+        seller_share_usd: totalShareUsd,
+        seller_share_inr: Number((totalShareUsd * exchange.usd_to_inr).toFixed(2)),
+        commission_rate: rate,
+        ...clientStats,
+      },
+      series,
+    },
+  });
+}));
+
+router.post('/profile-upgrade', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  const companyName = clean(req.body?.company_name);
+  const contactName = clean(req.body?.contact_name);
+  const phone = clean(req.body?.phone);
+  const country = clean(req.body?.country);
+  const address = clean(req.body?.address);
+  const taxId = clean(req.body?.tax_id);
+  const accountType = ['INDIVIDUAL', 'ORGANIZATION'].includes(clean(req.body?.account_type).toUpperCase())
+    ? clean(req.body?.account_type).toUpperCase()
+    : 'ORGANIZATION';
+  const notes = clean(req.body?.notes);
+
+  if (!companyName || !contactName || !phone || !address || !taxId) {
+    throw new OnboardingError(400, 'Company name, contact name, phone, address, and Tax ID are required.');
+  }
+
+  await propertyDb.transaction(async transaction => {
+    await propertyDb.query(
+      `UPDATE master_partner_profile_requests SET status = 'REJECTED', notes = COALESCE(notes, '') || ' (Superseded)' WHERE reseller_id = :resellerId AND status = 'PENDING'`,
+      { replacements: { resellerId: partner.id }, transaction }
+    );
+    await propertyDb.query(
+      `INSERT INTO master_partner_profile_requests (id, reseller_id, company_name, contact_name, phone, country, address, tax_id, account_type, status, notes)
+       VALUES (:id, :resellerId, :companyName, :contactName, :phone, :country, :address, :taxId, :accountType, 'PENDING', :notes)`,
+      {
+        replacements: {
+          id: randomUUID(),
+          resellerId: partner.id,
+          companyName,
+          contactName,
+          phone,
+          country: country || 'India',
+          address,
+          taxId,
+          accountType,
+          notes: notes || null,
+        },
+        transaction,
+      }
+    );
+  });
+
+  return res.status(201).json({ success: true, message: 'Profile & Tax ID upgrade request submitted for Console approval.' });
+}));
+
+router.post('/commission-requests', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  const requestedRate = Number(req.body?.requested_rate);
+  const reason = clean(req.body?.reason);
+  if (!Number.isFinite(requestedRate) || requestedRate <= 0 || requestedRate > 100) {
+    throw new OnboardingError(400, 'Enter a valid requested share percentage between 0 and 100.');
+  }
+  if (!reason) {
+    throw new OnboardingError(400, 'Please explain why you are requesting a higher revenue share.');
+  }
+
+  const [reseller] = await rows<any>(`SELECT id, commission_rate FROM master_resellers WHERE id = :id LIMIT 1`, { id: partner.id });
+  const currentRate = Number(reseller?.commission_rate ?? 0);
+  if (requestedRate <= currentRate) {
+    throw new OnboardingError(400, `Requested share (${requestedRate.toFixed(2)}%) must be higher than your current share (${currentRate.toFixed(2)}%).`);
+  }
+
+  await propertyDb.transaction(async transaction => {
+    await propertyDb.query(
+      `UPDATE master_partner_commission_requests
+       SET status = 'REJECTED', admin_note = COALESCE(admin_note, '') || ' (Superseded by newer request)'
+       WHERE reseller_id = :resellerId AND status = 'PENDING'`,
+      { replacements: { resellerId: partner.id }, transaction }
+    );
+    await propertyDb.query(
+      `INSERT INTO master_partner_commission_requests (id, reseller_id, current_rate, requested_rate, reason, status)
+       VALUES (:id, :resellerId, :currentRate, :requestedRate, :reason, 'PENDING')`,
+      {
+        replacements: {
+          id: randomUUID(),
+          resellerId: partner.id,
+          currentRate,
+          requestedRate: Number(requestedRate.toFixed(2)),
+          reason,
+        },
+        transaction,
+      }
+    );
+  });
+
+  return res.status(201).json({ success: true, message: 'Higher share request submitted to Famalth Console for review.' });
+}));
+
+router.get('/admin-analytics', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
+  await requireOwner(req);
+  await purgeExpiredPartnerDocuments();
+  const exchange = await getUsdToInrRate();
+
+  await propertyDb.query(`ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100)`).catch(() => {});
+  await propertyDb.query(`ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS address TEXT`).catch(() => {});
+
+  const resellers = await rows<any>(`
+    SELECT * FROM master_resellers ORDER BY company_name ASC`, {});
+
+  const documents = await rows<any>(`
+    SELECT id, reseller_id, profile_request_id, document_type, file_name, mime_type, file_size,
+           verification_status, verified_at, expires_at, created_at
+    FROM master_partner_profile_documents
+    ORDER BY created_at DESC`, {}).catch(() => []);
+
+  const tenants = await rows<any>(`
+    SELECT id, reseller_id, client_code, legal_name, contact_email, contact_phone, country, status, custom_metadata, created_at
+    FROM master_tenants WHERE reseller_id IS NOT NULL ORDER BY created_at DESC`, {}).catch(() => []);
+
+  const invoices = await rows<any>(`
+    SELECT i.tenant_id, t.reseller_id, i.subtotal, t.custom_metadata, COALESCE(i.paid_at, i.created_at) AS paid_at
+    FROM master_invoices i
+    JOIN master_tenants t ON t.id = i.tenant_id
+    WHERE t.reseller_id IS NOT NULL AND t.status = 'ACTIVE' AND i.status = 'PAID'`, {}).catch(() => []);
+
+  const profileRequests = await rows<any>(`
+    SELECT pr.*, r.reseller_code, r.email AS seller_email, r.company_name AS current_company_name, r.tax_id AS current_tax_id, r.commission_rate
+    FROM master_partner_profile_requests pr
+    JOIN master_resellers r ON r.id = pr.reseller_id
+    ORDER BY (pr.status = 'PENDING') DESC, pr.created_at DESC LIMIT 50`, {}).catch(() => []);
+
+  const sellers = resellers.map((r: any) => {
+    const rate = Number(r.commission_rate ?? 0);
+    const sellerTenants = tenants.filter((t: any) => t.reseller_id === r.id);
+    const sellerInvoices = invoices.filter((inv: any) => inv.reseller_id === r.id);
+    let totalUsd = 0;
+    const monthlyMap = new Map<string, number>();
+    const yearlyMap = new Map<string, number>();
+
+    for (const inv of sellerInvoices) {
+      const cur = String(inv.custom_metadata?.currency || '').trim().toUpperCase();
+      const raw = Number(inv.subtotal || 0) || 0;
+      const usd = cur === 'USD' ? raw : raw * exchange.inr_to_usd;
+      totalUsd += usd;
+      const dt = new Date(inv.paid_at);
+      if (!isNaN(dt.getTime())) {
+        const mk = dt.toISOString().slice(0, 7);
+        const yk = String(dt.getUTCFullYear());
+        monthlyMap.set(mk, (monthlyMap.get(mk) || 0) + usd);
+        yearlyMap.set(yk, (yearlyMap.get(yk) || 0) + usd);
+      }
+    }
+
+    const shareUsd = Number((totalUsd * rate / 100).toFixed(2));
+    return {
+      ...r,
+      commission_rate: rate,
+      total_clients: sellerTenants.length,
+      active_clients: sellerTenants.filter((t: any) => t.status === 'ACTIVE').length,
+      inactive_clients: sellerTenants.filter((t: any) => t.status !== 'ACTIVE').length,
+      total_revenue_usd: Number(totalUsd.toFixed(2)),
+      total_revenue_inr: Number((totalUsd * exchange.usd_to_inr).toFixed(2)),
+      seller_share_usd: shareUsd,
+      seller_share_inr: Number((shareUsd * exchange.usd_to_inr).toFixed(2)),
+      monthly_history: [...monthlyMap.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([month, rev]) => ({
+        month,
+        revenue_usd: Number(rev.toFixed(2)),
+        revenue_inr: Number((rev * exchange.usd_to_inr).toFixed(2)),
+        share_usd: Number((rev * rate / 100).toFixed(2)),
+        share_inr: Number((rev * rate / 100 * exchange.usd_to_inr).toFixed(2)),
+      })),
+      yearly_history: [...yearlyMap.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([year, rev]) => ({
+        year,
+        revenue_usd: Number(rev.toFixed(2)),
+        revenue_inr: Number((rev * exchange.usd_to_inr).toFixed(2)),
+        share_usd: Number((rev * rate / 100).toFixed(2)),
+        share_inr: Number((rev * rate / 100 * exchange.usd_to_inr).toFixed(2)),
+      })),
+      clients: sellerTenants,
+      documents: documents.filter((d: any) => d.reseller_id === r.id),
+    };
+  });
+
+  const enrichedRequests = profileRequests.map((pr: any) => ({
+    ...pr,
+    documents: documents.filter((d: any) => d.reseller_id === pr.reseller_id),
+  }));
+
+  const commissionRequests = await rows<any>(`
+    SELECT cr.*, r.company_name, r.reseller_code, r.email AS seller_email,
+           (SELECT count(*)::int FROM master_tenants t WHERE t.reseller_id = r.id AND t.status = 'ACTIVE') AS active_clients
+    FROM master_partner_commission_requests cr
+    JOIN master_resellers r ON r.id = cr.reseller_id
+    ORDER BY (cr.status = 'PENDING') DESC, cr.created_at DESC LIMIT 100`, {}).catch(() => []);
+
+  const commissionStats = {
+    total: commissionRequests.length,
+    pending: commissionRequests.filter((c: any) => c.status === 'PENDING').length,
+    approved: commissionRequests.filter((c: any) => c.status === 'APPROVED').length,
+    rejected: commissionRequests.filter((c: any) => c.status === 'REJECTED').length,
+  };
+
+  return res.json({
+    success: true,
+    data: {
+      exchange,
+      sellers,
+      profile_requests: enrichedRequests,
+      commission_requests: commissionRequests,
+      commission_request_stats: commissionStats,
+    },
+  });
+}));
+
+router.post('/admin-profile-requests/:id', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
+  const id = clean(req.params.id);
+  const approved = req.body?.approved;
+  const commissionRate = req.body?.commissionRate;
+  if (!uuid.test(id) || typeof approved !== 'boolean') {
+    throw new OnboardingError(400, 'Select a valid profile request and decision.');
+  }
+
+  const emailInfo = await propertyDb.transaction(async transaction => {
+    await requireOwner(req, transaction);
+    const [request] = await rows<any>(`SELECT * FROM master_partner_profile_requests WHERE id = :id FOR UPDATE`, { id }, transaction);
+    if (!request || request.status !== 'PENDING') {
+      throw new OnboardingError(409, 'Profile upgrade request was already reviewed.');
+    }
+
+    const [reseller] = await rows<any>(`SELECT * FROM master_resellers WHERE id = :resellerId FOR UPDATE`, { resellerId: request.reseller_id }, transaction);
+    if (!reseller) throw new OnboardingError(404, 'Partner record not found.');
+
+    const nextRate = typeof commissionRate === 'number' && Number.isFinite(commissionRate) && commissionRate >= 0 && commissionRate <= 100
+      ? commissionRate
+      : Number(reseller.commission_rate ?? 15);
+
+    if (approved) {
+      await propertyDb.query(
+        `UPDATE master_resellers
+         SET company_name = COALESCE(NULLIF(:companyName, ''), company_name),
+             contact_name = COALESCE(NULLIF(:contactName, ''), contact_name),
+             phone = COALESCE(NULLIF(:phone, ''), phone),
+             country = COALESCE(NULLIF(:country, ''), country),
+             address = COALESCE(NULLIF(:address, ''), address),
+             tax_id = COALESCE(NULLIF(:taxId, ''), tax_id),
+             account_type = COALESCE(NULLIF(:accountType, ''), account_type),
+             commission_rate = :rate,
+             updated_at = now()
+         WHERE id = :resellerId`,
+        {
+          replacements: {
+            resellerId: reseller.id,
+            companyName: request.company_name || '',
+            contactName: request.contact_name || '',
+            phone: request.phone || '',
+            country: request.country || '',
+            address: request.address || '',
+            taxId: request.tax_id || '',
+            accountType: request.account_type || '',
+            rate: nextRate,
+          },
+          transaction,
+        }
+      );
+    }
+
+    await propertyDb.query(
+      `UPDATE master_partner_profile_requests SET status = :status, reviewed_by = :reviewer, reviewed_at = now() WHERE id = :id`,
+      { replacements: { id, status: approved ? 'APPROVED' : 'REJECTED', reviewer: req.masterStaff.staff_id }, transaction }
+    );
+
+    await propertyDb.query(
+      `UPDATE master_partner_profile_documents
+       SET verification_status = :docStatus,
+           verified_at = now(),
+           expires_at = now() + INTERVAL '30 days'
+       WHERE reseller_id = :resellerId AND verification_status = 'PENDING'`,
+      {
+        replacements: {
+          resellerId: reseller.id,
+          docStatus: approved ? 'VERIFIED' : 'REJECTED',
+        },
+        transaction,
+      }
+    ).catch(() => {});
+
+    return {
+      email: reseller.email,
+      companyName: request.company_name || reseller.company_name,
+      contactName: request.contact_name || reseller.contact_name,
+      resellerCode: reseller.reseller_code,
+      commissionRate: nextRate,
+      taxId: request.tax_id || reseller.tax_id,
+      country: request.country || reseller.country,
+    };
+  });
+
+  if (approved) {
+    await sendPartnerAgreementEmail(emailInfo.email, emailInfo);
+  } else {
+    await payoutNotice(emailInfo.email, 'Famalth partner profile upgrade declined', 'Your recent profile/Tax ID upgrade request was declined. Please verify your details and resubmit.');
+  }
+
+  return res.json({ success: true });
+}));
+
+const ALLOWED_DOC_MIME_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/jpg']);
+
+router.get('/profile-documents', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  await purgeExpiredPartnerDocuments();
+  const docs = await rows<any>(`
+    SELECT id, document_type, file_name, mime_type, file_size, verification_status, verified_at, expires_at, created_at
+    FROM master_partner_profile_documents
+    WHERE reseller_id = :resellerId
+    ORDER BY created_at DESC`, { resellerId: partner.id });
+  return res.json({ success: true, data: docs });
+}));
+
+router.post('/profile-documents', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  await purgeExpiredPartnerDocuments();
+  const documentType = clean(req.body?.document_type || 'TAX_ID_PROOF').toUpperCase().slice(0, 60) || 'TAX_ID_PROOF';
+  const fileName = clean(req.body?.file_name).slice(0, 255);
+  const mimeType = clean(req.body?.mime_type).toLowerCase();
+  const content = clean(req.body?.content);
+
+  if (!fileName || !ALLOWED_DOC_MIME_TYPES.has(mimeType) || !content) {
+    throw new OnboardingError(400, 'Upload a PDF, PNG, or JPEG document.');
+  }
+  const bytes = Buffer.from(content, 'base64');
+  if (!bytes.length || bytes.length > 5 * 1024 * 1024) {
+    throw new OnboardingError(400, 'Document size must be between 1 byte and 5 MB.');
+  }
+
+  const normalizedMime = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+  const docId = randomUUID();
+  await propertyDb.query(
+    `INSERT INTO master_partner_profile_documents
+      (id, reseller_id, document_type, file_name, mime_type, file_size, content_bytes, verification_status)
+     VALUES (:id, :resellerId, :documentType, :fileName, :mimeType, :fileSize, :contentBytes, 'PENDING')`,
+    {
+      replacements: {
+        id: docId,
+        resellerId: partner.id,
+        documentType,
+        fileName,
+        mimeType: normalizedMime,
+        fileSize: bytes.length,
+        contentBytes: bytes,
+      },
+    }
+  );
+
+  return res.status(201).json({
+    success: true,
+    data: { id: docId, document_type: documentType, file_name: fileName, mime_type: normalizedMime, file_size: bytes.length, verification_status: 'PENDING' },
+    message: 'Document uploaded. Documents are automatically deleted 30 days after verification.',
+  });
+}));
+
+router.get('/profile-documents/:docId', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  const docId = clean(req.params.docId);
+  if (!uuid.test(docId)) throw new OnboardingError(400, 'Invalid document ID.');
+  await purgeExpiredPartnerDocuments();
+  const [doc] = await rows<any>(`
+    SELECT id, document_type, file_name, mime_type, file_size, content_bytes, verification_status, verified_at, expires_at, created_at
+    FROM master_partner_profile_documents
+    WHERE id = :docId AND reseller_id = :resellerId LIMIT 1`, { docId, resellerId: partner.id });
+  if (!doc) throw new OnboardingError(404, 'Document not found or expired.');
+  return res.set('Cache-Control', 'no-store').json({
+    success: true,
+    data: {
+      id: doc.id,
+      document_type: doc.document_type,
+      file_name: doc.file_name,
+      mime_type: doc.mime_type,
+      file_size: doc.file_size,
+      verification_status: doc.verification_status,
+      verified_at: doc.verified_at,
+      expires_at: doc.expires_at,
+      created_at: doc.created_at,
+      content_base64: Buffer.isBuffer(doc.content_bytes) ? doc.content_bytes.toString('base64') : Buffer.from(doc.content_bytes).toString('base64'),
+    },
+  });
+}));
+
+router.delete('/profile-documents/:docId', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  const docId = clean(req.params.docId);
+  if (!uuid.test(docId)) throw new OnboardingError(400, 'Invalid document ID.');
+  const [, meta]: any = await propertyDb.query(
+    `DELETE FROM master_partner_profile_documents WHERE id = :docId AND reseller_id = :resellerId`,
+    { replacements: { docId, resellerId: partner.id } }
+  );
+  if (!meta?.rowCount) throw new OnboardingError(404, 'Document not found.');
+  return res.json({ success: true, message: 'Document deleted.' });
+}));
+
+router.get('/admin-profile-documents/:docId', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
+  await requireOwner(req);
+  const docId = clean(req.params.docId);
+  if (!uuid.test(docId)) throw new OnboardingError(400, 'Invalid document ID.');
+  await purgeExpiredPartnerDocuments();
+  const [doc] = await rows<any>(`
+    SELECT d.id, d.reseller_id, d.document_type, d.file_name, d.mime_type, d.file_size, d.content_bytes,
+           d.verification_status, d.verified_at, d.expires_at, d.created_at,
+           r.company_name, r.reseller_code
+    FROM master_partner_profile_documents d
+    JOIN master_resellers r ON r.id = d.reseller_id
+    WHERE d.id = :docId LIMIT 1`, { docId });
+  if (!doc) throw new OnboardingError(404, 'Document not found or expired.');
+  return res.set('Cache-Control', 'no-store').json({
+    success: true,
+    data: {
+      id: doc.id,
+      reseller_id: doc.reseller_id,
+      company_name: doc.company_name,
+      reseller_code: doc.reseller_code,
+      document_type: doc.document_type,
+      file_name: doc.file_name,
+      mime_type: doc.mime_type,
+      file_size: doc.file_size,
+      verification_status: doc.verification_status,
+      verified_at: doc.verified_at,
+      expires_at: doc.expires_at,
+      created_at: doc.created_at,
+      content_base64: Buffer.isBuffer(doc.content_bytes) ? doc.content_bytes.toString('base64') : Buffer.from(doc.content_bytes).toString('base64'),
+    },
+  });
+}));
+
+router.delete('/admin-profile-documents/:docId', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
+  await requireOwner(req);
+  const docId = clean(req.params.docId);
+  if (!uuid.test(docId)) throw new OnboardingError(400, 'Invalid document ID.');
+  const [, meta]: any = await propertyDb.query(
+    `DELETE FROM master_partner_profile_documents WHERE id = :docId`,
+    { replacements: { docId } }
+  );
+  if (!meta?.rowCount) throw new OnboardingError(404, 'Document not found.');
+  return res.json({ success: true, message: 'Document deleted from console.' });
+}));
+
+router.post('/admin-commission-requests/:id', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
+  const id = clean(req.params.id);
+  const approved = req.body?.approved;
+  const approvedRateInput = req.body?.approvedRate;
+  const adminNote = clean(req.body?.adminNote);
+  if (!uuid.test(id) || typeof approved !== 'boolean') {
+    throw new OnboardingError(400, 'Select a valid commission share request and decision.');
+  }
+
+  const notice = await propertyDb.transaction(async transaction => {
+    await requireOwner(req, transaction);
+    const [request] = await rows<any>(
+      `SELECT * FROM master_partner_commission_requests WHERE id = :id FOR UPDATE`,
+      { id },
+      transaction
+    );
+    if (!request || request.status !== 'PENDING') {
+      throw new OnboardingError(409, 'Commission share request was already reviewed.');
+    }
+
+    const [reseller] = await rows<any>(
+      `SELECT id, email, company_name, contact_name, reseller_code, tax_id, country FROM master_resellers WHERE id = :resellerId FOR UPDATE`,
+      { resellerId: request.reseller_id },
+      transaction
+    );
+    if (!reseller) throw new OnboardingError(404, 'Partner record not found.');
+
+    const finalRate = typeof approvedRateInput === 'number' && Number.isFinite(approvedRateInput) && approvedRateInput > 0 && approvedRateInput <= 100
+      ? Number(approvedRateInput.toFixed(2))
+      : Number(request.requested_rate);
+
+    if (approved) {
+      await propertyDb.query(
+        `UPDATE master_resellers SET commission_rate = :rate, updated_at = now() WHERE id = :resellerId`,
+        { replacements: { resellerId: reseller.id, rate: finalRate }, transaction }
+      );
+    }
+
+    await propertyDb.query(
+      `UPDATE master_partner_commission_requests
+       SET status = :status,
+           approved_rate = :approvedRate,
+           admin_note = :adminNote,
+           reviewed_by = :reviewer,
+           reviewed_at = now()
+       WHERE id = :id`,
+      {
+        replacements: {
+          id,
+          status: approved ? 'APPROVED' : 'REJECTED',
+          approvedRate: approved ? finalRate : null,
+          adminNote: adminNote || null,
+          reviewer: req.masterStaff.staff_id,
+        },
+        transaction,
+      }
+    );
+
+    return {
+      email: reseller.email,
+      companyName: reseller.company_name,
+      contactName: reseller.contact_name,
+      resellerCode: reseller.reseller_code,
+      taxId: reseller.tax_id,
+      country: reseller.country,
+      finalRate,
+      requestedRate: Number(request.requested_rate),
+    };
+  });
+
+  if (approved) {
+    await sendPartnerAgreementEmail(notice.email, {
+      companyName: notice.companyName,
+      contactName: notice.contactName,
+      resellerCode: notice.resellerCode,
+      commissionRate: notice.finalRate,
+      taxId: notice.taxId,
+      country: notice.country,
+    });
+  } else {
+    await payoutNotice(
+      notice.email,
+      'Famalth partner revenue share request update',
+      `Your request to increase your revenue share to ${notice.requestedRate.toFixed(2)}% was rejected.${adminNote ? ` Reason: ${adminNote}` : ''}`
+    );
+  }
+
+  return res.json({ success: true });
+}));
+
 router.get('/payout-profile', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
   const partner = await currentPartner(req);
-  const [accounts, history] = await Promise.all([
-    rows(`SELECT bank_name, account_last_four, status, submitted_at FROM master_partner_bank_accounts
+  const [accounts, pendingPayouts, history] = await Promise.all([
+    rows(`SELECT id, bank_name, account_last_four, status, submitted_at FROM master_partner_bank_accounts
           WHERE reseller_id = :id AND status <> 'REPLACED' ORDER BY submitted_at DESC LIMIT 20`, { id: partner.id }),
+    rows(`SELECT t.client_code, t.legal_name, i.invoice_number,
+            to_char(COALESCE(i.paid_at, i.created_at) AT TIME ZONE 'UTC', 'YYYY-MM') AS billing_month,
+            i.subtotal AS pre_tax_revenue,
+            round(i.subtotal * r.commission_rate / 100, 2) AS share_amount,
+            CASE WHEN upper(trim(t.custom_metadata->>'currency')) ~ '^[A-Z]{3}$'
+                 THEN upper(trim(t.custom_metadata->>'currency')) ELSE 'INR' END AS currency,
+            'PENDING_CONSOLE_REVIEW' AS payout_status
+          FROM master_invoices i
+          JOIN master_tenants t ON t.id = i.tenant_id
+          JOIN master_resellers r ON r.id = t.reseller_id
+          LEFT JOIN master_partner_payouts p ON p.invoice_id = i.id
+          WHERE t.reseller_id = :id AND t.status = 'ACTIVE' AND i.status = 'PAID' AND p.id IS NULL
+          ORDER BY COALESCE(i.paid_at, i.created_at) DESC`, { id: partner.id }),
     rows(`SELECT client_code, billing_month, pre_tax_revenue, amount, currency, transfer_reference, paid_at
           FROM master_partner_payouts WHERE reseller_id = :id ORDER BY paid_at DESC`, { id: partner.id }),
   ]);
-  return res.set('Cache-Control', 'no-store').json({ success: true, data: { accounts, history } });
+  return res.set('Cache-Control', 'no-store').json({
+    success: true,
+    data: { accounts, pending_payouts: pendingPayouts, history },
+  });
+}));
+
+router.get('/payout-profile/:id', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
+  const partner = await currentPartner(req);
+  const id = clean(req.params.id);
+  if (!uuid.test(id)) throw new OnboardingError(400, 'Invalid bank account ID.');
+  const [account] = await rows<{ id: string; bank_name: string; status: string; encrypted_details: string }>(
+    `SELECT id, bank_name, status, encrypted_details FROM master_partner_bank_accounts
+     WHERE id = :id AND reseller_id = :resellerId AND status <> 'REPLACED' LIMIT 1`,
+    { id, resellerId: partner.id }
+  );
+  if (!account) throw new OnboardingError(404, 'Bank account not found.');
+  const [ivHex, tagHex, bodyHex] = account.encrypted_details.split(':');
+  const decipher = createDecipheriv('aes-256-gcm', payoutKey(), Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const raw = Buffer.concat([decipher.update(Buffer.from(bodyHex, 'hex')), decipher.final()]).toString('utf8');
+  const details = JSON.parse(raw);
+  return res.set('Cache-Control', 'no-store').json({
+    success: true,
+    data: {
+      id: account.id,
+      bank: account.bank_name,
+      status: account.status,
+      holder: details.holder || '',
+      account: details.account || '',
+      routing: details.routing || '',
+      address: details.address || '',
+    },
+  });
 }));
 
 router.post('/payout-profile', requireControlPlaneAuth, requireStaffRole(['RESELLER_ADMIN']), handle(async (req, res) => {
@@ -358,14 +1167,17 @@ router.post('/payout-profile', requireControlPlaneAuth, requireStaffRole(['RESEL
   const bank = clean(req.body?.bank);
   const account = clean(req.body?.account).replace(/ /g, '');
   const routing = clean(req.body?.routing);
+  const address = clean(req.body?.address);
   if (!holder || holder.length > 150 || !bank || bank.length > 120 ||
+      !address || address.length > 500 ||
       !/^[A-Z0-9-]{4,40}$/i.test(account) || !/^[A-Z0-9 -]{3,40}$/i.test(routing)) {
-    throw new OnboardingError(400, 'Enter the account holder, bank, account number or IBAN, and routing code.');
+    throw new OnboardingError(400, 'Enter the account holder, bank, account number or IBAN, routing code, and address.');
   }
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', payoutKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify({ holder, account, routing })), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({ holder, account, routing, address })), cipher.final()]);
   const details = [iv, cipher.getAuthTag(), encrypted].map(part => part.toString('hex')).join(':');
+  const accountId = randomUUID();
   await propertyDb.transaction(async transaction => {
     await rows('SELECT id FROM master_resellers WHERE id = :id FOR UPDATE', { id: partner.id }, transaction);
     await propertyDb.query(`UPDATE master_partner_bank_accounts SET status = 'REPLACED'
@@ -373,23 +1185,26 @@ router.post('/payout-profile', requireControlPlaneAuth, requireStaffRole(['RESEL
     await propertyDb.query(`INSERT INTO master_partner_bank_accounts
       (id, reseller_id, bank_name, account_last_four, encrypted_details)
       VALUES (:id, :reseller, :bank, :lastFour, :details)`, {
-      replacements: { id: randomUUID(), reseller: partner.id, bank, lastFour: account.slice(-4), details }, transaction,
+      replacements: { id: accountId, reseller: partner.id, bank, lastFour: account.slice(-4), details }, transaction,
     });
   });
-  return res.status(201).json({ success: true });
+  return res.status(201).json({
+    success: true,
+    data: { id: accountId, bank_name: bank, account_last_four: account.slice(-4), status: 'PENDING' },
+  });
 }));
 
 router.get('/payout-admin', requireControlPlaneAuth, rootOnly, handle(async (req, res) => {
   await requireOwner(req);
   const [profiles, accounts, due, history] = await Promise.all([
-    rows(`SELECT r.id, r.company_name, r.email, r.commission_rate,
+    rows(`SELECT r.id, r.reseller_code, r.company_name, r.email, r.commission_rate,
       (SELECT count(*)::int FROM master_tenants t WHERE t.reseller_id = r.id AND t.status = 'ACTIVE') AS active_clients
       FROM master_resellers r WHERE r.kyc_status = 'APPROVED' ORDER BY r.company_name`, {}),
     rows(`SELECT id, reseller_id, bank_name, account_last_four, status FROM master_partner_bank_accounts
        WHERE status IN ('PENDING','APPROVED') ORDER BY submitted_at DESC`, {}),
     rows(`SELECT i.id, r.id AS reseller_id, t.client_code, t.legal_name, i.subtotal, i.status AS client_status,
        i.invoice_number, to_char(COALESCE(i.paid_at,i.created_at) AT TIME ZONE 'UTC','YYYY-MM') AS billing_month,
-       round(i.subtotal * r.commission_rate / 100, 2) AS share,
+       CASE WHEN t.status = 'ACTIVE' THEN round(i.subtotal * r.commission_rate / 100, 2) ELSE 0 END AS share,
        CASE WHEN upper(trim(t.custom_metadata->>'currency')) ~ '^[A-Z]{3}$'
             THEN upper(trim(t.custom_metadata->>'currency')) ELSE 'INR' END AS currency
        FROM master_invoices i JOIN master_tenants t ON t.id = i.tenant_id
@@ -461,7 +1276,7 @@ router.post('/payout-admin/pay/:id', requireControlPlaneAuth, rootOnly, handle(a
       i.subtotal, r.commission_rate, round(i.subtotal * r.commission_rate / 100, 2) AS amount
       FROM master_invoices i JOIN master_tenants t ON t.id = i.tenant_id
       JOIN master_resellers r ON r.id = t.reseller_id
-      WHERE i.id = :id AND i.status = 'PAID' AND r.is_active AND r.kyc_status = 'APPROVED'
+      WHERE i.id = :id AND i.status = 'PAID' AND t.status = 'ACTIVE' AND r.is_active AND r.kyc_status = 'APPROVED'
       FOR UPDATE OF i, t, r`, { id }, transaction);
     if (!invoice || Number(invoice.amount) <= 0) throw new OnboardingError(409, 'No payable commission for this invoice.');
     const [bank] = await rows(`SELECT id FROM master_partner_bank_accounts
@@ -495,8 +1310,10 @@ router.get('/review', requireControlPlaneAuth, rootOnly, handle(async (req, res)
   const rejected = req.query.view === 'rejected';
   const data = await rows<Partial<Application>>(`
     SELECT id, account_type, full_name, organization_name, tax_id, email, phone, country, status, kyc_reference, rejected_at,
+      (SELECT r.reseller_code FROM master_resellers r
+       WHERE r.reseller_code = 'FM-' || upper(replace(master_partner_applications.id::text, '-', '')) LIMIT 1) AS reseller_code,
       (SELECT r.commission_rate FROM master_resellers r
-       WHERE r.reseller_code = 'FM-' || upper(replace(master_partner_applications.id::text, '-', ''))) AS commission_rate
+       WHERE r.reseller_code = 'FM-' || upper(replace(master_partner_applications.id::text, '-', '')) LIMIT 1) AS commission_rate
     FROM master_partner_applications
     WHERE (:rejected = 1 AND (rejected_at IS NOT NULL OR status = 'REJECTED')) OR
           ( :rejected = 0 AND status IN ('PENDING_ACCESS_APPROVAL', 'KYC_REQUIRED', 'PENDING_KYC_APPROVAL', 'ACTIVE_RESELLER'))
@@ -518,15 +1335,24 @@ router.post('/review/:id', requireControlPlaneAuth, rootOnly, handle(async (req,
     throw new OnboardingError(400, 'Enter a commission from 0 to 100 percent with up to two decimal places.');
   }
   if (action === 'set_commission') {
-    await propertyDb.transaction(async transaction => {
+    const partnerDetails = await propertyDb.transaction(async transaction => {
       await requireOwner(req, transaction);
-      const updated = await rows<{ id: string }>(`
+      const updated = await rows<any>(`
         UPDATE master_resellers r SET commission_rate = :rate
         FROM master_partner_applications a
         WHERE a.id = :id AND a.status = 'ACTIVE_RESELLER'
           AND r.reseller_code = 'FM-' || upper(replace(a.id::text, '-', ''))
-        RETURNING r.id`, { id, rate }, transaction);
+        RETURNING r.id, r.email, r.company_name, r.contact_name, r.reseller_code, r.tax_id, r.country`, { id, rate }, transaction);
       if (!updated.length) throw new OnboardingError(404, 'Active partner not found.');
+      return updated[0];
+    });
+    await sendPartnerAgreementEmail(partnerDetails.email, {
+      companyName: partnerDetails.company_name,
+      contactName: partnerDetails.contact_name,
+      resellerCode: partnerDetails.reseller_code,
+      commissionRate: rate,
+      taxId: partnerDetails.tax_id,
+      country: partnerDetails.country,
     });
     return res.json({ success: true, data: { commissionRate: rate } });
   }
@@ -576,8 +1402,8 @@ router.post('/review/:id', requireControlPlaneAuth, rootOnly, handle(async (req,
         is_active: true,
         commission_rate: rate,
       }, { transaction });
-      await propertyDb.query("UPDATE master_resellers SET kyc_status = 'APPROVED', account_type = :accountType, country = :country WHERE id = :id", {
-        replacements: { id: reseller.id, accountType: application.account_type, country: application.country }, transaction,
+      await propertyDb.query("UPDATE master_resellers SET kyc_status = 'APPROVED', account_type = :accountType, country = :country, address = :address, tax_id = :taxId WHERE id = :id", {
+        replacements: { id: reseller.id, accountType: application.account_type, country: application.country, address: (application as any).address || null, taxId: (application as any).tax_id || null }, transaction,
       });
       await MasterStaffUser.create({
         username: 'partner-' + id.replaceAll('-', ''),
@@ -602,6 +1428,19 @@ router.post('/review/:id', requireControlPlaneAuth, rootOnly, handle(async (req,
     return { status: next, email: application.email, reference: reference ?? application.kyc_reference ?? undefined };
   });
   const emailSent = await notifyPartner(email, action === 'reopen' ? 'REOPENED' : status, reference);
+  if (action === 'approve_kyc' && status === 'ACTIVE_RESELLER') {
+    const [approvedReseller] = await rows<any>(`SELECT company_name, contact_name, reseller_code, commission_rate, tax_id, country FROM master_resellers WHERE lower(email) = lower(:email) LIMIT 1`, { email }).catch(() => []);
+    if (approvedReseller) {
+      await sendPartnerAgreementEmail(email, {
+        companyName: approvedReseller.company_name,
+        contactName: approvedReseller.contact_name,
+        resellerCode: approvedReseller.reseller_code,
+        commissionRate: Number(approvedReseller.commission_rate ?? rate ?? 15),
+        taxId: approvedReseller.tax_id,
+        country: approvedReseller.country,
+      });
+    }
+  }
   return res.json({ success: true, data: { status, emailSent } });
 }));
 

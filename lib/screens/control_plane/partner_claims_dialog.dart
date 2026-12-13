@@ -351,63 +351,183 @@ class _PartnerClaimsDialogState extends State<PartnerClaimsDialog> {
                 Expanded(
                   child: TextField(
                     enabled: !_busy,
-                    decoration: const InputDecoration(
-                        labelText: 'Business name, city, or phone'),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      labelText: 'Business name, city, or phone',
+                      isDense: true,
+                    ),
                     textInputAction: TextInputAction.search,
                     onChanged: (value) => _query = value,
                     onSubmitted: (_) => _search(),
                   ),
                 ),
-                TextButton(
-                    onPressed: _busy ? null : _search,
-                    child: const Text('Search')),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                  onPressed: _busy ? null : _search,
+                  icon: const Icon(Icons.search, size: 16),
+                  label: const Text('Search'),
+                ),
               ],
             ),
+            const SizedBox(height: 10),
             for (final property in _matches)
-              ListTile(
-                title: Text(property['property_name'].toString()),
-                subtitle: Text([
-                  if (property['city'] != null) property['city'],
-                  property['status'],
-                  property['claimed'] == true ? 'Claimed' : 'Unclaimed',
-                ].join(' · ')),
-                trailing: property['can_claim'] == true
-                    ? TextButton(
-                        onPressed: _busy ? null : () => _request(property),
-                        child: const Text('Request Claim'),
-                      )
-                    : null,
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFEEF2FF),
+                    child: Icon(Icons.storefront_rounded, color: Color(0xFF4F46E5), size: 18),
+                  ),
+                  title: Text(property['property_name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text([
+                    if (property['city'] != null) property['city'],
+                    property['status'],
+                    property['claimed'] == true ? 'Claimed' : 'Unclaimed',
+                  ].join(' · ')),
+                  trailing: property['can_claim'] == true
+                      ? FilledButton.tonal(
+                          onPressed: _busy ? null : () => _request(property),
+                          child: const Text('Request Claim'),
+                        )
+                      : null,
+                ),
               ),
           ],
           if (_busy) const LinearProgressIndicator(),
-          if (_feedback != null) Text(_feedback!),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(widget.isReseller ? 'My Claims' : 'Pending Claims'),
-            trailing: IconButton(
-              tooltip: 'Refresh claims',
-              onPressed: _busy ? null : () => _run(_loadClaims),
-              icon: const Icon(Icons.refresh),
+          if (_feedback != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0F9FF),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFBAE6FD)),
+              ),
+              child: Text(_feedback!, style: const TextStyle(color: Color(0xFF0369A1), fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.handshake_outlined, color: Color(0xFF4F46E5), size: 18),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.isReseller ? 'My Partner Claims' : 'Pending Partner Claims',
+                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                          ),
+                          Text(
+                            '${_claims.length} record(s) · Client ownership & verification queue',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : () => _run(_loadClaims),
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('Refresh'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                const Divider(height: 1),
+                const SizedBox(height: 14),
+                if (_claims.isEmpty && !_busy)
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEEF2FF),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.inbox_outlined, color: Color(0xFF4F46E5), size: 28),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'No Pending Claims',
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Partner ownership claims and client verification requests will appear here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final claim in _claims)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFE0F2FE),
+                        child: Icon(Icons.verified_user_outlined, color: Color(0xFF0284C7), size: 18),
+                      ),
+                      title: Text(claim['property_name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text([
+                        if (claim['reseller_name'] != null) claim['reseller_name'],
+                        claim['status'].toString().replaceAll('_', ' '),
+                        if ((claim['note'] ?? '').toString().isNotEmpty) claim['note'],
+                      ].join('\n')),
+                      trailing: _claimAction(claim),
+                    ),
+                  ),
+              ],
             ),
           ),
-          if (_claims.isEmpty && !_busy) const Text('No claims to display.'),
-          for (final claim in _claims)
-            ListTile(
-              title: Text(claim['property_name'].toString()),
-              subtitle: Text([
-                if (claim['reseller_name'] != null) claim['reseller_name'],
-                claim['status'].toString().replaceAll('_', ' '),
-                if ((claim['note'] ?? '').toString().isNotEmpty) claim['note'],
-              ].join('\n')),
-              trailing: _claimAction(claim),
-            ),
         ],
       ),
     );
     if (!widget.isReseller) return content;
     return AlertDialog(
-      title: const Text('Client Directory & Claims'),
-      content: SizedBox(width: 640, child: content),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text('Client Directory & Claims', style: TextStyle(fontWeight: FontWeight.w800)),
+      content: SizedBox(width: 660, child: content),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(context),

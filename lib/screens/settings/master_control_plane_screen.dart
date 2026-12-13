@@ -1,4 +1,5 @@
 import '../control_plane/partner_payout_panel.dart';
+import '../control_plane/partner_admin_analytics_panel.dart';
 import '../../core/currency/currency_service.dart';
 import 'dart:async';
 import 'dart:io';
@@ -877,25 +878,42 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
 
   Widget _buildRequestsTab() {
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Material(
-        color: Colors.white,
+        color: const Color(0xFFF8FAFC),
         child: Column(
           children: [
-            TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              labelColor: Color(0xFF0284C7),
-              unselectedLabelColor: Color(0xFF64748B),
-              indicatorColor: Color(0xFF0284C7),
-              tabs: [
-                _requestTab('Partner Claims', _claimCount),
-                _requestTab('Resellers & KYC', _applicationCount),
-                _requestTab('Partner Transfer Tickets', _transferCount),
-                const Tab(text: 'Rejected KYC History'),
-                const Tab(text: 'Seller Payouts'),
-                const Tab(text: 'Payment History'),
-              ],
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              child: TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                dividerColor: Colors.transparent,
+                indicator: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFC7D2FE)),
+                ),
+                indicatorSize: TabBarIndicatorSize.tab,
+                labelColor: const Color(0xFF4F46E5),
+                unselectedLabelColor: const Color(0xFF64748B),
+                labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 12.5),
+                tabs: [
+                  _requestTab('Partner Claims', _claimCount),
+                  _requestTab('Resellers & KYC', _applicationCount),
+                  _requestTab('Partner Transfer Tickets', _transferCount),
+                  const Tab(text: 'Rejected KYC History'),
+                  const Tab(text: 'Seller Payouts'),
+                  const Tab(text: 'Payment History'),
+                  const Tab(text: 'Seller Revenue & Profiles'),
+                ],
+              ),
             ),
             Expanded(
               child: Padding(
@@ -908,6 +926,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                     PartnerReviewPanel(rejected: true, onRefresh: _refreshRequestCounts),
                     const PartnerPayoutPanel(owner: true),
                     const PartnerPayoutPanel(owner: true, historyOnly: true),
+                    PartnerAdminAnalyticsPanel(onRefresh: _refreshRequestCounts),
                   ],
                 ),
               ),
@@ -3905,7 +3924,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
             ),
             child: const Text(
               'FAMALTH CLOUD',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2),
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12.5, letterSpacing: 1.2),
             ),
           ),
           const SizedBox(width: 14),
@@ -3979,24 +3998,39 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
         ),
         const SizedBox(width: 8),
       ],
-      bottom: TabBar(
-        controller: _tabController,
-        isScrollable: true,
-        indicatorColor: const Color(0xFF0284C7),
-        indicatorWeight: 3,
-        labelColor: const Color(0xFF0284C7),
-        unselectedLabelColor: const Color(0xFF64748B),
-        tabs: [
-          const Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 18), text: 'Fleet Overview'),
-          const Tab(icon: Icon(Icons.apartment_rounded, size: 18), text: 'Tenants & Outlets'),
-          const Tab(icon: Icon(Icons.headset_mic_rounded, size: 18), text: 'Support Console'),
-          const Tab(icon: Icon(Icons.terminal_rounded, size: 18), text: 'Data Doctor (SQL)'),
-          const Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Relationship Managers'),
-          const Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 18), text: 'Staff & IAM Roles'),
-          const Tab(icon: Icon(Icons.monitor_heart_rounded, size: 18), text: 'Server Health'),
-          if (_isSoftwareOwner)
-            _requestTab('Requests', _claimCount + _applicationCount + _transferCount, main: true),
-        ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(62),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(
+              top: BorderSide(color: Color(0xFFF1F5F9)),
+              bottom: BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+          ),
+          child: TabBar(
+            controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            indicatorColor: const Color(0xFF4F46E5),
+            indicatorWeight: 3,
+            labelColor: const Color(0xFF4F46E5),
+            unselectedLabelColor: const Color(0xFF64748B),
+            labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+            tabs: [
+              const Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 18), text: 'Fleet Overview'),
+              const Tab(icon: Icon(Icons.apartment_rounded, size: 18), text: 'Tenants & Outlets'),
+              const Tab(icon: Icon(Icons.headset_mic_rounded, size: 18), text: 'Support Console'),
+              const Tab(icon: Icon(Icons.terminal_rounded, size: 18), text: 'Data Doctor (SQL)'),
+              const Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Relationship Managers'),
+              const Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 18), text: 'Staff & IAM Roles'),
+              const Tab(icon: Icon(Icons.monitor_heart_rounded, size: 18), text: 'Server Health'),
+              if (_isSoftwareOwner)
+                _requestTab('Requests', _claimCount + _applicationCount + _transferCount, main: true),
+            ],
+          ),
+        ),
       ),
     );
   }

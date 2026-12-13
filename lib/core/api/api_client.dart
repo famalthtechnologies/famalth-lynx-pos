@@ -511,7 +511,7 @@ class ApiClient {
     }
     final data = jsonDecode(response.body);
     if (response.statusCode >= 400 || (data is Map && data['success'] == false)) {
-      if (response.statusCode == 503 || (data is Map && data['maintenance'] == true)) {
+      if (data is Map && data['maintenance'] == true) {
         // Admin console is strictly exempt from client terminal lockout
         if (isAdminConsole) {
           return {
