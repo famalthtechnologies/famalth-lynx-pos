@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:retailpos/screens/auth/login_screen.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../controllers/public/outlet_controller.dart';
 import '../../controllers/public/recovery_controller.dart';
@@ -84,6 +86,16 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
   // Link Without Restore State
   bool _restoreDatabaseOnLink = false;
+  bool _acceptedPrivacy = false;
+
+  static const _privacyUrl = 'https://www.famalth.com/legal/privacy-policy';
+  static const _termsUrl = 'https://www.famalth.com/legal/terms-of-use';
+  static const _supportUrl = 'https://www.famalth.com/support';
+
+  Future<void> _openLegalUrl(String url) async {
+    final uri = Uri.parse(url);
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 
   final outletCtrl = OutletController();
   final recoveryCtrl = RecoveryController();
@@ -704,19 +716,22 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                           style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F)),
                         ),
                         const SizedBox(height: 8),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          value: enableCloud,
-                          title: const Text(
-                            "Enable Cloud Backup for this restored outlet now",
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        Material(
+                          color: Colors.transparent,
+                          child: CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: enableCloud,
+                            title: const Text(
+                              "Enable Cloud Backup for this restored outlet now",
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                            onChanged: (val) {
+                              setDialogState(() {
+                                enableCloud = val ?? false;
+                              });
+                            },
                           ),
-                          onChanged: (val) {
-                            setDialogState(() {
-                              enableCloud = val ?? false;
-                            });
-                          },
                         ),
                       ],
                     ),
@@ -890,6 +905,56 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               ),
             ],
           ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.42,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 22),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '© Famalth',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFFBFDBFE), fontWeight: FontWeight.w500),
+                    ),
+                    Wrap(
+                      spacing: 14,
+                      children: [
+                        InkWell(
+                          onTap: () => _openLegalUrl(_supportUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Help', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _openLegalUrl(_privacyUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Privacy', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _openLegalUrl(_termsUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Terms', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -987,7 +1052,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                 ),
             ],
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 18),
           const Text(
             "Setup & Provisioning",
             style: TextStyle(
@@ -997,16 +1062,16 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               letterSpacing: -0.5,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           const Text(
             "Choose a provisioning mode to configure your outlet workstation.",
             style: TextStyle(
               color: Color(0xFFE0E7FF),
-              fontSize: 13,
-              height: 1.4,
+              fontSize: 12.5,
+              height: 1.35,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
           // Interactive Setup Mode Cards
           _buildHeroModeCard(
@@ -1044,9 +1109,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
             ),
           ],
 
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
 
-          // Enterprise Protection Footer (No Bank reference)
+          // Enterprise Protection Footer
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1083,6 +1148,34 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.auto_awesome_outlined, color: Color(0xFF93C5FD), size: 17),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "One unified OS to run, scale, and protect every outlet.",
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 44),
         ],
       ),
     );
@@ -1489,7 +1582,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                 inputDecorationTheme: InputDecorationTheme(
                   filled: true,
                   fillColor: const Color(0xFFF8FAFC),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -1497,6 +1592,10 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: scheme.primary, width: 1.5),
                   ),
                 ),
                 dropdownMenuEntries: _countryEntries,
@@ -1625,18 +1724,67 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         const SizedBox(height: 14),
         // Email Verification Card
         _buildEmailVerificationCard(scheme),
-        const SizedBox(height: 28),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Checkbox(
+              value: _acceptedPrivacy,
+              activeColor: scheme.primary,
+              onChanged: (val) => setState(() => _acceptedPrivacy = val ?? false),
+            ),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                  children: [
+                    const TextSpan(text: 'I accept the '),
+                    TextSpan(
+                      text: 'Privacy Policy',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                      ),
+                      recognizer: TapGestureRecognizer()..onTap = () => _openLegalUrl(_privacyUrl),
+                    ),
+                    const TextSpan(text: ' and '),
+                    TextSpan(
+                      text: 'Terms of Use',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                      ),
+                      recognizer: TapGestureRecognizer()..onTap = () => _openLegalUrl(_termsUrl),
+                    ),
+                    const TextSpan(text: '.'),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         _buildActionButton(
           "Complete Setup & Launch Business",
           Icons.rocket_launch_rounded,
           scheme,
-          _isEmailVerified
-              ? _saveNew
-              : () {
-                  _showError(
-                    "Please verify your contact email address before completing registration.",
-                  );
-                },
+          () {
+            if (!_isEmailVerified) {
+              _showError(
+                "Please verify your contact email address before completing registration.",
+              );
+              return;
+            }
+            if (!_acceptedPrivacy) {
+              _showError(
+                "Please accept the Privacy Policy and Terms of Use before completing registration.",
+              );
+              return;
+            }
+            _saveNew();
+          },
         ),
       ],
     );
@@ -2294,46 +2442,45 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     return InkWell(
       onTap: () => _showModuleSelectorModal(scheme),
       borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: "Feature Set & Active Modules *",
+          labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          prefixIcon: const Icon(Icons.widgets_rounded, size: 20, color: Color(0xFF64748B)),
+          filled: true,
+          fillColor: const Color(0xFFF8FAFC),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          ),
         ),
         child: Row(
           children: [
-            const Icon(Icons.widgets_rounded, size: 20, color: Color(0xFF64748B)),
-            const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    "Feature Set & Active Modules *",
-                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    displayTitle,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+              child: Text(
+                displayTitle,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF0F172A)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
-                color: scheme.primary.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
+                color: scheme.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.tune_rounded, size: 14, color: scheme.primary),
+                  Icon(Icons.tune_rounded, size: 13, color: scheme.primary),
                   const SizedBox(width: 4),
                   Text(
                     'Select',
@@ -2485,53 +2632,53 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                         children: [
                           ActionChip(
                             avatar: const Icon(Icons.point_of_sale_outlined, size: 14),
-                            label: const Text('🛒 Retail POS Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Retail POS Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RETAIL'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.shopping_bag_outlined, size: 14),
-                            label: const Text('🛍️ POS + Stock', style: TextStyle(fontSize: 12)),
+                            label: const Text('POS + Stock', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RETAIL_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.restaurant_outlined, size: 14),
-                            label: const Text('🍽️ Restaurant Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Restaurant Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RESTAURANT'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.restaurant_menu_outlined, size: 14),
-                            label: const Text('🍽️ Restaurant + Stock', style: TextStyle(fontSize: 12)),
+                            label: const Text('Restaurant + Stock', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RESTAURANT_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.local_hospital_outlined, size: 14),
-                            label: const Text('🩺 Clinic / OPD Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Clinic / OPD Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('CLINIC'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.medical_services_outlined, size: 14),
-                            label: const Text('🩺 Clinic + Pharmacy', style: TextStyle(fontSize: 12)),
+                            label: const Text('Clinic + Pharmacy', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('CLINIC_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.inventory_2_outlined, size: 14),
-                            label: const Text('📦 Inventory Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Inventory Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.account_balance_outlined, size: 14),
-                            label: const Text('📊 Accounts Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Accounts Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('ACCOUNTING'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.badge_outlined, size: 14),
-                            label: const Text('👥 HRMS Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('HRMS Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('HRMS'),
                           ),
                           ActionChip(
                             backgroundColor: const Color(0xFFEDE9FE),
                             avatar: const Icon(Icons.all_inclusive, size: 14, color: Color(0xFF7C3AED)),
-                            label: const Text('🌐 All Modules', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
+                            label: const Text('All Modules', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
                             onPressed: () => applySinglePreset('ALL'),
                           ),
                         ],

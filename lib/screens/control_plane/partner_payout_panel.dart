@@ -564,42 +564,45 @@ class _PartnerPayoutPanelState extends State<PartnerPayoutPanel> {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
-                          child: ListTile(
-                            leading: const Icon(Icons.account_balance_outlined, color: Color(0xFF4F46E5)),
-                            title: Text("${account['bank_name']} •••• ${account['account_last_four']}", style: const TextStyle(fontWeight: FontWeight.w700)),
-                            subtitle: Text(
-                              'Submitted: ${(account['submitted_at'] ?? '').toString().split('T').first}',
-                              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                            ),
-                            trailing: Wrap(
-                              spacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Chip(
-                                  backgroundColor: account['status'] == 'APPROVED'
-                                      ? const Color(0xFFECFDF5)
-                                      : (account['status'] == 'DECLINED'
-                                          ? const Color(0xFFFEF2F2)
-                                          : const Color(0xFFFFFBEB)),
-                                  label: Text(
-                                    account['status'].toString(),
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: account['status'] == 'APPROVED'
-                                          ? const Color(0xFF059669)
-                                          : (account['status'] == 'DECLINED'
-                                              ? Colors.red
-                                              : const Color(0xFFD97706)),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: ListTile(
+                              leading: const Icon(Icons.account_balance_outlined, color: Color(0xFF4F46E5)),
+                              title: Text("${account['bank_name']} •••• ${account['account_last_four']}", style: const TextStyle(fontWeight: FontWeight.w700)),
+                              subtitle: Text(
+                                'Submitted: ${(account['submitted_at'] ?? '').toString().split('T').first}',
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                              ),
+                              trailing: Wrap(
+                                spacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Chip(
+                                    backgroundColor: account['status'] == 'APPROVED'
+                                        ? const Color(0xFFECFDF5)
+                                        : (account['status'] == 'DECLINED'
+                                            ? const Color(0xFFFEF2F2)
+                                            : const Color(0xFFFFFBEB)),
+                                    label: Text(
+                                      account['status'].toString(),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: account['status'] == 'APPROVED'
+                                            ? const Color(0xFF059669)
+                                            : (account['status'] == 'DECLINED'
+                                                ? Colors.red
+                                                : const Color(0xFFD97706)),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _busy ? null : () => _submitBank(account),
-                                  icon: const Icon(Icons.edit_outlined, size: 15),
-                                  label: const Text('Edit'),
-                                ),
-                              ],
+                                  OutlinedButton.icon(
+                                    onPressed: _busy ? null : () => _submitBank(account),
+                                    icon: const Icon(Icons.edit_outlined, size: 15),
+                                    label: const Text('Edit'),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -632,23 +635,26 @@ class _PartnerPayoutPanelState extends State<PartnerPayoutPanel> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: const Color(0xFFFDE68A)),
                             ),
-                            child: ListTile(
-                              leading: const Icon(Icons.hourglass_top_rounded, color: Color(0xFFD97706)),
-                              title: Text("${p['legal_name']} (${p['client_code']})", style: const TextStyle(fontWeight: FontWeight.w700)),
-                              subtitle: Text("${p['billing_month']} · ${p['invoice_number']} · Pre-tax ${p['currency']} ${p['pre_tax_revenue']}"),
-                              trailing: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    "${p['currency']} ${p['share_amount']}",
-                                    style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
-                                  ),
-                                  const Text(
-                                    'Pending Console Review',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
-                                  ),
-                                ],
+                            child: Material(
+                              color: Colors.transparent,
+                              child: ListTile(
+                                leading: const Icon(Icons.hourglass_top_rounded, color: Color(0xFFD97706)),
+                                title: Text("${p['legal_name']} (${p['client_code']})", style: const TextStyle(fontWeight: FontWeight.w700)),
+                                subtitle: Text("${p['billing_month']} · ${p['invoice_number']} · Pre-tax ${p['currency']} ${p['pre_tax_revenue']}"),
+                                trailing: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      "${p['currency']} ${p['share_amount']}",
+                                      style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                                    ),
+                                    const Text(
+                                      'Pending Console Review',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
