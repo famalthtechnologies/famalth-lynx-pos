@@ -2805,9 +2805,9 @@ async function toolPaySupplierBill(db, scope, args) {
         return { status: 'NEEDS_INPUT', missingField: 'payAmount', balance, message: `Please provide a valid payAmount (outstanding balance: ${currency.format(balance)}).` };
     }
     const paymentMode = String(args?.paymentMode || 'CASH').trim().toUpperCase();
-    const [pmRows] = await activeDb.query(`SELECT name FROM payment_methods WHERE is_active = TRUE AND UPPER(TRIM(name)) = $1 LIMIT 1`, { bind: [paymentMode] });
+    const [pmRows] = await activeDb.query(`SELECT name FROM payment_methods WHERE outlet_id = $1 AND is_active = TRUE AND UPPER(TRIM(name)) = $2 LIMIT 1`, { bind: [outletId, paymentMode] });
     if (!pmRows?.[0]) {
-        const [activePms] = await activeDb.query(`SELECT name FROM payment_methods WHERE is_active = TRUE ORDER BY id ASC`);
+        const [activePms] = await activeDb.query(`SELECT name FROM payment_methods WHERE outlet_id = $1 AND is_active = TRUE ORDER BY id ASC`, { bind: [outletId] });
         throw new Error(`Payment mode "${paymentMode}" is not active. Active modes: ${(activePms || []).map((p) => p.name).join(', ')}`);
     }
     const spCtrl = require('../controllers/supplier/supplierPayment.controller');

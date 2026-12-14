@@ -3217,11 +3217,14 @@ export async function toolPaySupplierBill(db: any, scope: any, args: any) {
 
   const paymentMode = String(args?.paymentMode || 'CASH').trim().toUpperCase();
   const [pmRows] = await activeDb.query(
-    `SELECT name FROM payment_methods WHERE is_active = TRUE AND UPPER(TRIM(name)) = $1 LIMIT 1`,
-    { bind: [paymentMode] }
+    `SELECT name FROM payment_methods WHERE outlet_id = $1 AND is_active = TRUE AND UPPER(TRIM(name)) = $2 LIMIT 1`,
+    { bind: [outletId, paymentMode] }
   );
   if (!pmRows?.[0]) {
-    const [activePms] = await activeDb.query(`SELECT name FROM payment_methods WHERE is_active = TRUE ORDER BY id ASC`);
+    const [activePms] = await activeDb.query(
+      `SELECT name FROM payment_methods WHERE outlet_id = $1 AND is_active = TRUE ORDER BY id ASC`,
+      { bind: [outletId] }
+    );
     throw new Error(`Payment mode "${paymentMode}" is not active. Active modes: ${(activePms || []).map((p: any) => p.name).join(', ')}`);
   }
 
