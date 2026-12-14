@@ -2,7 +2,7 @@ import { normalizeOutletCountry } from '../utils/outletCountry';
 import os from "os";
 import fs from "fs";
 import path from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 
 import { startBackupJob } from "../jobs/backupJob";
 import { upsertClient, createClientFolder } from "./driveService";
@@ -79,7 +79,7 @@ export async function initClient(config: any, outlet: any, registrationExpiry?: 
 
     if (!client) {
         client = {
-            client_id: uuidv4(),
+            client_id: randomUUID(),
             folderId: null,
             outlet_code: outlet.outlet_code,
             outlet_id: outlet.id,

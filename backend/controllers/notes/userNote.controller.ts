@@ -191,7 +191,8 @@ export const updateNote = async (req: Request, res: Response): Promise<any> => {
       }
     );
 
-    const note = updatedRows && updatedRows[0] ? updatedRows[0] : updatedRows;
+    const note = updatedRows?.[0];
+    if (!note) return res.status(404).json({ success: false, message: 'Note not found.' });
     return res.json({ success: true, data: note, message: 'Sticky Note updated.' });
   } catch (err: any) {
     console.error('[USER NOTES UPDATE ERROR]:', err);
@@ -285,9 +286,10 @@ export const permanentDelete = async (req: Request, res: Response): Promise<any>
     const outlet_id = req.user?.outlet_id || 0;
     const id = Number(req.params.id);
 
-    await req.propertyDb.query(`DELETE FROM user_notes WHERE id = :id AND outlet_id = :outlet_id`, {
-      replacements: { id, outlet_id }
+    const deleted = await req.propertyDb.query(`DELETE FROM user_notes WHERE id = :id AND outlet_id = :outlet_id RETURNING id`, {
+      replacements: { id, outlet_id }, type: req.propertyDb.QueryTypes.SELECT
     });
+    if (!deleted.length) return res.status(404).json({ success: false, message: 'Note not found.' });
 
     return res.json({ success: true, message: 'Note deleted permanently.' });
   } catch (err: any) {

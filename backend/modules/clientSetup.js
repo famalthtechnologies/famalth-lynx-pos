@@ -9,7 +9,7 @@ const outletCountry_1 = require("../utils/outletCountry");
 const os_1 = __importDefault(require("os"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const uuid_1 = require("uuid");
+const node_crypto_1 = require("node:crypto");
 const backupJob_1 = require("../jobs/backupJob");
 const driveService_1 = require("./driveService");
 const updownconfig_1 = require("./updownconfig");
@@ -75,7 +75,7 @@ async function initClient(config, outlet, registrationExpiry) {
     let client = clientIndex >= 0 ? clients[clientIndex] : null;
     if (!client) {
         client = {
-            client_id: (0, uuid_1.v4)(),
+            client_id: (0, node_crypto_1.randomUUID)(),
             folderId: null,
             outlet_code: outlet.outlet_code,
             outlet_id: outlet.id,

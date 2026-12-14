@@ -288,8 +288,8 @@ export class BackupManagementController {
       }
 
       const activeDb = (req as any).propertyDb;
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = req.user?.is_control_plane === true &&
+        req.user.role === 'SUPER_ADMIN' && req.user.reseller_id == null;
       if (enterpriseZipName.test(filename)) {
         if (!isSuperAdmin) return res.status(403).json({ success: false, message: 'Enterprise administrator access required.' });
         const file = path.join(enterpriseBackupDir, filename);

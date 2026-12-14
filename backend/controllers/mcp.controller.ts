@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 /**
  * FAMALTH LYNX - MCP & AI Gateway Controller
  * Handles JSON-RPC 2.0, SSE Transport, ChatGPT OpenAPI specs, and Gemini Tool calls
@@ -26,138 +27,49 @@ export interface McpOutletContext {
  * Ensures an AI model can ONLY access its designated outlet and linked branches, NEVER all outlets.
  */
 export async function resolveMcpOutletContext(db: any, req: any): Promise<McpOutletContext> {
-    const rawDb = db?.query ? db : (req.propertyDb || defaultDb);
-    let sessionOutletId = 0;
-    let authMethod = 'ANONYMOUS';
-    let keyName = '';
-
-    // Check 1: X-API-Key Header or Query Param
-    const apiKeyHeader = req.headers['x-api-key'] || req.query.api_key;
-    if (apiKeyHeader) {
-        authMethod = 'API_KEY';
-        try {
-            const keyRows = await rawDb.query(
-                `SELECT outlet_id, key_name, is_active FROM developer_api_keys WHERE api_key = $1`,
-                { bind: [String(apiKeyHeader).trim()] }
-            );
-            if (keyRows[0] && keyRows[0].length > 0) {
-                const k = keyRows[0][0];
-                if (!k.is_active) {
-                    throw new Error('API Key has been revoked or deactivated.');
-                }
-                sessionOutletId = Number(k.outlet_id) || 0;
-                keyName = k.key_name || 'API Key Client';
-            }
-        } catch (e: any) {
-            console.warn('[MCP OUTLET RESOLVE KEY ERROR]:', e.message);
-        }
-    }
-
-    // Check 2: Bearer Token
-    if (!sessionOutletId) {
-        const authHeader = req.headers['authorization'];
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-            authMethod = 'BEARER_TOKEN';
-            try {
-                const token = authHeader.substring(7).trim();
-                const jwt = require('../utils/jwt.util');
-                const decoded: any = jwt.verify(token);
-                if (decoded?.outlet_id || decoded?.outletId) {
-                    sessionOutletId = Number(decoded.outlet_id || decoded.outletId);
-                }
-            } catch (_) {}
-        }
-    }
-
-    // Check 3: Logged-in session user / outlet
-    if (!sessionOutletId) {
-        sessionOutletId = Number(req?.user?.outlet_id || req?.user?.outletId || req?.outlet?.id || 0);
-        if (sessionOutletId) authMethod = 'SESSION';
-    }
-
-    // Check 4: Header x-outlet-id
-    if (!sessionOutletId) {
-        const fromHeader = Number(req?.headers?.['x-outlet-id'] || req?.headers?.['outlet_id']);
-        if (fromHeader) {
-            sessionOutletId = fromHeader;
-            authMethod = 'HEADER';
-        }
-    }
-
-    // Check 5: Query or Body outletId (from developer UI testing)
-    if (!sessionOutletId) {
-        const fromBodyOrQuery = Number(req?.body?.outletId || req?.query?.outletId || req?.body?.outlet_id || req?.query?.outlet_id);
-        if (fromBodyOrQuery) {
-            sessionOutletId = fromBodyOrQuery;
-            authMethod = 'UI_TESTER';
-        }
-    }
-
-    // Query active outlets to determine master/branch relationships
-    let allOutlets: any[] = [];
-    try {
-        const oRows = await rawDb.query(
-            `SELECT id, outlet_code, outlet_name, parent_outlet_id, is_master, outlet_role FROM outlets WHERE is_active = TRUE ORDER BY id ASC`
+    const rawDb = db?.query ? db : defaultDb;
+    let outletId: number;
+    let authMethod: string;
+    let keyName: string | undefined;
+    const apiKey = req.headers?.['x-api-key'] || req.query?.api_key;
+    if (apiKey) {
+        const [[key]] = await rawDb.query(
+            'SELECT outlet_id, key_name FROM developer_api_keys WHERE api_key = $1 AND is_active = TRUE',
+            { bind: [String(apiKey).trim()] },
         );
-        allOutlets = oRows[0] || [];
-    } catch (_) {}
-
-    // If still 0, default strictly to the primary registered outlet, NEVER 0
-    if (!sessionOutletId || sessionOutletId <= 0) {
-        if (allOutlets.length > 0) {
-            const master = allOutlets.find(o => o.is_master || o.outlet_role === 'MASTER');
-            sessionOutletId = Number(master ? master.id : allOutlets[0].id);
-        } else {
-            sessionOutletId = 1;
+        if (!key) throw new Error('Valid MCP credentials are required.');
+        outletId = Number(key.outlet_id);
+        keyName = key.key_name;
+        authMethod = 'API_KEY';
+    } else {
+        const authorization = req.headers?.authorization;
+        if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) {
+            throw new Error('Valid MCP credentials are required.');
         }
-    }
-
-    const currentOutlet = allOutlets.find(o => Number(o.id) === sessionOutletId);
-    const primaryName = currentOutlet ? currentOutlet.outlet_name : `Outlet #${sessionOutletId}`;
-    const isMaster = currentOutlet ? Boolean(currentOutlet.is_master || currentOutlet.outlet_role === 'MASTER') : false;
-
-    // Resolve Linked Outlets Cluster
-    const linkedSet = new Set<number>();
-    linkedSet.add(sessionOutletId);
-
-    if (currentOutlet) {
-        if (isMaster) {
-            // Master can access all its child branch outlets
-            allOutlets.forEach(o => {
-                if (Number(o.parent_outlet_id) === sessionOutletId) {
-                    linkedSet.add(Number(o.id));
-                }
-            });
-        } else if (currentOutlet.parent_outlet_id) {
-            // Branch can access itself and its parent cluster
-            const parentId = Number(currentOutlet.parent_outlet_id);
-            linkedSet.add(parentId);
-            allOutlets.forEach(o => {
-                if (Number(o.parent_outlet_id) === parentId || Number(o.id) === parentId) {
-                    linkedSet.add(Number(o.id));
-                }
-            });
+        const decoded = require('../utils/jwt.util').verify(authorization.slice(7).trim());
+        if (decoded.type === 'authorization_code' || decoded.is_control_plane ||
+            decoded.customer_id || decoded.driver_id || decoded.supplier_id || decoded.rider_id) {
+            throw new Error('Valid MCP credentials are required.');
         }
+        outletId = Number(decoded.outlet_id || decoded.outletId);
+        authMethod = 'BEARER_TOKEN';
     }
-
-    const allowedOutletIds = Array.from(linkedSet);
-    const linkedOutlets = allOutlets
-        .filter(o => allowedOutletIds.includes(Number(o.id)))
-        .map(o => ({
-            id: Number(o.id),
-            code: o.outlet_code || '',
-            name: o.outlet_name || `Outlet #${o.id}`,
-            role: o.outlet_role || (o.is_master ? 'MASTER' : 'BRANCH')
-        }));
-
+    if (!Number.isSafeInteger(outletId) || outletId <= 0) {
+        throw new Error('MCP credentials must be assigned to an outlet.');
+    }
+    const [[outlet]] = await rawDb.query(
+        'SELECT id, outlet_code, outlet_name, is_master, outlet_role FROM outlets WHERE id = $1 AND is_active = TRUE',
+        { bind: [outletId] },
+    );
+    if (!outlet) throw new Error('The MCP outlet is unavailable.');
     return {
-        primaryOutletId: sessionOutletId,
-        primaryOutletName: primaryName,
-        isMaster,
-        allowedOutletIds,
-        linkedOutlets,
+        primaryOutletId: outletId,
+        primaryOutletName: outlet.outlet_name,
+        isMaster: Boolean(outlet.is_master),
+        allowedOutletIds: [outletId],
+        linkedOutlets: [{ id: outletId, code: outlet.outlet_code, name: outlet.outlet_name, role: outlet.outlet_role }],
         authMethod,
-        keyName
+        keyName,
     };
 }
 
@@ -197,17 +109,23 @@ export const handleJsonRpc = async (req: any, res: any) => {
  * GET /api/v1/developer/mcp/sse
  * MCP Server-Sent Events (SSE) Transport for remote MCP clients
  */
-const sseClients = new Map<string, any>();
+const sseClients = new Map<string, { response: any; outletId: number }>();
 
-export const handleSse = (req: any, res: any) => {
+export const handleSse = async (req: any, res: any) => {
+    let outletId: number;
+    try {
+        outletId = (await resolveMcpOutletContext(getDb(req), req)).primaryOutletId;
+    } catch {
+        return res.status(401).json({ success: false, message: 'Valid MCP credentials are required.' });
+    }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.flushHeaders?.();
 
-    const sessionId = `mcp_sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    sseClients.set(sessionId, res);
+    const sessionId = randomUUID();
+    sseClients.set(sessionId, { response: res, outletId });
 
     const baseUrl = getBaseUrl(req);
     res.write(`event: endpoint\ndata: ${baseUrl}/api/v1/developer/mcp/messages?sessionId=${sessionId}\n\n`);
@@ -229,9 +147,12 @@ export const handleMessages = async (req: any, res: any) => {
 
     try {
         const outletContext = await resolveMcpOutletContext(db, req);
+        if (!clientRes || clientRes.outletId !== outletContext.primaryOutletId) {
+            return res.status(404).json({ success: false, message: 'MCP session unavailable.' });
+        }
         const response = await mcpService.handleJsonRpc(db, outletContext, req.body);
         if (clientRes && response !== null && response !== undefined) {
-            clientRes.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
+            clientRes.response.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
         }
         return res.status(202).json({ success: true, delivered: Boolean(clientRes) });
     } catch (err: any) {
@@ -278,7 +199,7 @@ export const executeToolDirect = async (req: any, res: any) => {
                 primaryOutletId: outletContext.primaryOutletId,
                 primaryOutletName: outletContext.primaryOutletName,
                 allowedOutletIds: outletContext.allowedOutletIds,
-                securityPolicy: 'STRICT_PARTICULAR_OR_LINKED_CLUSTER_ONLY'
+                securityPolicy: 'SINGLE_AUTHENTICATED_OUTLET'
             },
             result
         });
@@ -386,7 +307,12 @@ export const getGeminiSpec = (req: any, res: any) => {
 export const getMcpConfig = async (req: any, res: any) => {
     const baseUrl = getBaseUrl(req);
     const db = getDb(req);
-    const outletContext = await resolveMcpOutletContext(db, req);
+    let outletContext: McpOutletContext;
+    try {
+        outletContext = await resolveMcpOutletContext(db, req);
+    } catch {
+        return res.status(401).json({ success: false, message: 'Valid MCP credentials are required.' });
+    }
 
     return res.json({
         success: true,
@@ -394,7 +320,7 @@ export const getMcpConfig = async (req: any, res: any) => {
             serverName: 'FAMALTH LYNX Model Context Protocol (MCP) Server',
             version: '2.0.0-ENTERPRISE',
             status: 'ONLINE',
-            securityPolicy: 'STRICT_PARTICULAR_OR_LINKED_CLUSTER_ONLY',
+            securityPolicy: 'SINGLE_AUTHENTICATED_OUTLET',
             activeOutlet: {
                 primaryId: outletContext.primaryOutletId,
                 primaryName: outletContext.primaryOutletName,

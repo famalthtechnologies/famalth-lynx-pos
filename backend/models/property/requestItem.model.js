@@ -9,7 +9,7 @@ module.exports = (sequelize, DataTypes) => {
         rate: DataTypes.DECIMAL(12, 2),
         line_status: {
             type: DataTypes.STRING,
-            defaultValue: 'CLOSED'
+            defaultValue: 'OPEN'
         }
     }, {
         tableName: 'request_items',

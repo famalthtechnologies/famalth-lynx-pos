@@ -994,7 +994,7 @@ export async function toolApprovePurchaseOrder(db: any, scope: any, args: any) {
     const [pending] = await activeDb.query(
       `SELECT po.id, po.po_no, po.po_date, po.total_amount, sm.supplier_name, sm.email
        FROM purchase_orders po
-       LEFT JOIN supplier_master sm ON sm.id = po.supplier_id
+       LEFT JOIN supplier_master sm ON sm.id = po.supplier_id AND sm.outlet_id = po.outlet_id
        WHERE po.outlet_id = $1 AND po.approval_status IN ('PENDING', 'PENDING_APPROVAL')
        ORDER BY po.id DESC LIMIT 20`,
       { bind: [outletId] }
@@ -1012,7 +1012,7 @@ export async function toolApprovePurchaseOrder(db: any, scope: any, args: any) {
   const [poRows] = await activeDb.query(
     `SELECT po.*, sm.supplier_name, sm.email AS supplier_email
      FROM purchase_orders po
-     LEFT JOIN supplier_master sm ON sm.id = po.supplier_id
+     LEFT JOIN supplier_master sm ON sm.id = po.supplier_id AND sm.outlet_id = po.outlet_id
      WHERE po.outlet_id = $1 AND ${whereCol} LIMIT 1`,
     { bind: [outletId, whereVal] }
   );
@@ -1236,7 +1236,7 @@ export async function toolGetAttendance(db: any, scope: any, args: any) {
   const [rows] = await activeDb.query(
     `SELECT e.employee_code, e.full_name, e.department, ap.punch_date, ap.punch_in, ap.punch_out, ap.hours_worked, ap.status, ap.remarks
      FROM hr_attendance_punches ap
-     JOIN hr_employees e ON e.id = ap.employee_id
+     JOIN hr_employees e ON e.id = ap.employee_id AND e.outlet_id = ap.outlet_id
      WHERE ${conds.join(' AND ')}
      ORDER BY ap.punch_date DESC, e.full_name ASC
      LIMIT 100`,
@@ -1934,6 +1934,7 @@ export async function toolManagePaymentMethods(db: any, scope: any, args: any) {
       `UPDATE payment_methods SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND outlet_id = $3 RETURNING id, name, is_active`,
       { bind: [args.isActive !== false, id, targetOutletId] }
     );
+    if (!rows?.length) throw new Error('Payment method not found in this outlet.');
     return { status: 'UPDATED', paymentMethod: rows?.[0], message: `Payment method #${id} updated.` };
   }
   throw new Error(`Unsupported action: ${action}`);
@@ -1975,7 +1976,7 @@ export async function toolManageLuckyDrawCampaign(db: any, scope: any, args: any
     if (!winner) {
       return { status: 'NO_VOUCHERS', message: `No draw vouchers found yet for campaign #${cid}.` };
     }
-    await activeDb.query(`UPDATE draw_vouchers SET is_winner = TRUE WHERE id = $1`, { bind: [winner.id] });
+    await activeDb.query(`UPDATE draw_vouchers SET is_winner = TRUE WHERE id = $1 AND outlet_id = $2`, { bind: [winner.id, outletId] });
     await activeDb.query(`UPDATE lucky_draw_campaigns SET winner_voucher_id = $1, status = 'COMPLETED', updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND outlet_id = $3`, { bind: [winner.id, cid, outletId] });
     return { status: 'WINNER_PICKED', winner, message: `Winner picked for campaign #${cid}: ${winner.customer_name || winner.customer_phone} (Voucher: ${winner.voucher_code})` };
   }
@@ -2180,6 +2181,17 @@ export async function toolManagePricingAndPromos(db: any, scope: any, args: any)
   const outletId = resolveTargetOutlet(scope, args?.outletId);
   const action = String(args?.action || 'LIST_RULES').toUpperCase();
 
+  // Table names come from the fixed list in this tool, never from the caller.
+  async function assertOwnedReference(table: 'sale_sources' | 'item_groups' | 'item_master', id: unknown, required = false) {
+    if (id == null && !required) return;
+    const key = Number(id);
+    if (!Number.isSafeInteger(key) || key <= 0) throw new Error('Select a valid record for this outlet.');
+    const [matches] = await activeDb.query(
+      `SELECT id FROM ${table} WHERE id = $1 AND outlet_id = $2`, { bind: [key, outletId] },
+    );
+    if (!matches?.length) throw new Error('Referenced record not found in this outlet.');
+  }
+
   switch (action) {
     case 'LIST_RULES': {
       const [commissions] = await activeDb.query(`SELECT * FROM commission_rules WHERE outlet_id = $1 ORDER BY priority DESC, id DESC`, { bind: [outletId] }).catch(() => [[]]);
@@ -2195,6 +2207,9 @@ export async function toolManagePricingAndPromos(db: any, scope: any, args: any)
       };
     }
     case 'ADD_COMMISSION_RULE': {
+      await assertOwnedReference('sale_sources', args.platformId, true);
+      await assertOwnedReference('item_groups', args.categoryId);
+      await assertOwnedReference('item_master', args.productId);
       const [rows] = await activeDb.query(
         `INSERT INTO commission_rules (outlet_id, platform_id, category_id, product_id, min_price, max_price, percentage_fee, fixed_fee, priority, is_active, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING *`,
@@ -2210,6 +2225,7 @@ export async function toolManagePricingAndPromos(db: any, scope: any, args: any)
       return { status: 'CREATED', commissionRule: rows[0], message: 'Commission rule created.' };
     }
     case 'ADD_HAPPY_HOUR': {
+      await assertOwnedReference('item_master', args.freeItemId);
       const startTime = String(args.startTime || '15:00').trim();
       const endTime = String(args.endTime || '18:00').trim();
       const days = Array.isArray(args.daysOfWeek) ? JSON.stringify(args.daysOfWeek) : JSON.stringify(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
@@ -2226,6 +2242,7 @@ export async function toolManagePricingAndPromos(db: any, scope: any, args: any)
       return { status: 'CREATED', happyHour: rows[0], message: `Happy Hour (${startTime}-${endTime}) configured.` };
     }
     case 'ADD_PROMO_RULE': {
+      await assertOwnedReference('item_master', args.targetItemId, true);
       const name = String(args.promoName || '').trim();
       if (!name) return { status: 'NEEDS_INPUT', missingField: 'promoName', message: 'promoName is required.' };
       const [rows] = await activeDb.query(
@@ -2342,32 +2359,8 @@ export async function toolManagePlugins(db: any, scope: any, args: any) {
       const data = await pluginManager.togglePlugin(fullDb, outletId, pid, args?.isActive !== false);
       return { status: 'UPDATED', plugin: data, message: `Plugin ${pid} ${args?.isActive !== false ? 'enabled' : 'disabled'}.` };
     }
-    case 'DEPLOY_PLUGIN': {
-      const pid = String(args?.pluginId || `plg_ai_${Date.now().toString().slice(-5)}`).trim();
-      const pname = String(args?.name || '').trim();
-      const code = String(args?.code || '').trim();
-      if (!pname || !code) {
-        return {
-          status: 'NEEDS_INPUT',
-          missingFields: [...(!pname ? ['name'] : []), ...(!code ? ['code'] : [])],
-          message: 'Please provide plugin display name and TypeScript/JavaScript source code.',
-        };
-      }
-      const isPublic = args?.isPublic === true;
-      const data = await pluginManager.deployDeveloperPlugin(fullDb, outletId, {
-        id: pid,
-        name: pname,
-        version: args?.version || '1.0.0',
-        category: args?.category || 'Custom Automation',
-        author: args?.author || 'AI MCP Studio',
-        description: args?.description || `Deployed via MCP for ${pname}`,
-        language: args?.language === 'javascript' ? 'javascript' : 'typescript',
-        code,
-        isPublic,
-        targetOutletId: isPublic ? 0 : outletId,
-      });
-      return { status: 'DEPLOYED', plugin: data, message: `Plugin "${pname}" (${pid}) deployed successfully!` };
-    }
+    case 'DEPLOY_PLUGIN':
+      throw new Error('Plugin code deployment is unavailable through outlet MCP tools.');
     default:
       throw new Error(`Unsupported action: ${action}`);
   }
@@ -2712,6 +2705,14 @@ export async function toolCreateReceiving(db: any, scope: any, args: any) {
     };
   }
 
+  if (supplierId) {
+    const [suppliers] = await activeDb.query(
+      'SELECT id FROM supplier_master WHERE id = $1 AND outlet_id = $2',
+      { bind: [supplierId, outletId] },
+    );
+    if (!suppliers?.length) throw new Error('Supplier not found in this outlet.');
+  }
+
   if (!billNo || billNo === '0') {
     return {
       status: 'NEEDS_INPUT',
@@ -2958,8 +2959,8 @@ export async function toolCreateDepartmentReturn(db: any, scope: any, args: any)
   }
 
   const [issuedRows] = await activeDb.query(
-    `SELECT ii.*, im.item_name FROM issue_items ii LEFT JOIN item_master im ON im.id = ii.item_id WHERE ii.issue_id = $1`,
-    { bind: [issueHeader.id] }
+    `SELECT ii.*, im.item_name FROM issue_items ii LEFT JOIN item_master im ON im.id = ii.item_id AND im.outlet_id = $2 WHERE ii.issue_id = $1`,
+    { bind: [issueHeader.id, outletId] }
   );
 
   const returnItems: any[] = [];
@@ -3153,8 +3154,8 @@ export async function toolPaySupplierBill(db: any, scope: any, args: any) {
     const [rows] = await activeDb.query(
       `SELECT sb.*, gr.grn_no, sm.supplier_name
        FROM supplier_bills sb
-       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id
-       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id
+       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id AND gr.outlet_id = sb.outlet_id
+       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id AND sm.outlet_id = sb.outlet_id
        WHERE sb.outlet_id = $1 AND sb.id = $2 LIMIT 1`,
       { bind: [outletId, Number(args.billId)] }
     );
@@ -3177,8 +3178,8 @@ export async function toolPaySupplierBill(db: any, scope: any, args: any) {
     const [rows] = await activeDb.query(
       `SELECT sb.*, gr.grn_no, sm.supplier_name
        FROM supplier_bills sb
-       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id
-       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id
+       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id AND gr.outlet_id = sb.outlet_id
+       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id AND sm.outlet_id = sb.outlet_id
        WHERE ${conds.join(' AND ')} ORDER BY sb.id DESC LIMIT 1`,
       { bind }
     );
@@ -3189,8 +3190,8 @@ export async function toolPaySupplierBill(db: any, scope: any, args: any) {
     const [unpaid] = await activeDb.query(
       `SELECT sb.id AS bill_id, sm.supplier_name, gr.grn_no, sb.bill_no, sb.bill_date, sb.bill_amount, sb.paid_amount, (sb.bill_amount - sb.paid_amount) AS balance, sb.status
        FROM supplier_bills sb
-       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id
-       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id
+       LEFT JOIN goods_receipts gr ON gr.id = sb.grn_id AND gr.outlet_id = sb.outlet_id
+       LEFT JOIN supplier_master sm ON sm.id = sb.supplier_id AND sm.outlet_id = sb.outlet_id
        WHERE sb.outlet_id = $1 AND sb.status IN ('UNPAID', 'PARTIAL')
        ORDER BY sb.id DESC LIMIT 15`,
       { bind: [outletId] }

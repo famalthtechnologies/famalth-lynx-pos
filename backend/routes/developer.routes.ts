@@ -1,5 +1,6 @@
 import express from 'express';
 const router = express.Router();
+const auth = require('../middlewares/auth.middleware');
 const developerController = require('../controllers/developer.controller');
 const mcpController = require('../controllers/mcp.controller');
 
@@ -7,19 +8,19 @@ const mcpController = require('../controllers/mcp.controller');
 router.get('/ecosystem/info', developerController.getEcosystemInfo);
 
 // Webhook routes
-router.get('/webhooks', developerController.getWebhooks);
-router.post('/webhooks', developerController.registerWebhook);
-router.delete('/webhooks/:id', developerController.deleteWebhook);
-router.post('/webhooks/:id/test', developerController.testWebhook);
+router.get('/webhooks', auth, developerController.getWebhooks);
+router.post('/webhooks', auth, developerController.registerWebhook);
+router.delete('/webhooks/:id', auth, developerController.deleteWebhook);
+router.post('/webhooks/:id/test', auth, developerController.testWebhook);
 
 // API Keys routes (both /api-keys and /apikeys supported to prevent 404s)
-router.get('/api-keys', developerController.getApiKeys);
-router.post('/api-keys', developerController.generateApiKey);
-router.delete('/api-keys/:id', developerController.deleteApiKey);
+router.get('/api-keys', auth, developerController.getApiKeys);
+router.post('/api-keys', auth, developerController.generateApiKey);
+router.delete('/api-keys/:id', auth, developerController.deleteApiKey);
 
-router.get('/apikeys', developerController.getApiKeys);
-router.post('/apikeys', developerController.generateApiKey);
-router.delete('/apikeys/:id', developerController.deleteApiKey);
+router.get('/apikeys', auth, developerController.getApiKeys);
+router.post('/apikeys', auth, developerController.generateApiKey);
+router.delete('/apikeys/:id', auth, developerController.deleteApiKey);
 
 // OAuth 2.0 RFC 6749 Authorization Code & Client Credentials Endpoints
 router.get('/oauth/authorize', developerController.authorizeOAuth);

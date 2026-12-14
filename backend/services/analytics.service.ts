@@ -1,8 +1,17 @@
 import { QueryTypes } from 'sequelize';
 
 const SEGMENT_ORDER = ['Champions', 'At-Risk', 'Churned', 'New'];
-const analyticsCache = new Map<string, any>();
-const inFlight = new Map<string, Promise<any>>();
+const analyticsCaches = new WeakMap<object, Map<string, any>>();
+const inFlightByDb = new WeakMap<object, Map<string, Promise<any>>>();
+
+function cacheFor<Value>(caches: WeakMap<object, Map<string, Value>>, db: object) {
+    let cache = caches.get(db);
+    if (!cache) {
+        cache = new Map();
+        caches.set(db, cache);
+    }
+    return cache;
+}
 
 function toNumber(value: any): number {
     if (value === null || value === undefined) return 0;
@@ -29,7 +38,7 @@ function buildLastNDays(n: number): string[] {
 }
 
 function outletCond(field: string, outletId: any): string {
-    if (outletId === 'ALL' || !outletId) return '1=1';
+    if (!Number.isSafeInteger(Number(outletId)) || Number(outletId) <= 0) throw new Error('An outlet is required.');
     return `${field} = :outletId`;
 }
 
@@ -225,7 +234,7 @@ export async function computeAnalyticsBundle(db: any, outletId: any) {
 
 export async function refreshOutletAnalytics(db: any, outletId: any) {
     const data = await computeAnalyticsBundle(db, outletId);
-    analyticsCache.set(String(outletId), {
+    cacheFor(analyticsCaches, db).set(String(outletId), {
         generatedAt: new Date().toISOString(),
         data
     });
@@ -234,6 +243,8 @@ export async function refreshOutletAnalytics(db: any, outletId: any) {
 
 export async function getOrBuildOutletAnalytics(db: any, outletId: any) {
     const key = String(outletId);
+    const analyticsCache = cacheFor(analyticsCaches, db);
+    const inFlight = cacheFor(inFlightByDb, db);
     const cached = analyticsCache.get(key);
     if (cached?.data) {
         return cached.data;

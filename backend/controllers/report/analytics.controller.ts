@@ -1,14 +1,11 @@
 const analyticsService = require('../../services/analytics.service');
 
 function resolveOutletId(req: any) {
-    const rawOutlet = req.query?.outlet_id || req.query?.outletId;
-    if (rawOutlet === 'ALL' || rawOutlet === 'null') {
-        return 'ALL';
+    const outletId = Number(req.user?.outlet_id);
+    if (!Number.isSafeInteger(outletId) || outletId <= 0) {
+        throw new Error('An authenticated outlet is required.');
     }
-    if (rawOutlet && !isNaN(Number(rawOutlet))) {
-        return Number(rawOutlet);
-    }
-    return Number(req?.user?.outlet_id) || 0;
+    return outletId;
 }
 
 exports.getRfmSegments = async (req: any, res: any) => {
@@ -83,14 +80,15 @@ function setCachedData(key: string, data: any, ttlSeconds = 600) {
     });
 }
 
-function getCachedData(key: string) {
+function getCachedData(key: string, req: any) {
     const entry = queryCache.get(key);
     if (!entry) return null;
     if (Date.now() > entry.expiresAt) {
         queryCache.delete(key);
         return null;
     }
-    return entry.data;
+    return entry.data.outletId === resolveOutletId(req) && entry.data.db === req.propertyDb
+        ? entry.data : null;
 }
 
 exports.executeNaturalLanguageQuery = async (req: any, res: any) => {
@@ -104,30 +102,23 @@ exports.executeNaturalLanguageQuery = async (req: any, res: any) => {
 
         const aiConfig = { aiProvider, aiModelName, aiBaseUrl, aiApiKey };
 
-        // 1. Translate prompt to raw SQL query
-        const sqlQuery = await aiService.translateTextToQuery(question, aiConfig);
-
-        // 2. Execute securely inside read-only transaction
-        const t = await req.propertyDb.transaction();
-        let results = [];
-        try {
-            await req.propertyDb.query('SET TRANSACTION READ ONLY', { transaction: t });
-            results = await req.propertyDb.query(sqlQuery, {
-                replacements: { outletId },
-                type: req.propertyDb.QueryTypes.SELECT,
-                transaction: t
-            });
-            await t.commit();
-        } catch (dbErr: any) {
-            await t.rollback();
-            console.error('[AI QUERY SYSTEM] Database execution failed:', dbErr.message);
+        // Only execute predefined reports. Model output cannot supply SQL.
+        const prompt = String(question).trim();
+        const reports = [
+            { pattern: /market basket|bought together|item pair/i, name: 'Market basket', load: analyticsService.getMarketBasket },
+            { pattern: /top customer items|customer purchases/i, name: 'Top customer items', load: analyticsService.getTopCustomerItems },
+            { pattern: /rfm|customer segment|loyalty segment/i, name: 'Customer segments', load: analyticsService.getRfmSegments },
+            { pattern: /sales|revenue|turnover|trend/i, name: 'Sales trend', load: analyticsService.getSalesTrend },
+        ];
+        const report = reports.find(candidate => candidate.pattern.test(prompt));
+        if (!report) {
             return res.status(400).json({
                 success: false,
-                message: `Failed to execute generated query: ${dbErr.message}`,
-                query: sqlQuery
+                message: 'Choose a report on sales trends, customer segments, market basket, or top customer items.',
             });
         }
-
+        const data = await report.load(req.propertyDb, outletId);
+        const results = Array.isArray(data) ? data : (data?.rows ?? data?.trend ?? [data]);
         // 3. Narrative analysis summary on top 100 rows
         const sampleRows = results.slice(0, 100);
         const summaryText = await aiService.analyzeDatasetSummary(question, JSON.stringify(sampleRows), aiConfig);
@@ -136,6 +127,8 @@ exports.executeNaturalLanguageQuery = async (req: any, res: any) => {
         const cacheId = crypto.randomUUID();
         setCachedData(cacheId, {
             results,
+            outletId,
+            db: req.propertyDb,
             summaryText,
             question
         });
@@ -146,7 +139,7 @@ exports.executeNaturalLanguageQuery = async (req: any, res: any) => {
             summaryText,
             sampleRows,
             totalRows: results.length,
-            query: sqlQuery
+            query: report.name
         });
 
     } catch (error: any) {
@@ -158,7 +151,7 @@ exports.executeNaturalLanguageQuery = async (req: any, res: any) => {
 exports.exportQueryCsv = async (req: any, res: any) => {
     try {
         const cacheId = req.query.cacheId;
-        const cached = getCachedData(cacheId);
+        const cached = getCachedData(cacheId, req);
 
         if (!cached || !cached.results) {
             return res.status(404).send('Cache expired or invalid report session.');
@@ -198,7 +191,7 @@ exports.exportQueryCsv = async (req: any, res: any) => {
 exports.exportQueryPdf = async (req: any, res: any) => {
     try {
         const cacheId = req.query.cacheId;
-        const cached = getCachedData(cacheId);
+        const cached = getCachedData(cacheId, req);
 
         if (!cached || !cached.results) {
             return res.status(404).send('Cache expired or invalid report session.');

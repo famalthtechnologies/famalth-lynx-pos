@@ -22,6 +22,10 @@ module.exports = (sequelize, DataTypes) => {
             type: DataTypes.BOOLEAN,
             defaultValue: false
         },
+        share_contact_info: {
+            type: DataTypes.BOOLEAN,
+            defaultValue: true
+        },
         damage_approval_required: {
             type: DataTypes.BOOLEAN,
             defaultValue: true
