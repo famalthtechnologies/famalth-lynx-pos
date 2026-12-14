@@ -2054,77 +2054,82 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   Widget _buildLinkingModeSelector(ColorScheme scheme) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "Linking Mode:",
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-          ),
-          const SizedBox(height: 4),
-          RadioListTile<bool>(
-            value: false,
-            groupValue: _restoreDatabaseOnLink,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: const Color(0xFF059669),
-            title: const Row(
-              children: [
-                Icon(Icons.link_rounded, size: 18, color: Color(0xFF059669)),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "Link Workstation Only (Recommended - No DB Overwrite)",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                  ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "Linking Mode:",
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              const SizedBox(height: 4),
+              RadioListTile<bool>(
+                value: false,
+                groupValue: _restoreDatabaseOnLink,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeColor: const Color(0xFF059669),
+                title: const Row(
+                  children: [
+                    Icon(Icons.link_rounded, size: 18, color: Color(0xFF059669)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Link Workstation Only (Recommended - No DB Overwrite)",
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            subtitle: const Text(
-              "Keeps existing local database untouched. Quickly links terminal to selected outlet without downloading or overwriting database.",
-              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-            ),
-            onChanged: (val) => setState(() => _restoreDatabaseOnLink = val ?? false),
-          ),
-          const Divider(height: 12),
-          RadioListTile<bool>(
-            value: true,
-            groupValue: _restoreDatabaseOnLink,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: const Color(0xFFD97706),
-            title: const Row(
-              children: [
-                Icon(Icons.cloud_download_rounded, size: 18, color: Color(0xFFD97706)),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "Download & Restore Outlet Backup (.fambak)",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                  ),
+                subtitle: const Text(
+                  "Keeps existing local database untouched. Quickly links terminal to selected outlet without downloading or overwriting database.",
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                 ),
-              ],
-            ),
-            subtitle: Text(
-              _isLocalSetupServer
-                  ? "Restores the latest .fambak for this outlet from Google Drive."
-                  : "Restores the latest Famalth cloud snapshot after email verification.",
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-            ),
-            onChanged: (val) => setState(() {
-              _restoreDatabaseOnLink = val ?? true;
-              if (_restoreDatabaseOnLink) _forgotPinMode = true;
-            }),
+                onChanged: (val) => setState(() => _restoreDatabaseOnLink = val ?? false),
+              ),
+              const Divider(height: 12),
+              RadioListTile<bool>(
+                value: true,
+                groupValue: _restoreDatabaseOnLink,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeColor: const Color(0xFFD97706),
+                title: const Row(
+                  children: [
+                    Icon(Icons.cloud_download_rounded, size: 18, color: Color(0xFFD97706)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Download & Restore Outlet Backup (.fambak)",
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  _isLocalSetupServer
+                      ? "Restores the latest .fambak for this outlet from Google Drive."
+                      : "Restores the latest Famalth cloud snapshot after email verification.",
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+                onChanged: (val) => setState(() {
+                  _restoreDatabaseOnLink = val ?? true;
+                  if (_restoreDatabaseOnLink) _forgotPinMode = true;
+                }),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
