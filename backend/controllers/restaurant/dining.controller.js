@@ -36,8 +36,8 @@ const getTableDiningInfo = async (req, res) => {
         if (!table_id) {
             return res.status(400).json({ success: false, message: 'Table ID is required' });
         }
-        // Fetch Table details - check with outlet_id first, fallback to table_id alone if outlet_id mismatched in QR URL
-        let table = await req.propertyDb.models.restaurant_tables.findOne({
+        // Fetch Table details strictly scoped to outlet_id (never fall back to another outlet's table)
+        const table = await req.propertyDb.models.restaurant_tables.findOne({
             where: { id: table_id, outlet_id },
             include: [
                 { model: req.propertyDb.models.floors, as: 'floor', attributes: ['name'], required: false },
@@ -46,22 +46,6 @@ const getTableDiningInfo = async (req, res) => {
                 { model: req.propertyDb.models.hr_employees, as: 'waiter', attributes: [['full_name', 'employee_name']], required: false }
             ]
         });
-        if (!table) {
-            table = await req.propertyDb.models.restaurant_tables.findByPk(table_id, {
-                include: [
-                    { model: req.propertyDb.models.floors, as: 'floor', attributes: ['name'], required: false },
-                    { model: req.propertyDb.models.dining_areas, as: 'dining_area', attributes: ['name'], required: false },
-                    { model: req.propertyDb.models.table_types, as: 'table_type', attributes: ['name', 'charge_amount'], required: false },
-                    { model: req.propertyDb.models.hr_employees, as: 'waiter', attributes: [['full_name', 'employee_name']], required: false }
-                ]
-            });
-            if (table) {
-                outlet_id = table.outlet_id;
-            }
-        }
-        if (!table) {
-            return res.status(404).json({ success: false, message: 'Table not found in this outlet' });
-        }
         // Fetch Property & Branding Info
         const propInfo = await req.propertyDb.models.property_info.findOne({
             where: { outlet_id }
@@ -824,7 +808,6 @@ const placeCustomerDiningOrder = async (req, res) => {
                 message: networkError
             });
         }
-
         // Validate stock availability
         let allowNegativeStock = false;
         if (req.propertyDb.models.system_settings) {

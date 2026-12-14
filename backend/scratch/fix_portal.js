@@ -1,3 +1,4 @@
+"use strict";
 const fs = require('fs');
 const file = 'lib/screens/hrms/employee_portal_screen.dart';
 let txt = fs.readFileSync(file, 'utf8');

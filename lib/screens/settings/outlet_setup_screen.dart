@@ -88,7 +88,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   final outletCtrl = OutletController();
   final recoveryCtrl = RecoveryController();
   bool get _isLocalSetupServer => AppConfig.isLocalServer;
-  bool get _supportsSetupRestore => _isLocalSetupServer || AppConfig.isCloudServer;
+  bool get _supportsSetupRestore => _isLocalSetupServer;
 
   @override
   void initState() {

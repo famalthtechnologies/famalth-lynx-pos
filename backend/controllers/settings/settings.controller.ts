@@ -620,7 +620,6 @@ exports.getOnboardingStatus = async (req: any, res: any) => {
             hasVal(propInfo.legal_name) &&
             hasVal(propInfo.address) &&
             hasVal(propInfo.city) &&
-            hasVal(propInfo.state) &&
             hasVal(propInfo.pin_code) &&
             hasVal(propInfo.contact_person) &&
             hasVal(propInfo.mobile) &&

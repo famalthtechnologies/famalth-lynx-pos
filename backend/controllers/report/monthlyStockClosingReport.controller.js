@@ -3,12 +3,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const sequelize_1 = require("sequelize");
 const { resolveOutletScope } = require('../../utils/outletScopeHelper');
 const { closeCompletedMonthsForOutlet } = require('../../jobs/monthlyStockClosingJob');
-
 exports.getMonthlyStockClosingReport = async (req, res) => {
     try {
         const reqOutlet = req.query.outlet_id || req.query.outletId;
         const scope = await resolveOutletScope(req, reqOutlet);
         const activeDb = req.propertyDb.sequelize || req.propertyDb;
+        // Auto-catchup any completed months for scoped outlet(s) if not closed yet
         for (const oid of scope.outletIds) {
             await closeCompletedMonthsForOutlet(activeDb, Number(oid)).catch(() => { });
         }
@@ -69,7 +69,6 @@ exports.getMonthlyStockClosingReport = async (req, res) => {
         });
     }
 };
-
 exports.runMonthlyStockClosingNow = async (req, res) => {
     try {
         const reqOutlet = req.body?.outlet_id || req.query?.outlet_id;
@@ -95,6 +94,5 @@ exports.runMonthlyStockClosingNow = async (req, res) => {
         });
     }
 };
-
 module.exports = exports;
 exports.default = exports;

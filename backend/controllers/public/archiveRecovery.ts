@@ -35,6 +35,12 @@ async function registeredEmail(db: any, code: string): Promise<string> {
 }
 
 export async function requestArchiveOtp(req: any, res: any) {
+    if (usesControlPlaneRecovery()) {
+        return res.status(403).json({
+            success: false,
+            message: 'Pre-login backup restore is disabled on Cloud. Link your outlet and sign in to restore or migrate backups.'
+        });
+    }
     try {
         const bytes = parseArchive(req.body);
         const portableOutlet = portableArchiveOutlet(bytes);
@@ -85,6 +91,12 @@ export async function requestArchiveOtp(req: any, res: any) {
 }
 
 export async function verifyArchiveOtp(req: any, res: any) {
+    if (usesControlPlaneRecovery()) {
+        return res.status(403).json({
+            success: false,
+            message: 'Pre-login backup restore is disabled on Cloud. Link your outlet and sign in to restore or migrate backups.'
+        });
+    }
     const challenge = String(req.body?.challenge || '');
     const portable = portableChallenges.get(challenge);
     if (portable) {
@@ -118,6 +130,12 @@ export async function verifyArchiveOtp(req: any, res: any) {
 }
 
 export async function restoreAuthorizedArchive(req: any, res: any) {
+    if (usesControlPlaneRecovery()) {
+        return res.status(403).json({
+            success: false,
+            message: 'Pre-login backup restore is disabled on Cloud. Link your outlet and sign in to restore or migrate backups.'
+        });
+    }
     const challenge = String(req.body?.challenge || '');
     const portable = portableChallenges.get(challenge);
     const record = portable || pending.get(challenge);

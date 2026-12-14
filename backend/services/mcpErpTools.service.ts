@@ -1907,20 +1907,23 @@ export async function toolManageLoyaltyProgram(db: any, scope: any, args: any) {
 
 export async function toolManagePaymentMethods(db: any, scope: any, args: any) {
   const activeDb = getActiveDb(db);
-  resolveTargetOutlet(scope, args?.outletId);
+  const targetOutletId = resolveTargetOutlet(scope, args?.outletId);
   const action = String(args?.action || 'LIST').toUpperCase();
 
   if (action === 'LIST') {
-    const [rows] = await activeDb.query(`SELECT id, name, is_system, is_active FROM payment_methods ORDER BY id ASC`);
+    const [rows] = await activeDb.query(
+      `SELECT id, name, is_system, is_active FROM payment_methods WHERE outlet_id = $1 ORDER BY id ASC`,
+      { bind: [targetOutletId] }
+    );
     return { count: (rows || []).length, paymentMethods: rows || [] };
   }
   if (action === 'ADD') {
     const name = String(args?.name || '').trim().toUpperCase();
     if (!name) return { status: 'NEEDS_INPUT', missingField: 'name', message: 'Payment method name is required.' };
     const [rows] = await activeDb.query(
-      `INSERT INTO payment_methods (name, is_system, is_active, created_at, updated_at)
-       VALUES ($1, FALSE, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, name, is_active`,
-      { bind: [name] }
+      `INSERT INTO payment_methods (outlet_id, name, is_system, is_active, created_at, updated_at)
+       VALUES ($1, $2, FALSE, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, name, is_active`,
+      { bind: [targetOutletId, name] }
     );
     return { status: 'CREATED', paymentMethod: rows[0], message: `Payment method ${name} added.` };
   }
@@ -1928,8 +1931,8 @@ export async function toolManagePaymentMethods(db: any, scope: any, args: any) {
     const id = Number(args?.id || 0);
     if (!id) throw new Error('Payment method id is required to toggle.');
     const [rows] = await activeDb.query(
-      `UPDATE payment_methods SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING id, name, is_active`,
-      { bind: [args.isActive !== false, id] }
+      `UPDATE payment_methods SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND outlet_id = $3 RETURNING id, name, is_active`,
+      { bind: [args.isActive !== false, id, targetOutletId] }
     );
     return { status: 'UPDATED', paymentMethod: rows?.[0], message: `Payment method #${id} updated.` };
   }

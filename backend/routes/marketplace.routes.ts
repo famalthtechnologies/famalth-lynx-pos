@@ -30,7 +30,7 @@ router.get('/vendors', async (req: any, res: Response) => {
                         COALESCE(p.email, o.contact_email, '') as email,
                         COALESCE(p.gst_no, o.tax_id, '') as gstin,
                         COALESCE(o.outlet_type, 'DISTRIBUTOR') as outlet_type,
-                        COALESCE(o.is_distributor, true) as is_distributor
+                        COALESCE(o.is_distributor, false) as is_distributor
                     FROM outlets o
                     LEFT JOIN property_info p ON (p.outlet_id = o.id OR p.id = o.id)
                     WHERE o.is_active = true
@@ -134,6 +134,9 @@ router.post('/distributor-status', async (req: any, res: Response) => {
         let outletId: any = req.user?.outlet_id || req.outlet?.id || req.body?.outlet_id || req.headers['x-outlet-id'];
         const { is_distributor } = req.body;
         const db = req.propertyDb || require('../db/models');
+        if (db) {
+            await db.query('ALTER TABLE outlets ADD COLUMN IF NOT EXISTS is_distributor BOOLEAN DEFAULT FALSE').catch(() => {});
+        }
         if (typeof outletId === 'string' && outletId.trim().toUpperCase().startsWith('OUTLET') && db) {
             const [rows] = await db.query(
                 'SELECT id FROM outlets WHERE UPPER(outlet_code) = UPPER(:code) LIMIT 1',

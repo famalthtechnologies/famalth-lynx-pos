@@ -4376,7 +4376,7 @@ exports.updateSalePaymentMode = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid sale id' });
         }
         const dbMethods = await req.propertyDb.models.payment_methods.findAll({
-            where: { is_active: true },
+            where: { outlet_id: req.user.outlet_id, is_active: true },
             transaction: t
         });
         const allowedModes = new Set([

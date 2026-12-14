@@ -555,6 +555,20 @@ export const getOutletsHierarchy = async (req: Request, res: Response) => {
             bypassOutletFilter: true
         });
 
+        const settingsCountryMap = new Map<number, string>();
+        if (models.system_settings) {
+            const sysRows = await models.system_settings.findAll({
+                attributes: ['outlet_id', 'billing_country'],
+                bypassOutletFilter: true
+            }).catch(() => []);
+            for (const s of sysRows) {
+                const sj = s.toJSON ? s.toJSON() : s;
+                if (sj.outlet_id != null && sj.billing_country) {
+                    settingsCountryMap.set(Number(sj.outlet_id), String(sj.billing_country).trim());
+                }
+            }
+        }
+
         // Robust master detection helper: an outlet is master if explicitly flagged or role is MASTER
         const isMasterOutlet = (o: any) => {
             if (!o) return false;
@@ -564,8 +578,10 @@ export const getOutletsHierarchy = async (req: Request, res: Response) => {
         const outlets = rawOutlets.map((o: any) => {
             const json = o.toJSON ? o.toJSON() : { ...o };
             const isMaster = isMasterOutlet(json);
+            const billingCountry = settingsCountryMap.get(Number(json.id)) || null;
             return {
                 ...json,
+                billing_country: billingCountry,
                 is_master: isMaster,
                 outlet_role: isMaster ? 'MASTER' : (json.parent_outlet_id ? 'BRANCH' : 'SINGLE')
             };
@@ -669,15 +685,14 @@ export const toggleContactSharing = async (req: Request, res: Response) => {
         const models = (req as any).propertyDb.models;
 
         if (models.system_settings) {
-            try {
-                let setting = await models.system_settings.findOne({ where: { outlet_id: outletId }, bypassOutletFilter: true });
-                if (setting) {
-                    await setting.update({ share_contact_info: !!share_contact_info }, { bypassOutletFilter: true });
-                } else {
-                    await models.system_settings.create({ outlet_id: outletId, share_contact_info: !!share_contact_info }, { bypassOutletFilter: true });
-                }
-            } catch (err: any) {
-                console.warn('Notice setting share_contact_info:', err.message);
+            await (req as any).propertyDb.query(
+                `ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS share_contact_info BOOLEAN DEFAULT TRUE`
+            ).catch(() => {});
+            let setting = await models.system_settings.findOne({ where: { outlet_id: outletId }, bypassOutletFilter: true });
+            if (setting) {
+                await setting.update({ share_contact_info: !!share_contact_info }, { bypassOutletFilter: true });
+            } else {
+                await models.system_settings.create({ outlet_id: outletId, share_contact_info: !!share_contact_info }, { bypassOutletFilter: true });
             }
         }
 

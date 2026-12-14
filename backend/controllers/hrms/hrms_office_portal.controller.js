@@ -115,11 +115,7 @@ exports.getOffices = async (req, res) => {
         const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
         const offices = await hr_offices.findAll({
             where: {
-                [Op.or]: [
-                    { outlet_id },
-                    { outlet_id: 1 },
-                    { outlet_id: null }
-                ],
+                outlet_id,
                 is_active: true
             },
             order: [['id', 'ASC']]
@@ -1179,11 +1175,7 @@ exports.getHrmsDashboardOverview = async (req, res) => {
         // 1. Fetch all active offices for the dropdown filter
         const offices = await hr_offices.findAll({
             where: {
-                [Op.or]: [
-                    { outlet_id },
-                    { outlet_id: 1 },
-                    { outlet_id: null }
-                ],
+                outlet_id,
                 is_active: true
             },
             order: [['id', 'ASC']]

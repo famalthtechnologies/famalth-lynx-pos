@@ -1,7 +1,7 @@
+"use strict";
 const fs = require('fs');
 const file = 'lib/screens/mobile_billing/mobile_billing_app_screen.dart';
 let txt = fs.readFileSync(file, 'utf8');
-
 const target = `            // Quick HRMS Action Buttons
             Row(
               children: [
@@ -43,7 +43,6 @@ const target = `            // Quick HRMS Action Buttons
                 ),
               ],
             ),`;
-
 const replacement = `            // Quick HRMS Action Buttons
             Row(
               children: [
@@ -109,12 +108,11 @@ const replacement = `            // Quick HRMS Action Buttons
                 ),
               ],
             ),`;
-
 if (txt.includes(target)) {
-  txt = txt.replace(target, replacement);
-} else {
-  txt = txt.replace(target.replace(/\n/g, '\r\n'), replacement.replace(/\n/g, '\r\n'));
+    txt = txt.replace(target, replacement);
 }
-
+else {
+    txt = txt.replace(target.replace(/\n/g, '\r\n'), replacement.replace(/\n/g, '\r\n'));
+}
 fs.writeFileSync(file, txt, 'utf8');
 console.log('Fixed HRMS Action Buttons! Has EmployeePortalScreen:', txt.includes('EmployeePortalScreen'));

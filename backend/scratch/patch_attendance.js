@@ -1,50 +1,36 @@
+"use strict";
 const fs = require('fs');
 const file = 'lib/screens/hrms/attendance_screen.dart';
 let txt = fs.readFileSync(file, 'utf8');
-
 // 1. Add _offices and _selectedOffice
 if (!txt.includes('List<Map<String, dynamic>> _offices = [];')) {
-  txt = txt.replace(
-`  List<Map<String, dynamic>> _leaveTypesList = [];`,
-`  List<Map<String, dynamic>> _leaveTypesList = [];
+    txt = txt.replace(`  List<Map<String, dynamic>> _leaveTypesList = [];`, `  List<Map<String, dynamic>> _leaveTypesList = [];
   List<Map<String, dynamic>> _offices = [];
-  String _selectedOffice = 'All';`
-  );
+  String _selectedOffice = 'All';`);
 }
-
 // 2. Load ApiEndpoints.hrmsOffices in _loadData
 if (!txt.includes('ApiClient.get(ApiEndpoints.hrmsOffices)')) {
-  txt = txt.replace(
-`        ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
+    txt = txt.replace(`        ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
       ]);
-      setState(() {`,
-`        ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
+      setState(() {`, `        ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
         ApiClient.get(ApiEndpoints.hrmsOffices),
       ]);
-      setState(() {`
-  );
-
-  txt = txt.replace(
-`        _leaveTypesList    = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
-      });`,
-`        _leaveTypesList    = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
+      setState(() {`);
+    txt = txt.replace(`        _leaveTypesList    = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
+      });`, `        _leaveTypesList    = List<Map<String, dynamic>>.from(results[6]['data'] ?? []);
         _offices           = List<Map<String, dynamic>>.from(results[7]['data'] ?? []);
-      });`
-  );
+      });`);
 }
-
 // 3. Update filteredPunches to support office filter
 if (!txt.includes('if (_selectedOffice != \'All\')')) {
-  txt = txt.replace(
-`    final filteredPunches = (_selectedEmployee == 'All'
+    txt = txt.replace(`    final filteredPunches = (_selectedEmployee == 'All'
         ? _attendancePunches
         : _attendancePunches.where((p) => p['employee_id'].toString() == _selectedEmployee).toList())
       ..sort((a, b) {
         final da = a['punch_date']?.toString() ?? '';
         final db = b['punch_date']?.toString() ?? '';
         return da.compareTo(db);
-      });`,
-`    final filteredPunches = _attendancePunches.where((p) {
+      });`, `    final filteredPunches = _attendancePunches.where((p) {
       if (_selectedEmployee != 'All' && p['employee_id'].toString() != _selectedEmployee) {
         return false;
       }
@@ -62,10 +48,8 @@ if (!txt.includes('if (_selectedOffice != \'All\')')) {
         final da = a['punch_date']?.toString() ?? '';
         final db = b['punch_date']?.toString() ?? '';
         return db.compareTo(da);
-      });`
-  );
+      });`);
 }
-
 // 4. Update dropdown filter in _buildAttendanceLogTab
 const oldFilter = `        _card(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -94,7 +78,6 @@ const oldFilter = `        _card(
             ],
           ),
         ),`;
-
 const newFilter = `        _card(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
@@ -143,14 +126,12 @@ const newFilter = `        _card(
             ],
           ),
         ),`;
-
 if (!txt.includes('🏢 All Offices')) {
-  txt = txt.replace(oldFilter, newFilter);
-  if (!txt.includes('🏢 All Offices')) {
-    txt = txt.replace(oldFilter.replace(/\n/g, '\r\n'), newFilter.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldFilter, newFilter);
+    if (!txt.includes('🏢 All Offices')) {
+        txt = txt.replace(oldFilter.replace(/\n/g, '\r\n'), newFilter.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 5. Add DataTable columns: Office, In Dist, Out Dist, Geofence
 const oldCols = `                              columns: const [
                                 DataColumn(label: Text('Date', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
@@ -164,7 +145,6 @@ const oldCols = `                              columns: const [
                                 DataColumn(label: Text('Less Hours', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                                 DataColumn(label: Text('Source', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                               ],`;
-
 const newCols = `                              columns: const [
                                 DataColumn(label: Text('Date', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                                 DataColumn(label: Text('Employee', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
@@ -179,14 +159,12 @@ const newCols = `                              columns: const [
                                 DataColumn(label: Text('Overtime', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                                 DataColumn(label: Text('Action', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
                               ],`;
-
 if (!txt.includes("DataColumn(label: Text('In Dist'")) {
-  txt = txt.replace(oldCols, newCols);
-  if (!txt.includes("DataColumn(label: Text('In Dist'")) {
-    txt = txt.replace(oldCols.replace(/\n/g, '\r\n'), newCols.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldCols, newCols);
+    if (!txt.includes("DataColumn(label: Text('In Dist'")) {
+        txt = txt.replace(oldCols.replace(/\n/g, '\r\n'), newCols.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 6. In DataRow, add the cells and tap inspection
 const oldRow = `                                  onSelectChanged: (selected) {
                                     if (selected == true) {
@@ -199,7 +177,6 @@ const oldRow = `                                  onSelectChanged: (selected) {
                                     DataCell(_buildStatusChip(punch['status']?.toString() ?? 'Present')),
                                     DataCell(Text(punch['punch_in'] != null ? _fmtTimeOnly(punch['punch_in']) : '—')),
                                     DataCell(Text(punch['punch_out'] != null ? _fmtTimeOnly(punch['punch_out']) : '—')),`;
-
 const newRow = `                                  onSelectChanged: (selected) {
                                     if (selected == true) {
                                       _showGeotagInspectionDialog(punch);
@@ -242,19 +219,16 @@ const newRow = `                                  onSelectChanged: (selected) {
                                         ),
                                       );
                                     })),`;
-
 if (!txt.includes('_showGeotagInspectionDialog(punch)')) {
-  txt = txt.replace(oldRow, newRow);
-  if (!txt.includes('_showGeotagInspectionDialog(punch)')) {
-    txt = txt.replace(oldRow.replace(/\n/g, '\r\n'), newRow.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldRow, newRow);
+    if (!txt.includes('_showGeotagInspectionDialog(punch)')) {
+        txt = txt.replace(oldRow.replace(/\n/g, '\r\n'), newRow.replace(/\n/g, '\r\n'));
+    }
 }
-
 // Replace Source DataCell at end of row with Action icon
 const oldSource = `                                    DataCell(Builder(builder: (context) {
                                       return Text(punch['source']?.toString() ?? 'SYSTEM');
                                     })),`;
-
 const newSource = `                                    DataCell(
                                       IconButton(
                                         icon: const Icon(Icons.location_searching_rounded, size: 18, color: Color(0xFF2563EB)),
@@ -262,14 +236,12 @@ const newSource = `                                    DataCell(
                                         onPressed: () => _showGeotagInspectionDialog(punch),
                                       ),
                                     ),`;
-
 if (!txt.includes('Inspect Geotag & Distance')) {
-  txt = txt.replace(oldSource, newSource);
-  if (!txt.includes('Inspect Geotag & Distance')) {
-    txt = txt.replace(oldSource.replace(/\n/g, '\r\n'), newSource.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldSource, newSource);
+    if (!txt.includes('Inspect Geotag & Distance')) {
+        txt = txt.replace(oldSource.replace(/\n/g, '\r\n'), newSource.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 7. Append _showGeotagInspectionDialog and _buildInspectionCard methods
 const dialogMethods = `
   void _showGeotagInspectionDialog(Map<String, dynamic> punch) {
@@ -500,12 +472,10 @@ const dialogMethods = `
     );
   }
 `;
-
 if (!txt.includes('void _showGeotagInspectionDialog')) {
-  // Insert before the last closing brace of _AttendanceScreenState
-  const lastBrace = txt.lastIndexOf('}');
-  txt = txt.substring(0, lastBrace) + dialogMethods + '\n}\n';
+    // Insert before the last closing brace of _AttendanceScreenState
+    const lastBrace = txt.lastIndexOf('}');
+    txt = txt.substring(0, lastBrace) + dialogMethods + '\n}\n';
 }
-
 fs.writeFileSync(file, txt, 'utf8');
 console.log('Successfully patched attendance_screen.dart!');

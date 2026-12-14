@@ -1,7 +1,7 @@
+"use strict";
 const fs = require('fs');
 const file = 'lib/screens/hrms/employee_screen.dart';
 let txt = fs.readFileSync(file, 'utf8');
-
 // 1. Render office badge in employee card
 const oldShift = `                        if (shiftStr.isNotEmpty) ...[
                           Container(
@@ -17,7 +17,6 @@ const oldShift = `                        if (shiftStr.isNotEmpty) ...[
                           ),
                           const SizedBox(width: 6),
                         ],`;
-
 const newShift = `                        if (shiftStr.isNotEmpty) ...[
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -46,19 +45,16 @@ const newShift = `                        if (shiftStr.isNotEmpty) ...[
                           ),
                           const SizedBox(width: 6),
                         ],`;
-
 if (!txt.includes("child: Text('📍 ${officeName}'")) {
-  txt = txt.replace(oldShift, newShift);
-  if (!txt.includes("child: Text('📍 ${officeName}'")) {
-    txt = txt.replace(oldShift.replace(/\n/g, '\r\n'), newShift.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldShift, newShift);
+    if (!txt.includes("child: Text('📍 ${officeName}'")) {
+        txt = txt.replace(oldShift.replace(/\n/g, '\r\n'), newShift.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 2. Render Office dropdown and initial password in _buildWorkStep
 const oldWork = `        _sectionLabel('Work Details'),
         _dateTile(
           label: 'Hire Date *',`;
-
 const newWork = `        _sectionLabel('Work Details'),
         _dropdownField<int>(
           label: 'Office / Branch *',
@@ -91,13 +87,11 @@ const newWork = `        _sectionLabel('Work Details'),
         ],
         _dateTile(
           label: 'Hire Date *',`;
-
 if (!txt.includes("label: 'Office / Branch *',")) {
-  txt = txt.replace(oldWork, newWork);
-  if (!txt.includes("label: 'Office / Branch *',")) {
-    txt = txt.replace(oldWork.replace(/\n/g, '\r\n'), newWork.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldWork, newWork);
+    if (!txt.includes("label: 'Office / Branch *',")) {
+        txt = txt.replace(oldWork.replace(/\n/g, '\r\n'), newWork.replace(/\n/g, '\r\n'));
+    }
 }
-
 fs.writeFileSync(file, txt, 'utf8');
 console.log('Fixed UI in employee_screen.dart!');

@@ -14,7 +14,7 @@ module.exports = (sequelize, DataTypes) => {
         product_name: {
             type: DataTypes.STRING(255),
             allowNull: false,
-            defaultValue: 'FAMALTH LYNX'
+            defaultValue: 'Famalth Inventory'
         },
         support_email: {
             type: DataTypes.STRING(255),

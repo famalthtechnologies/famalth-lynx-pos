@@ -518,6 +518,9 @@ class _OutletHierarchyLinkingScreenState extends State<OutletHierarchyLinkingScr
                             onChanged: (val) async {
                               setState(() => _shareContactInfo = val);
                               final success = await _transferCtrl.toggleContactSharing(val);
+                              if (!success && mounted) {
+                                setState(() => _shareContactInfo = !val);
+                              }
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(

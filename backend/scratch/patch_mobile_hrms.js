@@ -1,24 +1,18 @@
+"use strict";
 const fs = require('fs');
 const file = 'lib/screens/mobile_billing/mobile_billing_app_screen.dart';
 let txt = fs.readFileSync(file, 'utf8');
-
 // 1. Add import for EmployeePortalScreen
 if (!txt.includes("import '../hrms/employee_portal_screen.dart';")) {
-  txt = txt.replace(
-    "import '../hrms/attendance_screen.dart';",
-    "import '../hrms/attendance_screen.dart';\nimport '../hrms/employee_portal_screen.dart';"
-  );
+    txt = txt.replace("import '../hrms/attendance_screen.dart';", "import '../hrms/attendance_screen.dart';\nimport '../hrms/employee_portal_screen.dart';");
 }
-
 // 2. Add HRMS metrics & office state variables
 if (!txt.includes('List<Map<String, dynamic>> _hrmsOffices = [];')) {
-  txt = txt.replace(
-`  int _hrmsStaffTotal = 0;
+    txt = txt.replace(`  int _hrmsStaffTotal = 0;
   int _hrmsPresentToday = 0;
   int _hrmsOnLeaveToday = 0;
   int _hrmsAbsentToday = 0;
-  bool _loadingHrms = false;`,
-`  int _hrmsStaffTotal = 0;
+  bool _loadingHrms = false;`, `  int _hrmsStaffTotal = 0;
   int _hrmsPresentToday = 0;
   int _hrmsOnLeaveToday = 0;
   int _hrmsAbsentToday = 0;
@@ -29,10 +23,8 @@ if (!txt.includes('List<Map<String, dynamic>> _hrmsOffices = [];')) {
   int _hrmsGeofenceViolationsToday = 0;
   List<Map<String, dynamic>> _hrmsOffices = [];
   String _selectedHrmsOfficeId = 'all';
-  bool _loadingHrms = false;`
-  );
+  bool _loadingHrms = false;`);
 }
-
 // 3. Update _loadHrmsData implementation
 const oldLoadHrms = `  Future<void> _loadHrmsData({bool silent = true}) async {
     if (!silent && mounted) setState(() => _loadingHrms = true);
@@ -73,7 +65,6 @@ const oldLoadHrms = `  Future<void> _loadHrmsData({bool silent = true}) async {
       if (mounted) setState(() => _loadingHrms = false);
     }
   }`;
-
 const newLoadHrms = `  Future<void> _loadHrmsData({bool silent = true}) async {
     if (!silent && mounted) setState(() => _loadingHrms = true);
     try {
@@ -110,14 +101,12 @@ const newLoadHrms = `  Future<void> _loadHrmsData({bool silent = true}) async {
       if (mounted) setState(() => _loadingHrms = false);
     }
   }`;
-
 if (!txt.includes('ApiEndpoints.hrmsDashboardOverview')) {
-  txt = txt.replace(oldLoadHrms, newLoadHrms);
-  if (!txt.includes('ApiEndpoints.hrmsDashboardOverview')) {
-    txt = txt.replace(oldLoadHrms.replace(/\n/g, '\r\n'), newLoadHrms.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldLoadHrms, newLoadHrms);
+    if (!txt.includes('ApiEndpoints.hrmsDashboardOverview')) {
+        txt = txt.replace(oldLoadHrms.replace(/\n/g, '\r\n'), newLoadHrms.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 4. In _buildHrmsDashboardView, add Office dropdown and update attendance card
 const oldTopBarEnd = `                IconButton(
                   icon: const Icon(Icons.refresh, color: Color(0xFF0F172A)),
@@ -127,7 +116,6 @@ const oldTopBarEnd = `                IconButton(
               ],
             ),
             const SizedBox(height: 14),`;
-
 const newTopBarEnd = `                IconButton(
                   icon: const Icon(Icons.refresh, color: Color(0xFF0F172A)),
                   tooltip: 'Refresh Workforce Attendance',
@@ -178,14 +166,12 @@ const newTopBarEnd = `                IconButton(
               ),
             ),
             const SizedBox(height: 14),`;
-
 if (!txt.includes('// Office / Branch Filter Selector')) {
-  txt = txt.replace(oldTopBarEnd, newTopBarEnd);
-  if (!txt.includes('// Office / Branch Filter Selector')) {
-    txt = txt.replace(oldTopBarEnd.replace(/\n/g, '\r\n'), newTopBarEnd.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldTopBarEnd, newTopBarEnd);
+    if (!txt.includes('// Office / Branch Filter Selector')) {
+        txt = txt.replace(oldTopBarEnd.replace(/\n/g, '\r\n'), newTopBarEnd.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 5. Add extra metrics row and Employee Portal button
 const oldMetricsRow = `                      Expanded(
                         child: Row(
@@ -207,7 +193,6 @@ const oldMetricsRow = `                      Expanded(
                 ],
               ),
             ),`;
-
 const newMetricsRow = `                      Expanded(
                         child: Row(
                           children: [
@@ -264,14 +249,12 @@ const newMetricsRow = `                      Expanded(
                 ],
               ),
             ),`;
-
 if (!txt.includes('Secondary Telemetry Row')) {
-  txt = txt.replace(oldMetricsRow, newMetricsRow);
-  if (!txt.includes('Secondary Telemetry Row')) {
-    txt = txt.replace(oldMetricsRow.replace(/\n/g, '\r\n'), newMetricsRow.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldMetricsRow, newMetricsRow);
+    if (!txt.includes('Secondary Telemetry Row')) {
+        txt = txt.replace(oldMetricsRow.replace(/\n/g, '\r\n'), newMetricsRow.replace(/\n/g, '\r\n'));
+    }
 }
-
 // 6. Update Quick Actions to add Employee Portal Button
 const oldQuickActions = `            // Quick HRMS Action Buttons
             Row(
@@ -296,7 +279,6 @@ const oldQuickActions = `            // Quick HRMS Action Buttons
                 ),
               ],
             ),`;
-
 const newQuickActions = `            // Quick HRMS Action Buttons
             Row(
               children: [
@@ -339,13 +321,11 @@ const newQuickActions = `            // Quick HRMS Action Buttons
                 ),
               ],
             ),`;
-
 if (!txt.includes('Employee GPS App')) {
-  txt = txt.replace(oldQuickActions, newQuickActions);
-  if (!txt.includes('Employee GPS App')) {
-    txt = txt.replace(oldQuickActions.replace(/\n/g, '\r\n'), newQuickActions.replace(/\n/g, '\r\n'));
-  }
+    txt = txt.replace(oldQuickActions, newQuickActions);
+    if (!txt.includes('Employee GPS App')) {
+        txt = txt.replace(oldQuickActions.replace(/\n/g, '\r\n'), newQuickActions.replace(/\n/g, '\r\n'));
+    }
 }
-
 fs.writeFileSync(file, txt, 'utf8');
 console.log('Successfully patched mobile_billing_app_screen.dart!');

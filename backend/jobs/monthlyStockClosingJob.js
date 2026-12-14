@@ -8,7 +8,6 @@ exports.runMonthlyStockClosingAllOutlets = runMonthlyStockClosingAllOutlets;
 exports.startMonthlyStockClosingJob = startMonthlyStockClosingJob;
 const node_cron_1 = __importDefault(require("node-cron"));
 const sequelize_1 = require("sequelize");
-
 function getMonthKey(date) {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -19,7 +18,7 @@ function getMonthBounds(monthKey) {
     const y = Number(yStr);
     const m = Number(mStr);
     const start = `${yStr}-${mStr}-01`;
-    const nextDate = new Date(y, m, 1);
+    const nextDate = new Date(y, m, 1); // m is 1-based, so Date(y, m, 1) is 1st of next month
     const nextY = nextDate.getFullYear();
     const nextM = String(nextDate.getMonth() + 1).padStart(2, '0');
     return { start, nextStart: `${nextY}-${nextM}-01` };
@@ -34,7 +33,6 @@ function prevMonthKey(monthKey) {
     const d = new Date(Number(yStr), Number(mStr) - 2, 1);
     return getMonthKey(d);
 }
-
 /**
  * Closes all completed calendar months (up to previous month) for a single outlet.
  * Previous month's closing_qty becomes this month's opening_qty.
@@ -43,12 +41,14 @@ async function closeCompletedMonthsForOutlet(db, outletId, transaction) {
     const activeDb = db.sequelize || db;
     const now = new Date();
     const lastCompletedMonth = getMonthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    // Find latest already-closed month for this outlet
     const [latestRows] = await activeDb.query(`SELECT MAX(month_key) AS max_month FROM monthly_stock_closings WHERE outlet_id = :outletId;`, { replacements: { outletId }, type: sequelize_1.QueryTypes.SELECT, transaction }).catch(() => [null]);
     let startMonth = null;
     if (latestRows && latestRows.max_month) {
         startMonth = nextMonthKey(String(latestRows.max_month));
     }
     else {
+        // Find earliest stock_ledger entry for this outlet
         const [earliestRow] = await activeDb.query(`SELECT TO_CHAR(MIN(created_at), 'YYYY-MM') AS min_month FROM stock_ledger WHERE outlet_id = :outletId;`, { replacements: { outletId }, type: sequelize_1.QueryTypes.SELECT, transaction }).catch(() => [null]);
         if (earliestRow && earliestRow.min_month) {
             startMonth = String(earliestRow.min_month);
@@ -134,7 +134,6 @@ async function closeCompletedMonthsForOutlet(db, outletId, transaction) {
     }
     return closedMonths;
 }
-
 async function runMonthlyStockClosingAllOutlets(propertyDb) {
     const activeDb = propertyDb.sequelize || propertyDb;
     const outlets = await activeDb.query(`SELECT id FROM outlets WHERE is_active = TRUE ORDER BY id ASC;`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
@@ -150,14 +149,15 @@ async function runMonthlyStockClosingAllOutlets(propertyDb) {
         }
     }
 }
-
 function startMonthlyStockClosingJob(propertyDb) {
     const { withDistributedLock } = require('../utils/distributedLock');
+    // Catch up any unclosed past months shortly after startup
     setTimeout(() => {
         withDistributedLock(propertyDb, 'monthly_stock_closing_job', async () => {
             await runMonthlyStockClosingAllOutlets(propertyDb);
         }).catch(() => { });
     }, 15000);
+    // Run daily at 00:15 AM to auto-close the previous month as soon as a new month begins
     node_cron_1.default.schedule('15 0 * * *', async () => {
         await withDistributedLock(propertyDb, 'monthly_stock_closing_job', async () => {
             await runMonthlyStockClosingAllOutlets(propertyDb);

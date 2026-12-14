@@ -6384,6 +6384,25 @@ COMMIT;
         }
       }
     }
+  },
+  {
+    version: 166,
+    description: 'Ensure outlets.is_distributor and system_settings.share_contact_info columns exist',
+    up: async (db: any) => {
+      try {
+        await db.query(`
+          ALTER TABLE outlets ADD COLUMN IF NOT EXISTS is_distributor BOOLEAN DEFAULT FALSE;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS share_contact_info BOOLEAN DEFAULT TRUE;
+        `);
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (err?.original?.code === '42501' || msg.includes('must be owner of table')) {
+          console.warn(`⚠️ Migration 166 skipped altering outlets/system_settings (${msg})`);
+        } else {
+          throw err;
+        }
+      }
+    }
   }
 ];
 

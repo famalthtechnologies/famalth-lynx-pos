@@ -85,29 +85,37 @@ async function runPostRestoreHealing(db) {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       );
 
-      -- Deduplicate & enforce PK and UNIQUE constraints on sale_sources
-      DELETE FROM sale_sources a USING sale_sources b WHERE a.ctid < b.ctid AND a.name = b.name;
+      -- Deduplicate & enforce PK and per-outlet UNIQUE constraints on sale_sources
+      ALTER TABLE sale_sources ADD COLUMN IF NOT EXISTS outlet_id INTEGER DEFAULT 1;
+      UPDATE sale_sources SET outlet_id = 1 WHERE outlet_id IS NULL;
+      DELETE FROM sale_sources a USING sale_sources b WHERE a.ctid < b.ctid AND a.outlet_id = b.outlet_id AND a.name = b.name;
       DO $$
       BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_pkey') THEN
           ALTER TABLE sale_sources ADD PRIMARY KEY (id);
         END IF;
-        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_name_unique') THEN
-          ALTER TABLE sale_sources ADD CONSTRAINT sale_sources_name_unique UNIQUE (name);
+        ALTER TABLE sale_sources DROP CONSTRAINT IF EXISTS sale_sources_name_unique;
+        ALTER TABLE sale_sources DROP CONSTRAINT IF EXISTS sale_sources_name_key;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_outlet_name_unique') THEN
+          ALTER TABLE sale_sources ADD CONSTRAINT sale_sources_outlet_name_unique UNIQUE (outlet_id, name);
         END IF;
       EXCEPTION WHEN OTHERS THEN
         NULL;
       END $$;
 
-      -- Deduplicate & enforce PK and UNIQUE constraints on payment_methods
-      DELETE FROM payment_methods a USING payment_methods b WHERE a.ctid < b.ctid AND a.name = b.name;
+      -- Deduplicate & enforce PK and per-outlet UNIQUE constraints on payment_methods
+      ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS outlet_id INTEGER DEFAULT 1;
+      UPDATE payment_methods SET outlet_id = 1 WHERE outlet_id IS NULL;
+      DELETE FROM payment_methods a USING payment_methods b WHERE a.ctid < b.ctid AND a.outlet_id = b.outlet_id AND a.name = b.name;
       DO $$
       BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_pkey') THEN
           ALTER TABLE payment_methods ADD PRIMARY KEY (id);
         END IF;
-        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_name_unique') THEN
-          ALTER TABLE payment_methods ADD CONSTRAINT payment_methods_name_unique UNIQUE (name);
+        ALTER TABLE payment_methods DROP CONSTRAINT IF EXISTS payment_methods_name_unique;
+        ALTER TABLE payment_methods DROP CONSTRAINT IF EXISTS payment_methods_name_key;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_outlet_name_unique') THEN
+          ALTER TABLE payment_methods ADD CONSTRAINT payment_methods_outlet_name_unique UNIQUE (outlet_id, name);
         END IF;
       EXCEPTION WHEN OTHERS THEN
         NULL;

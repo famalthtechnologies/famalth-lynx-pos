@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 
 const resolveOutletId = (req: any): number => {
-  const raw = req.user?.outlet_id || req.query?.outlet_id || req.body?.outlet_id || 1;
+  const raw = req.outlet?.id || req.user?.outlet_id || req.query?.outlet_id || req.body?.outlet_id || 1;
   const parsed = parseInt(String(raw), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 };

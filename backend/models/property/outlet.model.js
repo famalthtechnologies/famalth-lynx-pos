@@ -16,10 +16,6 @@ module.exports = (sequelize, DataTypes) => {
             type: DataTypes.STRING(100),
             allowNull: false
         },
-        country: {
-            type: DataTypes.STRING(100),
-            allowNull: true
-        },
         outlet_type: {
             type: DataTypes.STRING(50),
             allowNull: false

@@ -60,11 +60,11 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
 
     final selectedOutlet = _allOutlets.firstWhere(
       (o) => o['id'] == _selectedOutletId,
-      orElse: () => null,
+      orElse: () => _allOutlets.isNotEmpty ? _allOutlets.first : null,
     );
-    final selectedCountry =
-        selectedOutlet?['billing_country']?.toString() ??
-        selectedOutlet?['country']?.toString();
+    final rawBillingCountry = selectedOutlet?['billing_country']?.toString().trim() ?? '';
+    final rawOutletCountry = selectedOutlet?['country']?.toString().trim() ?? '';
+    final selectedCountry = rawBillingCountry.isNotEmpty ? rawBillingCountry : rawOutletCountry;
     final isIndia = CountryTaxHelper.isIndiaCountry(selectedCountry);
 
     return Scaffold(

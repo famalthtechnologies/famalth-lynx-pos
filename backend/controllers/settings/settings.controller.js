@@ -519,7 +519,18 @@ exports.getOnboardingStatus = async (req, res) => {
         const [propInfo, systemSettings, taxGroupsCount, sequencesCount, locationsCount, itemsCount, suppliersCount, tablesCount, usersCount, outletObj] = await Promise.all([
             db.models.property_info ? db.models.property_info.findOne({
                 where: { outlet_id: outletId },
-                attributes: ['property_name', 'business_type']
+                attributes: [
+                    'property_name',
+                    'business_type',
+                    'legal_name',
+                    'address',
+                    'city',
+                    'state',
+                    'pin_code',
+                    'contact_person',
+                    'mobile',
+                    'email'
+                ]
             }).catch(() => null) : null,
             db.models.system_settings ? db.models.system_settings.findOne({
                 where: { outlet_id: outletId },
@@ -534,8 +545,16 @@ exports.getOnboardingStatus = async (req, res) => {
             db.models.users ? db.models.users.count({ where: { outlet_id: outletId } }).catch(() => 0) : 0,
             db.models.outlets ? db.models.outlets.findByPk(outletId).catch(() => null) : null
         ]);
-        const propConfigured = !!((propInfo?.property_name && propInfo.property_name.toString().trim().length > 0) ||
-            (outletObj?.outlet_name && outletObj.outlet_name.toString().trim().length > 0));
+        const hasVal = (v) => !!(v && v.toString().trim().length > 0);
+        const propConfigured = !!(propInfo &&
+            hasVal(propInfo.property_name) &&
+            hasVal(propInfo.legal_name) &&
+            hasVal(propInfo.address) &&
+            hasVal(propInfo.city) &&
+            hasVal(propInfo.pin_code) &&
+            hasVal(propInfo.contact_person) &&
+            hasVal(propInfo.mobile) &&
+            hasVal(propInfo.email));
         const settingsConfigured = !!(systemSettings && (systemSettings.base_currency_symbol || systemSettings.billing_country));
         const taxGroupConfigured = (taxGroupsCount > 0);
         const sequenceConfigured = (sequencesCount > 0);
