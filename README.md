@@ -167,6 +167,7 @@ Deploy the web application and backend seamlessly on [Render.com](https://render
 - **[Employee Self-Service Mobile Portal & HRMS](./Docs/User-Guide-Employee-Self-Service-And-Mobile-HRMS.md)** - Geofenced GPS attendance punches, shift tracking, leave approvals & payslip PDFs
 - **[Logistics Fleet Driver App & Doorstep Verification](./Docs/User-Guide-Logistics-Driver-App-And-Doorstep-Verification.md)** - Driver mobile portal, route manifest, live GPS beacon & customer OTP delivery
 - **[Model Context Protocol (MCP) & AI Gateway](./Docs/User-Guide-Model-Context-Protocol-And-AI-Gateway.md)** - Connecting ChatGPT, Claude Desktop, Gemini & Cursor AI for natural language sales & POS control
+- **[Famalth Partner Program, Claims & Payouts](./Docs/User-Guide-Partner-Program-And-Payouts.md)** - Partner onboarding, KYC, referral invites, client ownership claims, analytics & bank payouts
 - **[Complete Store Operations FAQ](./Docs/User-Guide-FAQ.md)** - Frequently asked cashier and manager troubleshooting questions
 - **[Master User Guide & Workflow Index](./Docs/User-Guide.md)** - Universal operational documentation hub
 
@@ -174,9 +175,10 @@ Deploy the web application and backend seamlessly on [Render.com](https://render
 
 ### Developer & Technical Architecture Guides
 - **[Master Feature & Documentation Coverage Matrix](./Docs/Feature-Coverage-Checklist.md)** - 100% verified UI & backend feature audit
-- **[System Architecture Upgrades & Changelog (Sept-Nov 2026)](./Docs/System-Architecture-And-Changelog.md)** - Architectural evolution timeline & core invariants
+- **[System Architecture Upgrades & Changelog (Sept-Dec 2026)](./Docs/System-Architecture-And-Changelog.md)** - Architectural evolution timeline & core invariants
 - **[Bug Fixes & Resolutions Changelog (Month-Wise)](./Docs/Bug-Fixes-And-Resolutions-Changelog.md)** - Chronological month-by-month record of resolved bugs, concurrency fixes & security patches
-- **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)** - Comprehensive specification of all 41 Express route modules (53 API sections)
+- **[Master REST API Endpoint Reference](./Docs/Endpoint-Reference.md)** - Comprehensive specification of all 44 Express route modules (55 API sections)
+- **[Partner Program, Claims Consent & Payout Architecture](./Docs/Developer-Guide-Partner-Program-And-Claims.md)** - Fail-closed claim policy, cryptographic consent challenges, transactional transfers & payout workflows
 - **[Model Context Protocol (MCP) & AI Gateway Architecture](./Docs/Developer-Guide-Model-Context-Protocol-And-AI-Gateway.md)** - SSE/JSON-RPC transports, dynamic ChatGPT Action OpenAPI 3.0 spec, Gemini function calling & OAuth 2.0 PKCE
 - **[Tax Compliance, Employee Portal & Driver Fleet Architecture](./Docs/Developer-Guide-Tax-Compliance-And-Office-Portal.md)** - GSTR-1/3B engine, ITR statement mapping, Haversine GPS geofencing & driver OTP
 - **[Enterprise SaaS Control Plane & Data Doctor](./Docs/Developer-Guide-Enterprise-Control-Plane-And-Data-Doctor.md)** - Master IAM, multi-tenant fleet governance, 30-day quota guard, sandboxed Data Doctor SQL runner, vector PDF invoicing & Inno Setup packaging

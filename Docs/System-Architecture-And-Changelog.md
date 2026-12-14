@@ -1,8 +1,8 @@
-# System Architecture Upgrades & Changelog (Sept 2026 - Nov 2026)
+# System Architecture Upgrades & Changelog (Sept 2026 - Dec 2026)
 
 ## Executive Summary
 
-This document details all major architectural enhancements, cost optimizations, cloud integrations, and migration features implemented in the **Famalth Lynx ERP & POS Suite**from **September 2026 to November 2026**.
+This document details all major architectural enhancements, cost optimizations, cloud integrations, and migration features implemented in the **Famalth Lynx ERP & POS Suite** from **September 2026 to December 2026**.
 
 ---
 
@@ -554,6 +554,25 @@ graph TD
   * Enhanced appointment time-slot scheduling, public booking UI, and prescription vector PDF rendering.
 * **Inventory, Reports & Lucky Draw Refinements**:
   * Synchronized `purchase_report_screen.dart`, `stock_out_report_screen.dart`, `cashier_handover_report_screen.dart`, `night_audit_screen.dart`, `lucky_draw_campaign_screen.dart`, and document modification screens (`receiving_modify.dart`, `request_modify.dart`) with updated backend controllers and `mcpErpTools.service.ts`.
+
+---
+
+### 46. Famalth Partner Program, Claims Consent & Payouts Console (Dec 2026)
+* **Partner Onboarding, KYC & Country-Aware Billing (`partnerOnboarding.routes.ts`)**:
+  * Full reseller onboarding pipeline with email verification, KYC uploads, client attribution, license extension (`clients/:id/extend-license`), and renewal history.
+  * AdSense-style partner analytics (`GET /analytics`), profile document management, higher commission share requests, and Root Admin bank payout review (`payout-admin/bank/:id`, `payout-admin/pay/:id`).
+* **Fail-Closed Partner Claims & Cryptographic Consent (`partnerClaims.routes.ts`, `clientPartner.routes.ts`)**:
+  * Transactional claim submission with fail-closed eligibility guardrails, proof document uploads, cryptographic email consent challenges (`/:claimId/consent`), ownership transfer reviews, and store-owner self-service approval (`/api/public/client-partner`).
+
+---
+
+### 47. Portable `.fambak` Key Architecture, Advisory Lock Migrations & Isolation Hardening (Dec 2026)
+* **Portable `.fambak` Backup Key Split (`FAMBAK_SHARED_SECRET`, `FAMBAK_RECOVERY_CLOUD_URL`, `FAMBAK_RESTORE_SECRET`)**:
+  * Separated cloud backup encryption key (`FAMBAK_SHARED_SECRET`) from local key recovery endpoint (`FAMBAK_RECOVERY_CLOUD_URL`) and legacy restore key (`FAMBAK_RESTORE_SECRET`) for zero-trust portable outlet backups and Local Server maintenance pairing.
+* **PostgreSQL Advisory Lock Migration Serialization (`3af73dd`)**:
+  * Serialized `runMigrations` using a PostgreSQL advisory lock to eliminate concurrent deployment race conditions across multi-instance cloud rollouts.
+* **Strict Multi-Outlet Data Isolation (`08e9c1d`, `0e32d64`, `f0268aa`, `56fe817`)**:
+  * Enforced `outlet_id` isolation on MCP `payment_methods` validation, cloud restore guards, backup/restore deduplication, and TS->JS compiled build parity.
 
 
 
