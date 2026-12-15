@@ -334,6 +334,59 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         assert.equal(await createDraftForSubscription(draftDb, setup, a.id, today), undefined);
     });
 
+    await t.test('dated accounting reports include current and legacy expenses for the signed-in outlet', async () => {
+        const { getProfitAndLoss, getTrialBalance } = require('../controllers/finance/financialReports.controller');
+        await db.query(`
+            WITH category AS (
+                INSERT INTO expense_categories(outlet_id, category_name)
+                VALUES ($1, 'Store rent') RETURNING id
+            )
+            INSERT INTO expenses(outlet_id, category_id, payment_date, payment_method, net_payable_amount)
+            VALUES ($1, (SELECT id FROM category), '2026-02-10', 'CASH', 40),
+                   ($1, NULL, '2026-02-10', 'CASH', 15),
+                   ($2, NULL, '2026-02-10', 'CASH', 90),
+                   ($1, NULL, '2026-02-11', 'CASH', 80)
+        `, { bind: [a.id, b.id] });
+        await db.query(`
+            INSERT INTO expense_entries(outlet_id, expense_date, category, amount)
+            VALUES ($1, '2026-02-10', 'Supplies', 25), ($2, '2026-02-10', 'Supplies', 70),
+                   ($1, '2026-02-09', 'Supplies', 60)
+        `, { bind: [a.id, b.id] });
+
+        const orm = new Sequelize('postgres://localhost/fixture', { logging: false });
+        const expense = require('../models/property/expense.model')(orm, Sequelize.DataTypes);
+        const category = require('../models/property/expenseCategory.model')(orm, Sequelize.DataTypes);
+        const legacy = require('../models/property/expenseEntry.model')(orm, Sequelize.DataTypes);
+        expense.belongsTo(category, { as: 'category', foreignKey: 'category_id' });
+        orm.query = async (sql, options) => {
+            const [rows] = await db.query(sql);
+            return options.nest ? rows.map(row => {
+                const { 'category.category_name': name, ...fields } = row;
+                return { ...fields, category: { category_name: name } };
+            }) : rows;
+        };
+        const empty = { findOne: async () => null, findAll: async () => [] };
+        const reportDb = { models: {
+            expenses: expense, expense_categories: category, expense_entries: legacy,
+            goods_receipts: empty, sales_headers: empty, item_master: empty, cash_ledger: empty,
+            chart_of_accounts: empty, bank_accounts: empty,
+        } };
+        const query = { startDate: '2026-02-10', endDate: '2026-02-10' };
+        const profit = await invoke(getProfitAndLoss, reportDb, a.id, { query });
+        assert.equal(profit.code, 200);
+        const operating = profit.data.data.operatingAccount;
+        assert.equal(operating.operatingExpenses, 80);
+        assert.deepEqual(operating.expenseBreakdown.filter(row => row.amount > 0), [
+            { category: 'Store Rents & Leases', amount: 40 },
+            { category: 'Supplies', amount: 25 },
+            { category: 'General Operating Expenses', amount: 15 },
+        ]);
+        const trial = await invoke(getTrialBalance, reportDb, a.id, { query });
+        assert.equal(trial.code, 200);
+        assert.ok(trial.data.data.some(row => row.debit === 80));
+        await orm.close();
+    });
+
     await t.test('outlet tax settings, sale snapshots and credit note reporting are scoped', async () => {
         const { getLocalTaxReport, saveLocalTaxSettings } = require('../controllers/settings/localTax.controller');
         const { localTaxSnapshot } = require('../services/localTax.service');
