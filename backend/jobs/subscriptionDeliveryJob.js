@@ -31,30 +31,38 @@ function log(msg, isError = false) {
     else
         console.log(line);
 }
+async function nextSubscriptionSaleNumber(db, outletId, today, transaction) {
+    const prefix = 'SUB-' + today.replace(/-/g, '') + '-';
+    const [row] = await db.query("SELECT COALESCE(MAX(substring(sale_no FROM '[0-9]+$')::bigint), 0) + 1 AS n " +
+        "FROM sales_headers WHERE outlet_id = :outletId AND sale_no ~ :pattern", { replacements: { outletId, pattern: '^' + prefix + '[0-9]+$' }, type: db.QueryTypes.SELECT, transaction });
+    return prefix + String(row.n).padStart(4, '0');
+}
 async function createDraftForSubscription(db, sub, outletId, today) {
+    let transaction;
     try {
-        const r = await db.query("SELECT COALESCE(MAX(CAST(NULLIF(regexp_replace(sale_no,'[^0-9]','','g'),'') AS INTEGER)),0)+1 AS n FROM sales_headers WHERE outlet_id=:oid", { replacements: { oid: outletId }, type: db.QueryTypes.SELECT });
-        const saleNo = 'SUB-' + today.replace(/-/g, '') + '-' + String(r?.[0]?.n ?? 1).padStart(4, '0');
+        transaction = await db.transaction();
+        const saleNo = await nextSubscriptionSaleNumber(db, outletId, today, transaction);
         // Check if there are multi-item mappings
         const subItems = await db.models.milk_subscription_items.findAll({
             where: { subscription_id: sub.id },
-            include: [{ model: db.models.item_master, as: 'item_master' }]
+            include: [{ model: db.models.item_master, as: 'item', where: { outlet_id: outletId }, required: false }],
+            transaction
         });
         const lines = [];
         let totalQty = 0;
         let subTotal = 0;
         if (subItems && subItems.length > 0) {
             for (const sItem of subItems) {
-                if (!sItem.item_master)
-                    continue;
-                const rate = parseFloat(sItem.item_master.retail_sale_price ?? sItem.item_master.rate ?? 0);
-                const qty = parseFloat(sItem.qty ?? 1);
+                if (!sItem.item)
+                    throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
+                const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
+                const qty = parseFloat(sItem.daily_qty ?? 1);
                 const lineAmt = rate * qty;
                 totalQty += qty;
                 subTotal += lineAmt;
                 lines.push({
                     item_id: sItem.item_id,
-                    item_master: sItem.item_master,
+                    item_master: sItem.item,
                     qty,
                     rate,
                     amount: lineAmt
@@ -114,37 +122,42 @@ async function createDraftForSubscription(db, sub, outletId, today) {
             manual_discount_value: 0, manual_discount_amount: 0,
             notes: '[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + ' | ' + (sub.customer_name || ''),
             status: 'DRAFT', version_no: 1, is_latest: true, is_deleted: false,
-        });
+        }, { transaction });
         if (db.models.sales_items) {
             for (const ln of lines) {
                 await db.models.sales_items.create({
                     outlet_id: outletId, sale_id: header.id, item_id: ln.item_id,
                     item_code: ln.item_master.item_code || '', item_name: ln.item_master.item_name || '',
-                    hsn_code: ln.item_master.hsn_code || '', batch_no: null, expiry_date: null,
+                    hsn_sac_code: ln.item_master.hsn_sac_code || '', batch_no: null, expiry_date: null,
                     qty: ln.qty, original_qty: ln.qty, unit: ln.item_master.unit || 'PCS', rate: ln.rate, amount: ln.amount,
                     tax_percent: 0, cgst_percent: 0, sgst_percent: 0, igst_percent: 0, cess_percent: 0,
                     taxable_amount: ln.amount, cgst_amount: 0, sgst_amount: 0, igst_amount: 0,
                     cess_amount: 0, tax_amount: 0, discount_percent: 0, discount_amount: 0,
                     scheme_id: null, scheme_name: null, is_scheme_free: true, is_advance_free: false,
-                });
+                }, { transaction });
             }
         }
+        await transaction.commit();
         log('Draft created sub=' + sub.id + ' sale=' + saleNo + ' outlet=' + outletId);
         return header.id;
     }
     catch (err) {
+        if (transaction && !transaction.finished)
+            await transaction.rollback();
         log('Draft create failed sub=' + sub.id + ': ' + err.message, true);
         return null;
     }
 }
 async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
+    let transaction;
     try {
-        const r = await db.query("SELECT COALESCE(MAX(CAST(NULLIF(regexp_replace(sale_no,'[^0-9]','','g'),'') AS INTEGER)),0)+1 AS n FROM sales_headers WHERE outlet_id=:oid", { replacements: { oid: outletId }, type: db.QueryTypes.SELECT });
-        const saleNo = 'SUB-' + today.replace(/-/g, '') + '-' + String(r?.[0]?.n ?? 1).padStart(4, '0');
+        transaction = await db.transaction();
+        const saleNo = await nextSubscriptionSaleNumber(db, outletId, today, transaction);
         // Check if there are multi-item mappings
         const subItems = await db.models.milk_subscription_items.findAll({
             where: { subscription_id: sub.id },
-            include: [{ model: db.models.item_master, as: 'item_master' }]
+            include: [{ model: db.models.item_master, as: 'item', where: { outlet_id: outletId }, required: false }],
+            transaction
         });
         const lines = [];
         let totalQty = 0;
@@ -154,15 +167,15 @@ async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
         let totalSgst = 0;
         if (subItems && subItems.length > 0) {
             for (const sItem of subItems) {
-                if (!sItem.item_master)
-                    continue;
-                const isTaxInclusive = String(sItem.item_master.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || sItem.item_master.is_tax_inclusive === true;
-                const rate = parseFloat(sItem.item_master.retail_sale_price ?? sItem.item_master.rate ?? 0);
-                const qty = parseFloat(sItem.qty ?? 1);
+                if (!sItem.item)
+                    throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
+                const isTaxInclusive = String(sItem.item.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || sItem.item.is_tax_inclusive === true;
+                const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
+                const qty = parseFloat(sItem.daily_qty ?? 1);
                 const amt = rate * qty;
                 totalQty += qty;
                 subTotal += amt;
-                const taxPercent = parseFloat(sItem.item_master.tax_percent || 0.0);
+                const taxPercent = parseFloat(sItem.item.tax_percent || 0.0);
                 let taxableAmount = amt;
                 let taxAmount = 0;
                 let lineTotal = amt;
@@ -214,7 +227,7 @@ async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
                 ] : [];
                 lines.push({
                     item_id: sItem.item_id,
-                    item_master: sItem.item_master,
+                    item_master: sItem.item,
                     qty,
                     rate,
                     amount: amt,
@@ -287,7 +300,7 @@ async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
             ] : [];
             lines.push({
                 item_id: sub.item_id,
-                item_master: sub.item_master,
+                item_master: itemMaster,
                 qty,
                 rate,
                 amount: amt,
@@ -342,20 +355,20 @@ async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
             total_discount: totalLineTotals, round_off_amount: 0, net_amount: netAmount,
             notes: '[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + ' | ' + (sub.customer_name || ''),
             status: 'COMPLETED', version_no: 1, is_latest: true, is_deleted: false,
-        });
+        }, { transaction });
         for (const ln of lines) {
             if (db.models.sales_items) {
                 await db.models.sales_items.create({
                     outlet_id: outletId, sale_id: header.id, item_id: ln.item_id,
                     item_code: ln.item_master.item_code || '', item_name: ln.item_master.item_name || '',
-                    hsn_code: ln.item_master.hsn_code || '', batch_no: null, expiry_date: null,
+                    hsn_sac_code: ln.item_master.hsn_sac_code || '', batch_no: null, expiry_date: null,
                     qty: ln.qty, original_qty: ln.qty, unit: ln.item_master.unit || 'PCS', rate: ln.rate, amount: ln.amount,
                     tax_percent: ln.taxPercent, cgst_percent: ln.halfRate, sgst_percent: ln.halfRate, igst_percent: 0, cess_percent: 0,
                     taxable_amount: ln.amount, cgst_amount: ln.halfAmount, sgst_amount: ln.halfAmount, igst_amount: 0,
                     cess_amount: 0, tax_amount: ln.taxAmount, discount_percent: 0, discount_amount: 0,
                     scheme_id: null, scheme_name: null, is_scheme_free: false, is_advance_free: true,
                     line_total: ln.lineTotal, net_amount: ln.lineTotal, tax_breakup: ln.taxBreakup
-                });
+                }, { transaction });
             }
             if (db.models.milk_subscription_consumptions) {
                 await db.models.milk_subscription_consumptions.create({
@@ -364,66 +377,64 @@ async function createAcceptedSaleForSubscription(db, sub, outletId, today) {
                     cart_qty: ln.qty, covered_qty: ln.qty, excess_qty: 0, source: 'AUTO_JOB',
                     rate: parseFloat((ln.lineTotal / ln.qty).toString()).toFixed(2),
                     covered_amount: parseFloat(ln.lineTotal.toString()).toFixed(2),
-                }).catch(() => { });
+                }, { transaction });
             }
-            try {
-                const advance = await db.models.customer_item_advances.findOne({
-                    where: {
-                        outlet_id: outletId,
-                        item_id: ln.item_id,
-                        [sequelize_1.Op.or]: [
-                            { source_sale_id: sub.id },
-                            { note: { [sequelize_1.Op.iLike]: `%Subscription #${sub.id}%` } }
-                        ]
-                    }
-                });
-                if (advance) {
-                    const currentAvailable = parseFloat(advance.available_qty ?? 0);
-                    const nextAvailable = Math.max(currentAvailable - ln.qty, 0);
-                    await advance.update({ available_qty: nextAvailable });
-                }
-            }
-            catch (e) {
-                log('Failed to sync item advance for item=' + ln.item_id + ' sub=' + sub.id + ': ' + e.message, true);
-            }
-        }
-        try {
-            const cashAdvance = await db.models.customer_advances.findOne({
+            const advance = await db.models.customer_item_advances.findOne({
                 where: {
                     outlet_id: outletId,
+                    item_id: ln.item_id,
                     [sequelize_1.Op.or]: [
                         { source_sale_id: sub.id },
-                        { reference_no: `SUBSCRIPTION-${sub.id}` }
+                        { note: { [sequelize_1.Op.iLike]: `%Subscription #${sub.id}%` } }
                     ]
-                }
+                },
+                transaction,
+                lock: transaction.LOCK.UPDATE
             });
-            if (cashAdvance) {
-                const currentCashAvailable = parseFloat(cashAdvance.available_amount ?? 0);
-                const nextCashAvailable = Math.max(currentCashAvailable - deductionAmount, 0);
-                await cashAdvance.update({ available_amount: nextCashAvailable });
+            if (advance) {
+                const currentAvailable = parseFloat(advance.available_qty ?? 0);
+                const nextAvailable = Math.max(currentAvailable - ln.qty, 0);
+                await advance.update({ available_qty: nextAvailable }, { transaction });
             }
-            await createLedgerEntry({
-                db,
+        }
+        const cashAdvance = await db.models.customer_advances.findOne({
+            where: {
                 outlet_id: outletId,
-                txn_date: new Date(today),
-                transaction_type: 'ADVANCE_APPLY',
-                reference_type: 'SUBSCRIPTION',
-                reference_id: sub.id,
-                reference_no: saleNo,
-                party_name: sub.customer_name || sub.customer_phone || 'Subscription Customer',
-                payment_method: 'SUBSCRIPTION',
-                amount_out: deductionAmount,
-                notes: `Advance adjusted for subscription items consumption in ${saleNo}`,
-                created_by: sub.created_by || null
-            });
+                [sequelize_1.Op.or]: [
+                    { source_sale_id: sub.id },
+                    { reference_no: `SUBSCRIPTION-${sub.id}` }
+                ]
+            },
+            transaction,
+            lock: transaction.LOCK.UPDATE
+        });
+        if (cashAdvance) {
+            const currentCashAvailable = parseFloat(cashAdvance.available_amount ?? 0);
+            const nextCashAvailable = Math.max(currentCashAvailable - deductionAmount, 0);
+            await cashAdvance.update({ available_amount: nextCashAvailable }, { transaction });
         }
-        catch (e) {
-            log('Failed to sync global advances for sub=' + sub.id + ': ' + e.message, true);
-        }
+        await createLedgerEntry({
+            db,
+            outlet_id: outletId,
+            txn_date: new Date(today),
+            transaction_type: 'ADVANCE_APPLY',
+            reference_type: 'SUBSCRIPTION',
+            reference_id: sub.id,
+            reference_no: saleNo,
+            party_name: sub.customer_name || sub.customer_phone || 'Subscription Customer',
+            payment_method: 'SUBSCRIPTION',
+            amount_out: deductionAmount,
+            notes: `Advance adjusted for subscription items consumption in ${saleNo}`,
+            created_by: sub.created_by || null,
+            transaction
+        });
+        await transaction.commit();
         log('Accepted sale created sub=' + sub.id + ' sale=' + saleNo + ' outlet=' + outletId);
         return header.id;
     }
     catch (err) {
+        if (transaction && !transaction.finished)
+            await transaction.rollback();
         log('Accepted create failed sub=' + sub.id + ': ' + err.message, true);
         return null;
     }
@@ -442,13 +453,14 @@ async function runSubscriptionDelivery(db) {
         });
         if (activeSubCount === 0) {
             log('No active subscriptions found system-wide. Skipping execution.');
-            return;
+            return true;
         }
         const outlets = await db.models.system_settings.findAll({ attributes: ['outlet_id'] });
         if (!outlets || outlets.length === 0) {
             log('No outlets. Skipping.');
-            return;
+            return true;
         }
+        let allSucceeded = true;
         for (const outletSetting of outlets) {
             const outletId = outletSetting.outlet_id;
             if (lastRunDateByOutlet.get(outletId) === today) {
@@ -465,50 +477,50 @@ async function runSubscriptionDelivery(db) {
                         start_date: { [sequelize_1.Op.lte]: today },
                         end_date: { [sequelize_1.Op.gte]: today }
                     },
-                    include: [{ model: db.models.item_master, as: 'item', required: false,
-                            attributes: ['item_code', 'item_name', 'unit', 'rate', 'retail_sale_price', 'hsn_code', 'tax_percent', 'tax_type'] }],
+                    include: [{ model: db.models.item_master, as: 'item', required: false, where: { outlet_id: outletId },
+                            attributes: ['item_code', 'item_name', 'unit', 'rate', 'retail_sale_price', 'hsn_sac_code', 'tax_percent', 'tax_type', 'is_tax_inclusive'] }],
                 });
             }
             catch (err) {
-                log('subscription lookup failed (' + err.message + '), retrying without association');
-                try {
-                    subscriptions = await db.models.milk_subscriptions.findAll({
-                        where: {
-                            outlet_id: outletId,
-                            status: 'ACTIVE',
-                            active_subscription: true,
-                            start_date: { [sequelize_1.Op.lte]: today },
-                            end_date: { [sequelize_1.Op.gte]: today }
-                        }
-                    });
-                }
-                catch (e2) {
-                    log('Fallback also failed: ' + e2.message, true);
-                }
+                log('Subscription lookup failed for outlet ' + outletId + ': ' + err.message, true);
+                allSucceeded = false;
+                continue;
             }
             log('Outlet ' + outletId + ': ' + subscriptions.length + ' active subscriptions');
-            let processed = 0, skipped = 0;
+            let processed = 0, skipped = 0, failed = 0;
             for (const sub of subscriptions) {
                 let alreadyDone = false;
                 try {
-                    const ex = await db.query('SELECT id FROM sales_headers WHERE outlet_id=:oid AND notes LIKE :pat AND sale_date::date=:today AND is_deleted=FALSE LIMIT 1', { replacements: { oid: outletId, pat: '%[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + '%', today }, type: db.QueryTypes.SELECT });
+                    const ex = await db.query('SELECT id FROM sales_headers WHERE outlet_id=:oid AND left(notes, length(:tag))=:tag AND sale_date::date=:today AND is_deleted=FALSE LIMIT 1', { replacements: { oid: outletId, tag: '[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + ' | ', today }, type: db.QueryTypes.SELECT });
                     alreadyDone = ex && ex.length > 0;
                 }
-                catch (_) { }
+                catch (error) {
+                    log('Duplicate check failed for subscription ' + sub.id + ': ' + error.message, true);
+                    failed++;
+                    continue;
+                }
                 if (alreadyDone) {
                     skipped++;
                     continue;
                 }
-                await createAcceptedSaleForSubscription(db, sub, outletId, today);
-                processed++;
+                const saleId = await createAcceptedSaleForSubscription(db, sub, outletId, today);
+                if (saleId !== null)
+                    processed++;
+                else
+                    failed++;
             }
-            log('Outlet ' + outletId + ': processed=' + processed + ' skipped=' + skipped);
-            lastRunDateByOutlet.set(outletId, today);
+            log('Outlet ' + outletId + ': processed=' + processed + ' skipped=' + skipped + ' failed=' + failed, failed > 0);
+            if (failed === 0)
+                lastRunDateByOutlet.set(outletId, today);
+            else
+                allSucceeded = false;
         }
-        log('Job completed.');
+        log(allSucceeded ? 'Job completed.' : 'Job finished with failures eligible for retry.', !allSucceeded);
+        return allSucceeded;
     }
     catch (err) {
         log('Job failed: ' + err.message, true);
+        return false;
     }
 }
 const { withDistributedLock } = require('../utils/distributedLock');
@@ -516,10 +528,9 @@ async function tryRunOnce(db) {
     const today = todayStr();
     if (globalLastRunDate === today)
         return;
-    globalLastRunDate = today;
-    await withDistributedLock(db, `subscription_delivery_job_${today}`, async () => {
-        await runSubscriptionDelivery(db);
-    });
+    const succeeded = await withDistributedLock(db, `subscription_delivery_job_${today}`, () => runSubscriptionDelivery(db));
+    if (succeeded)
+        globalLastRunDate = today;
 }
 function startSubscriptionDeliveryJob(db) {
     log('Scheduler init...');
@@ -547,4 +558,3 @@ async function getSubscriptionDraftOrdersToday(req, res) {
         res.status(500).json({ success: false, error: err.message });
     }
 }
-module.exports = { startSubscriptionDeliveryJob, getSubscriptionDraftOrdersToday };
