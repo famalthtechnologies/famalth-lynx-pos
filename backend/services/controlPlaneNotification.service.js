@@ -260,7 +260,7 @@ class ControlPlaneNotificationService {
             const invNum = invoice.invoice_number || `INV-${Date.now()}`;
             const billing = await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant);
             const subtotal = Number(invoice.subtotal || license.subscription_amount || 4999.00);
-            const taxRate = Number(invoice.tax_rate || license.tax_percentage || 18.00);
+            const taxRate = Number(invoice.tax_rate ?? license.tax_percentage ?? 0);
             const taxAmount = Number(invoice.tax_amount || (subtotal * (taxRate / 100)));
             const totalAmount = Number(invoice.total_amount || (subtotal + taxAmount));
             const display = billing.pricing(subtotal, taxAmount, totalAmount);
@@ -306,7 +306,7 @@ class ControlPlaneNotificationService {
                   <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.subtotal)}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
+                  <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% ${(0, tenantBillingCurrency_1.subscriptionTaxLabel)(billing.country)}):</td>
                   <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.taxAmount)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
@@ -360,7 +360,7 @@ class ControlPlaneNotificationService {
             const graceDays = license.grace_period_days || 15;
             const billing = await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant);
             const subtotal = Number(license.subscription_amount || 4999.00);
-            const taxRate = Number(license.tax_percentage || 18.00);
+            const taxRate = Number(license.tax_percentage ?? 0);
             const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
             const subject = `Software Subscription Expired - ${clientName} (${clientCode})`;
             const html = `
@@ -491,7 +491,7 @@ class ControlPlaneNotificationService {
             const clientCode = tenant.client_code || '';
             const billing = await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant);
             const subtotal = Number(license.subscription_amount || 4999.00);
-            const taxRate = Number(license.tax_percentage || 18.00);
+            const taxRate = Number(license.tax_percentage ?? 0);
             const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
             const totalAmount = Number((subtotal + taxAmount).toFixed(2));
             const display = billing.pricing(subtotal, taxAmount, totalAmount);
@@ -529,7 +529,7 @@ class ControlPlaneNotificationService {
                   <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.subtotal)}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% GST):</td>
+                  <td style="padding: 6px 0; color: #64748b;">Tax (${taxRate}% ${(0, tenantBillingCurrency_1.subscriptionTaxLabel)(billing.country)}):</td>
                   <td style="padding: 6px 0; font-weight: 600; color: #334155;">${billing.formatDisplay(display.taxAmount)}</td>
                 </tr>
                 <tr style="border-top: 1.5px dashed #cbd5e1;">
@@ -585,7 +585,7 @@ class ControlPlaneNotificationService {
             if (!attachmentBuffer) {
                 try {
                     const subtotal = Number(amount ?? license.subscription_amount ?? 4999.00);
-                    const taxRate = Number(license.tax_percentage || 18.00);
+                    const taxRate = Number(license.tax_percentage ?? 0);
                     const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
                     const totalAmount = Number((subtotal + taxAmount).toFixed(2));
                     attachmentBuffer = await (0, subscriptionInvoicePdf_service_1.generateSubscriptionInvoicePdf)({
@@ -743,7 +743,7 @@ class ControlPlaneNotificationService {
                     const invoiceNumber = `INV-${t.client_code}-${vDate.getFullYear()}${(vDate.getMonth() + 1).toString().padStart(2, '0')}`;
                     let invoice = await MasterInvoice.findOne({ where: { invoice_number: invoiceNumber } });
                     const subtotal = Number(activeLicense.subscription_amount || 4999.00);
-                    const taxRate = Number(activeLicense.tax_percentage || 18.00);
+                    const taxRate = Number(activeLicense.tax_percentage ?? 0);
                     const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
                     const totalAmount = Number((subtotal + taxAmount).toFixed(2));
                     if (!invoice) {

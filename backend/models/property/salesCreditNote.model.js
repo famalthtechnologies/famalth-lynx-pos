@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 module.exports = (sequelize, DataTypes) => {
     const SalesCreditNote = sequelize.define('sales_credit_notes', {
+        local_tax_snapshot: DataTypes.JSONB,
         outlet_id: {
             type: DataTypes.INTEGER,
             allowNull: false

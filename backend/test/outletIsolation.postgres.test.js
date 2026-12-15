@@ -79,6 +79,97 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
     const [[a, b]] = await db.query(
         "INSERT INTO outlets(outlet_code,outlet_name) VALUES ('ISO_A','Outlet A'),('ISO_B','Outlet B') RETURNING id",
     );
+
+    await t.test('outlet tax settings, sale snapshots and credit note reporting are scoped', async () => {
+        const { getLocalTaxReport, saveLocalTaxSettings } = require('../controllers/settings/localTax.controller');
+        const { localTaxSnapshot } = require('../services/localTax.service');
+        const handler = action => (req, res) => action({ ...req, user: { ...req.user, role: 'ADMIN' } }, res);
+        await db.query('UPDATE outlets SET country = $1 WHERE id = $2', { bind: ['Canada', a.id] });
+        const policy = { enabled: true, region: 'ON', legal_name: 'Fixture Merchant', address: 'Fixture Road',
+            registration: 'FIXTURE', rules: [{ region: 'ON', from: '2026-01-01', treatment: 'TAXABLE',
+                components: [{ code: 'HST', label: 'HST', rate: 13 }] }] };
+        const saved = await invoke(handler(saveLocalTaxSettings), db, a.id, { body: { ...policy, outlet_id: b.id } });
+        assert.equal(saved.code, 200);
+        const snapshot = localTaxSnapshot(saved.data.data, {
+            date: new Date('2026-12-10T15:00:00Z'), invoiceNumber: 'LOCAL-1',
+            lines: [{ itemId: 999, category: 'RET', name: 'Fixture', amount: 100,
+                discount: 0, recordedTax: 13, recordedBase: 100, inclusive: false,
+                recordedParts: [{ code: 'HST', rate: 13, tax_amount: 13 }] }],
+        });
+        await assert.rejects(db.query(
+            "INSERT INTO sales_headers(outlet_id,sale_no,status) VALUES ($1,'UNCHECKED','COMPLETED')",
+            { bind: [a.id] },
+        ), /validates the outlet tax rules/);
+        const [[sale]] = await db.query(
+            "INSERT INTO sales_headers(outlet_id,sale_no,sale_date,status,local_tax_snapshot) VALUES ($1,'LOCAL-1','2026-12-10','COMPLETED',$2) RETURNING id",
+            { bind: [a.id, JSON.stringify(snapshot)] },
+        );
+        const [[credit]] = await db.query(`
+            INSERT INTO sales_credit_notes (outlet_id,sale_id,credit_note_no,credit_note_date,items)
+            VALUES ($1,$2,'LOCAL-CN-1','2026-12-11',$3)
+            RETURNING local_tax_snapshot
+        `, { bind: [a.id, sale.id, JSON.stringify([{ item_id: 999, taxable_amount: 50, tax_amount: 6.5,
+            tax_breakup: [{ code: 'HST', rate: 13, tax_amount: 6.5 }] }])] });
+        assert.equal(credit.local_tax_snapshot.registration, 'FIXTURE');
+        await invoke(handler(saveLocalTaxSettings), db, a.id, { body: { ...policy, enabled: false, registration: 'CHANGED' } });
+        const query = { from: '2026-12-01', to: '2026-12-31', outlet_id: a.id };
+        const own = await invoke(handler(getLocalTaxReport), db, a.id, { query });
+        assert.equal(own.code, 200);
+        assert.deepEqual(own.data.data.map(row => [row.document, row.tax]), [['SALE', 13], ['CREDIT_NOTE', -6.5]]);
+        assert.equal(own.data.totals.length, 1);
+        assert.equal(own.data.totals[0].tax, 6.5);
+        const foreign = await invoke(handler(getLocalTaxReport), db, b.id, { query });
+        assert.deepEqual(foreign.data.data, []);
+        const staff = await invoke(getLocalTaxReport, db, a.id, { query });
+        assert.equal(staff.code, 403);
+        await db.query('UPDATE outlets SET country = NULL, local_tax_settings = NULL WHERE id = $1', { bind: [a.id] });
+    });
+
+    await t.test('legacy simulator entries are corrected without modifying real filing acknowledgements', async () => {
+        await db.query(`
+            INSERT INTO tax_filing_logs (outlet_id, filing_type, return_period, status, ack_number)
+            VALUES ($1, 'GSTR1', '122026', 'FILED', 'GSTN-ACK-FIXTURE-1234'),
+                   ($1, 'GSTR1', '122026', 'FILED', 'AA2712260000001'),
+                   ($1, 'GSTR1', '122026', DEFAULT, NULL)
+        `, { bind: [a.id] });
+        await migrations.find(migration => migration.version === 168).up(db);
+        const [logs] = await db.query('SELECT ack_number, status FROM tax_filing_logs ORDER BY id');
+        assert.deepEqual(logs.map(row => row.status), ['SIMULATED', 'FILED', 'PENDING']);
+
+        const controller = require('../controllers/finance/taxCompliance.controller');
+        const response = await invoke(controller.fileGstr1ViaGsp, {
+            query() { assert.fail('Filing without a provider must not write filing history'); },
+        }, a.id);
+        assert.equal(response.code, 503);
+        assert.equal(response.data.success, false);
+        assert.equal(response.data.ack_number, undefined);
+
+        const draft = await invoke(controller.exportGstr1Json, db, a.id, {
+            query: { gstin: '27ABCDE1234F1Z5' },
+        });
+        assert.equal(draft.code, 422);
+        assert.match(draft.data.error, /registered GSTIN/);
+
+        await db.query('INSERT INTO tax_compliance_configs (outlet_id, gstin) VALUES ($1, $2), ($3, $4)',
+            { bind: [a.id, '27ABCDE1234F1Z5', b.id, '29FGHIJ6789K1Z3'] });
+        const query = { outlet_id: b.id, gstin: '29FGHIJ6789K1Z3', from_date: '2026-12-01', to_date: '2026-12-31' };
+        const exportDb = {
+            ...db,
+            models: {
+                sales_headers: {
+                    findAll(options) { assert.equal(options.where.outlet_id, a.id); return []; },
+                },
+                sales_items: {},
+            },
+        };
+        const ownDraft = await invoke(controller.exportGstr1Json, exportDb, a.id, { query });
+        assert.equal(ownDraft.code, 200);
+        assert.equal(JSON.parse(ownDraft.data).gstin, '27ABCDE1234F1Z5');
+        exportDb.models.sales_headers.findAll = () => [{ sale_no: 'A-1', sale_date: '2026-12-02', items: [{}] }];
+        const incompleteDraft = await invoke(controller.exportGstr1Json, exportDb, a.id, { query });
+        assert.equal(incompleteDraft.code, 422);
+        assert.match(incompleteDraft.data.error, /HSN or SAC/);
+    });
     const [[itemA, itemB]] = await db.query(
         "INSERT INTO item_master(outlet_id,item_code,item_name,item_group,sub_category,unit) VALUES ($1,'A','A marker','Fixture','Fixture','EA'),($2,'B','B marker','Fixture','Fixture','EA') RETURNING id",
         { bind: [a.id, b.id] },
@@ -91,6 +182,68 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         "INSERT INTO sales_items(sale_id,item_id,item_code,item_name,qty,rate,amount,net_amount) VALUES ($1,$2,'A','A marker',1,23,23,23),($3,$4,'B','B marker',1,71,71,71)",
         { bind: [saleA.id, itemA.id, saleB.id, itemB.id] },
     );
+
+    await t.test('all 10 audited countries use local currency snapshots and appropriate tax components', async () => {
+        const { localizeSaleTax, outletCountryProfile } = require('../utils/outletCountry');
+        const countries = [
+            ['United States', 'USD', 'Sales Tax'], ['China', 'CNY', 'VAT'],
+            ['Germany', 'EUR', 'VAT'], ['Japan', 'JPY', 'Consumption Tax'],
+            ['United Kingdom', 'GBP', 'VAT'], ['India', 'INR', 'GST'],
+            ['France', 'EUR', 'VAT'], ['Russia', 'RUB', 'VAT'],
+            ['Italy', 'EUR', 'VAT'], ['Canada', 'CAD', 'GST/HST'],
+        ];
+        const migratedGst = [
+            { code: 'CGST', rate: 4.125, taxAmount: 4.13 },
+            { code: 'SGST', rate: 4.125, taxAmount: 4.12 },
+        ];
+        for (const [index, [country, expectedCurrency, label]] of countries.entries()) {
+            const [[outlet]] = await db.query(
+                'INSERT INTO outlets(outlet_code,outlet_name,country) VALUES ($1,$2,$2) RETURNING id',
+                { bind: [`CURRENCY_${index}`, country] },
+            );
+            const [[sale]] = await db.query(
+                "INSERT INTO sales_headers(outlet_id,sale_no,sale_date,net_amount) VALUES ($1,'CURRENCY-1',now(),108.25) RETURNING id,currency_code,net_amount,billing_country,billing_tax_mode",
+                { bind: [outlet.id] },
+            );
+            assert.equal(sale.currency_code, expectedCurrency, country);
+            assert.equal(Number(sale.net_amount), 108.25, country);
+            assert.equal(sale.billing_country, country);
+            if (country !== 'India') assert.equal(sale.billing_tax_mode, 'EXCLUSIVE');
+            assert.equal(outletCountryProfile(country).base_currency_code, expectedCurrency);
+            const tax = localizeSaleTax(country, migratedGst, 8.25, 100, 8.25);
+            if (country === 'India') {
+                assert.deepEqual(tax, migratedGst);
+            } else {
+                assert.equal(tax.length, 1, country);
+                assert.equal(tax[0].label, label, country);
+                assert.equal(tax[0].taxAmount, 8.25, country);
+                assert.deepEqual(localizeSaleTax(country, [], 0, 100, 0), []);
+            }
+            // New settings affect new transactions. A reprint must retain the original currency.
+            await db.query(
+                "INSERT INTO system_settings(outlet_id,billing_country,base_currency_code) VALUES ($1,$2,'GBP')",
+                { bind: [outlet.id, country] },
+            );
+            const [[original]] = await db.query(
+                'SELECT currency_code FROM sales_headers WHERE id=$1', { bind: [sale.id] },
+            );
+            assert.equal(original.currency_code, expectedCurrency);
+            const [[newSale]] = await db.query(
+                "INSERT INTO sales_headers(outlet_id,sale_no,sale_date,net_amount) VALUES ($1,'CURRENCY-2',now(),108.25) RETURNING currency_code",
+                { bind: [outlet.id] },
+            );
+            assert.equal(newSale.currency_code, 'GBP');
+        }
+        const local = [{ code: 'STATE', label: 'State Sales Tax' }, { code: 'LOCAL', label: 'Local Sales Tax' }];
+        assert.deepEqual(localizeSaleTax('United States', local, 8.25, 100, 8.25), local);
+        const canada = [{ code: 'GST', label: 'GST', taxType: 'GST' }, { code: 'PST', label: 'PST' }];
+        assert.deepEqual(localizeSaleTax('Canada', canada, 12, 100, 12), canada);
+        const [[unknown]] = await db.query(
+            "INSERT INTO sales_headers(outlet_id,sale_no,sale_date) VALUES ($1,'UNKNOWN-CURRENCY',now()) RETURNING currency_code",
+            { bind: [a.id] },
+        );
+        assert.equal(unknown.currency_code, null);
+    });
 
     await t.test('Analytics reads only the signed-in outlet, including joined sale items and cached exports', async () => {
         for (const [outlet, ownText, otherText] of [[a, 'A marker', 'B marker'], [b, 'B marker', 'A marker']]) {

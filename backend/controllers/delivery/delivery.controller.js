@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const outletCountry_1 = require("../../utils/outletCountry");
 const currency_1 = require("../../utils/currency");
+const localTax_service_1 = require("../../services/localTax.service");
 const { Op } = require('sequelize');
 const bcrypt = require('bcryptjs');
 const { sendOtpEmail } = require('../../modules/emailService');
@@ -409,7 +411,7 @@ exports.placeOrder = async (req, res) => {
                     await t.rollback();
                     return res.status(400).json({
                         success: false,
-                        message: `Bulk ordering (> 5 units) is restricted to B2B customers. Please provide a GSTIN to order more than 5 units of ${item.item_name}.`
+                        message: `Bulk ordering (> 5 units) is restricted to B2B customers. Enter your tax registration number to order more than 5 units of ${item.item_name}.`
                     });
                 }
             }
@@ -428,6 +430,19 @@ exports.placeOrder = async (req, res) => {
         }
         else {
             actualOutletId = Number(outlet_id);
+        }
+        const localSettings = await (0, localTax_service_1.loadLocalTaxSettings)(req.propertyDb, actualOutletId, t);
+        if (localSettings?.enabled) {
+            const masters = await req.propertyDb.models.item_master.findAll({
+                where: { outlet_id: actualOutletId, item_code: { [Op.in]: items.map(item => item.item_code) } },
+                attributes: ['item_code', 'item_group'], transaction: t,
+            });
+            const categories = new Map(masters.map(item => [item.item_code, item.item_group]));
+            if (items.some(item => !categories.has(item.item_code)))
+                throw new localTax_service_1.LocalTaxError('The delivery contains an unregistered item.');
+            (0, localTax_service_1.resolveLocalTaxRules)(localSettings, {
+                date: new Date(), destination: (0, localTax_service_1.deliveryTaxRegion)(customer_address), customerTaxId: gstin,
+            }, items.map(item => categories.get(item.item_code)));
         }
         const systemSettings = await req.propertyDb.models.system_settings.findOne({
             where: { outlet_id: actualOutletId },
@@ -544,7 +559,8 @@ exports.placeOrder = async (req, res) => {
         if (commissionType === 'PERCENTAGE') {
             calculatedCommission = (toAmount(net_amount) * commissionVal) / 100.0;
         }
-        const finalPaymentMode = String(req.body.payment_mode || (payment_status === 'PAID' ? 'UPI' : 'CASH')).trim().toUpperCase();
+        const finalPaymentMode = String(req.body.payment_mode || '').trim().toUpperCase() ||
+            (String(payment_status).toUpperCase() === 'PAID' ? 'GATEWAY' : 'CASH');
         let subscriptionAllocationPreview = null;
         try {
             const salesController = require('../sales/sales.controller');
@@ -646,7 +662,7 @@ exports.placeOrder = async (req, res) => {
     }
     catch (error) {
         await t.rollback();
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error instanceof localTax_service_1.LocalTaxError ? 422 : 500).json({ success: false, error: error.message });
     }
 };
 exports.trackOrder = async (req, res) => {
@@ -1090,8 +1106,11 @@ exports.acceptOrder = async (req, res) => {
             where: { outlet_id },
             transaction: t
         });
-        const billingCountry = systemSettings?.billing_country || 'India';
-        const billingTaxMode = systemSettings?.billing_tax_mode || 'CGST_SGST';
+        const outletProfile = await (0, outletCountry_1.registeredOutletProfile)(req.propertyDb, outlet_id, t);
+        const billingCountry = outletProfile.billing_country;
+        const configuredTaxMode = systemSettings?.billing_tax_mode;
+        const billingTaxMode = billingCountry === 'India' || !/CGST|SGST|IGST|INTER.?STATE/i.test(configuredTaxMode || '')
+            ? configuredTaxMode || outletProfile.billing_tax_mode : outletProfile.billing_tax_mode;
         const billFormat = systemSettings?.bill_format || 'A4';
         // Fetch item master entries to resolve is_tax_inclusive and tax groups
         const itemIds = finalItems.map(item => item.item_id).filter(Boolean);
@@ -1189,7 +1208,10 @@ exports.acceptOrder = async (req, res) => {
                         tax_amount: compAmount
                     });
                 }
-                return list;
+                return (0, outletCountry_1.localizeSaleTax)(billingCountry, list, taxPercent, toAmount(taxableAmount), list.reduce((sum, component) => sum + component.taxAmount, 0));
+            }
+            if (billingCountry !== 'India') {
+                return (0, outletCountry_1.localizeSaleTax)(billingCountry, [], taxPercent, toAmount(taxableAmount), toAmount(taxableAmount * taxPercent / 100));
             }
             const itemTaxType = String(itemData?.tax_type || itemMaster?.tax_type || taxType || '').trim().toUpperCase();
             // 1. If explicit item tax type is GST/CGST_SGST:
@@ -1220,40 +1242,6 @@ exports.acceptOrder = async (req, res) => {
                         tax_amount: halfAmount
                     }
                 ];
-            }
-            // 2. If explicit item tax type is US_SALES_TAX or COMPOSITE:
-            if (itemTaxType === 'US_SALES_TAX' || itemTaxType === 'SALES_TAX' || itemTaxType === 'COMPOSITE') {
-                const stateRate = taxPercent > 1.0 ? parseFloat((taxPercent - 1.0).toFixed(2)) : taxPercent;
-                const cityRate = taxPercent > 1.0 ? 1.0 : 0.0;
-                const stateAmount = toAmount(taxableAmount * stateRate / 100);
-                const res = [
-                    {
-                        code: 'STATE_TAX',
-                        label: `STATE SALES TAX (${stateRate % 1 === 0 ? stateRate.toFixed(0) : stateRate.toFixed(2)}%)`,
-                        taxType: 'STATE_TAX',
-                        tax_type: 'STATE_TAX',
-                        rate: stateRate,
-                        taxableAmount: toAmount(taxableAmount),
-                        taxable_amount: toAmount(taxableAmount),
-                        taxAmount: stateAmount,
-                        tax_amount: stateAmount
-                    }
-                ];
-                if (cityRate > 0) {
-                    const cityAmount = toAmount(taxableAmount * cityRate / 100);
-                    res.push({
-                        code: 'CITY_TAX',
-                        label: `CITY TAX (${cityRate % 1 === 0 ? cityRate.toFixed(0) : cityRate.toFixed(2)}%)`,
-                        taxType: 'CITY_TAX',
-                        tax_type: 'CITY_TAX',
-                        rate: cityRate,
-                        taxableAmount: toAmount(taxableAmount),
-                        taxable_amount: toAmount(taxableAmount),
-                        taxAmount: cityAmount,
-                        tax_amount: cityAmount
-                    });
-                }
-                return res;
             }
             // 3. If explicit item tax type is IGST:
             if (itemTaxType === 'IGST') {
@@ -1286,39 +1274,6 @@ exports.acceptOrder = async (req, res) => {
                     }];
             }
             // 5. Fallback based on taxMode:
-            if (taxMode === 'US_SALES_TAX') {
-                const stateRate = taxPercent > 1.0 ? parseFloat((taxPercent - 1.0).toFixed(2)) : taxPercent;
-                const cityRate = taxPercent > 1.0 ? 1.0 : 0.0;
-                const stateAmount = toAmount(taxableAmount * stateRate / 100);
-                const res = [
-                    {
-                        code: 'STATE_TAX',
-                        label: `STATE SALES TAX (${stateRate % 1 === 0 ? stateRate.toFixed(0) : stateRate.toFixed(2)}%)`,
-                        taxType: 'STATE_TAX',
-                        tax_type: 'STATE_TAX',
-                        rate: stateRate,
-                        taxableAmount: toAmount(taxableAmount),
-                        taxable_amount: toAmount(taxableAmount),
-                        taxAmount: stateAmount,
-                        tax_amount: stateAmount
-                    }
-                ];
-                if (cityRate > 0) {
-                    const cityAmount = toAmount(taxableAmount * cityRate / 100);
-                    res.push({
-                        code: 'CITY_TAX',
-                        label: `CITY TAX (${cityRate % 1 === 0 ? cityRate.toFixed(0) : cityRate.toFixed(2)}%)`,
-                        taxType: 'CITY_TAX',
-                        tax_type: 'CITY_TAX',
-                        rate: cityRate,
-                        taxableAmount: toAmount(taxableAmount),
-                        taxable_amount: toAmount(taxableAmount),
-                        taxAmount: cityAmount,
-                        tax_amount: cityAmount
-                    });
-                }
-                return res;
-            }
             if (taxMode === 'VAT') {
                 const vatAmount = toAmount(taxableAmount * taxPercent / 100);
                 return [{
@@ -1568,19 +1523,52 @@ exports.acceptOrder = async (req, res) => {
         const finalPayableNetAmount = toAmount(order.net_amount);
         const amountPaid = isPrepaid ? finalPayableNetAmount : 0;
         const balanceDue = isPrepaid ? 0 : finalPayableNetAmount;
-        const paymentMode = isPrepaid ? 'UPI' : (isCredit ? 'CREDIT' : 'CASH');
+        const paymentMode = isPrepaid
+            ? String(order.payment_mode || '').trim().toUpperCase() || 'GATEWAY'
+            : (isCredit ? 'CREDIT' : 'CASH');
         const { calculateCommissionFields } = require('../../utils/commissionHelper');
         const commFields = await calculateCommissionFields(req.propertyDb, 'App', derivedSubTotal, finalPayableNetAmount, finalItems, t);
+        const saleDate = new Date();
+        const localSettings = await (0, localTax_service_1.loadLocalTaxSettings)(req.propertyDb, outlet_id, t);
+        const localTax = localSettings?.enabled ? (0, localTax_service_1.localTaxSnapshot)(localSettings, {
+            date: saleDate,
+            destination: (0, localTax_service_1.deliveryTaxRegion)(order.customer_address),
+            customerTaxId: order.gstin,
+            invoiceNumber: saleNo,
+            currency: (await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id)).code,
+            lines: [
+                ...finalItems.map(item => {
+                    const master = itemMasterMap.get(item.item_id);
+                    return {
+                        itemId: Number(item.item_id),
+                        name: item.item_name || item.item_code, category: master?.item_group || '',
+                        amount: toAmount(item.qty) * toAmount(item.reference_rate || item.rate),
+                        discount: toAmount(item.line_discount), inclusive: isInclusive(item),
+                        recordedTax: toAmount(item.tax_amount), recordedBase: toAmount(item.taxable_amount),
+                        recordedParts: calculateTaxesForAmountLocal(billingTaxMode, item.tax_type, toAmount(item.tax_percent), toAmount(item.taxable_amount), item, master),
+                    };
+                }),
+                ...orderCharges.map(charge => {
+                    const base = toAmount(charge.taxable_amount ?? charge.amount);
+                    return {
+                        name: charge.name || 'Charge', category: 'CHARGES', amount: base, discount: 0, inclusive: false,
+                        recordedTax: toAmount(charge.tax_amount), recordedBase: base,
+                        recordedParts: calculateTaxesForAmountLocal(billingTaxMode, charge.tax_type, toAmount(charge.tax_percent), base),
+                    };
+                }),
+            ],
+        }) : null;
         // 3. Create POS sales_headers entry
         const saleHeader = await req.propertyDb.models.sales_headers.create({
             outlet_id,
             sale_no: saleNo,
-            sale_date: new Date(),
+            sale_date: saleDate,
             customer_name: order.customer_name,
             sale_source: 'App',
             ...commFields,
             customer_phone: order.customer_phone,
             customer_address: order.customer_address,
+            customer_gstin: order.gstin || null,
             payment_mode: paymentMode,
             initial_amount_paid: amountPaid,
             amount_paid: amountPaid,
@@ -1588,6 +1576,7 @@ exports.acceptOrder = async (req, res) => {
             balance_due: balanceDue,
             order_type: 'DELIVERY',
             billing_country: billingCountry,
+            ...(localTax && { local_tax_snapshot: localTax, currency_code: localTax.currency }),
             billing_tax_mode: billingTaxMode,
             bill_format: billFormat,
             tax_percent: 0,
@@ -1923,7 +1912,7 @@ exports.acceptOrder = async (req, res) => {
     }
     catch (error) {
         await t.rollback();
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error instanceof localTax_service_1.LocalTaxError ? 422 : 500).json({ success: false, error: error.message });
     }
 };
 exports.updateOrderDeliveryStatus = async (req, res) => {
@@ -4004,7 +3993,7 @@ exports.finalReceiveReturn = async (req, res) => {
                             || headerMode.includes('INTERSTATE')
                             || headerMode.includes('INTER_STATE')
                             || headerMode.includes('INTER STATE');
-                        const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA' || !sale.billing_country;
+                        const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA';
                         const taxPercent = Number(saleItem.tax_percent || 0);
                         if (isIgstHeader) {
                             igst_amount = tax_val;

@@ -7,6 +7,7 @@ exports.generateInvoicePdf = generateInvoicePdf;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
+const outletCountry_1 = require("../utils/outletCountry");
 /**
  * Generate a beautifully formatted PDF invoice using pdfkit
  * Supports A4, A5, and 80mm Thermal formats honoring designer template rules
@@ -17,6 +18,59 @@ const pdfkit_1 = __importDefault(require("pdfkit"));
 function generateInvoicePdf(saleHeader, saleItems) {
     return new Promise((resolve, reject) => {
         try {
+            const currencyCode = String(saleHeader.currency_code || '').toUpperCase();
+            const formatter = /^[A-Z]{3}$/.test(currencyCode) && currencyCode !== 'XXX'
+                ? new Intl.NumberFormat('en', { style: 'currency', currency: currencyCode, currencyDisplay: 'code' })
+                : null;
+            const money = (value) => {
+                const amount = Number(value ?? 0);
+                return formatter ? formatter.format(amount) : amount.toFixed(2);
+            };
+            const country = (0, outletCountry_1.outletCountryProfile)(saleHeader.billing_country).billing_country;
+            const snapshot = saleHeader.local_tax_snapshot;
+            const taxLabel = (0, outletCountry_1.outletTaxLabel)(country);
+            const issuerLabel = {
+                India: 'GSTIN', Japan: 'Issuer Registration No.', Canada: 'GST/HST Registration No.',
+                Germany: 'VAT ID', France: 'VAT ID', Italy: 'VAT ID', 'United Kingdom': 'VAT Registration No.',
+            }[country] || 'Tax ID';
+            const profile = (0, outletCountry_1.outletCountryProfile)(country);
+            const locale = {
+                'United States': 'en-US', China: 'zh-CN', Germany: 'de-DE', Japan: 'ja-JP',
+                'United Kingdom': 'en-GB', India: 'en-IN', France: 'fr-FR', Russia: 'ru-RU',
+                Italy: 'it-IT', Canada: 'en-CA',
+            }[country] || 'en';
+            const issueDate = new Intl.DateTimeFormat(locale, { timeZone: snapshot?.time_zone || profile.time_zone }).format(new Date(saleHeader.sale_date || Date.now()));
+            const snapshotLines = Array.isArray(snapshot?.lines) ? snapshot.lines : null;
+            const taxTotal = snapshotLines
+                ? snapshotLines.reduce((total, line) => total + Number(line.recorded_tax || 0), 0)
+                : Number(saleHeader.total_tax ?? saleHeader.tax_amount ?? 0);
+            let storedBreakup = Array.isArray(saleHeader.tax_breakup) ? saleHeader.tax_breakup : [];
+            if (snapshotLines) {
+                const totals = new Map();
+                for (const line of snapshotLines) {
+                    const parts = line.components.length ? line.components
+                        : [{ code: line.treatment, label: line.treatment === 'EXEMPT' ? 'Exempt' : 'Zero-rated', rate: 0, amount: 0 }];
+                    for (const part of parts) {
+                        const key = JSON.stringify([part.code, part.rate]);
+                        const total = totals.get(key) || { ...part, taxable_amount: 0, tax_amount: 0 };
+                        total.taxable_amount += line.base;
+                        total.tax_amount += part.amount;
+                        totals.set(key, total);
+                    }
+                }
+                storedBreakup = [...totals.values()];
+            }
+            const formatRate = new Intl.NumberFormat('en', { maximumFractionDigits: 4 });
+            const taxDetails = storedBreakup.flatMap(row => {
+                const base = row?.taxable_amount ?? row?.taxableAmount;
+                const amount = row?.tax_amount ?? row?.taxAmount;
+                if (base == null || amount == null || row.rate == null ||
+                    ![base, amount, row.rate].every(value => Number.isFinite(Number(value))))
+                    return [];
+                const label = String(row.label || row.code || taxLabel)
+                    .replace(/\s*\(?\d+(?:\.\d+)?%\)?\s*$/, '');
+                return [`${label} ${formatRate.format(Number(row.rate))}% | Base ${money(base)} | Tax ${money(amount)}`];
+            });
             const possibleFontDirs = [
                 path_1.default.resolve(__dirname, '../assets/fonts'),
                 path_1.default.resolve(__dirname, '../../assets/fonts'),
@@ -44,9 +98,9 @@ function generateInvoicePdf(saleHeader, saleItems) {
                 ? (saleHeader.receipt_template_config || {})
                 : (isA5 ? (saleHeader.a5_template_config || {}) : (saleHeader.a4_template_config || {}));
             const showBrand = tmplConfig.show_brand ?? (saleHeader.show_brand ?? (saleHeader.showBrandName ?? true));
-            const showHsn = tmplConfig.show_hsn_code ?? (saleHeader.show_hsn_code ?? true);
+            const showHsn = country === 'India' && (tmplConfig.show_hsn_code ?? (saleHeader.show_hsn_code ?? true));
             const showDiscounts = tmplConfig.show_item_discount ?? tmplConfig.show_item_discounts ?? true;
-            const showTaxBreakup = tmplConfig.show_tax_breakup ?? true;
+            const showTaxBreakup = Boolean(snapshot) || (tmplConfig.show_tax_breakup ?? true);
             const showPhone = tmplConfig.show_phone ?? (saleHeader.show_phone ?? true);
             const showEmail = tmplConfig.show_email ?? (saleHeader.show_email ?? true);
             const showWebsite = tmplConfig.show_website ?? (saleHeader.show_website ?? true);
@@ -56,7 +110,7 @@ function generateInvoicePdf(saleHeader, saleItems) {
             const storePhone = (tmplConfig.phone || saleHeader.outlet_phone || saleHeader.mobile || '').toString().trim();
             const storeEmail = (tmplConfig.email || saleHeader.outlet_email || saleHeader.email || '').toString().trim();
             const storeWebsite = (tmplConfig.website || saleHeader.outlet_website || saleHeader.website || '').toString().trim();
-            const showFssai = tmplConfig.show_fssai !== false;
+            const showFssai = country === 'India' && tmplConfig.show_fssai !== false;
             const showDrugLicense = (tmplConfig.show_drug_license !== false) && (tmplConfig.show_dl_no !== false);
             const fssaiNo = (tmplConfig.fssai_no || saleHeader.fssai_no || saleHeader.fssai || '').toString().trim();
             const dlNo = (tmplConfig.drug_license_no || tmplConfig.dl_no || saleHeader.drug_license_no || saleHeader.dl_no || '').toString().trim();
@@ -64,7 +118,7 @@ function generateInvoicePdf(saleHeader, saleItems) {
             if (isThermal) {
                 // Standard 80mm thermal roll: 80mm = ~226.77 pt
                 const thermalWidth = 226.77;
-                const estimatedHeight = Math.max(380, 240 + ((saleItems || []).length * 34));
+                const estimatedHeight = Math.max(380, 240 + ((saleItems || []).length * 34) + taxDetails.length * 24);
                 docOptions.size = [thermalWidth, estimatedHeight];
                 docOptions.margin = 10;
             }
@@ -84,6 +138,7 @@ function generateInvoicePdf(saleHeader, saleItems) {
             const doc = new pdfkit_1.default(docOptions);
             const buffers = [];
             doc.on('data', buffers.push.bind(buffers));
+            doc.on('error', reject);
             doc.on('end', () => {
                 const pdfData = Buffer.concat(buffers);
                 resolve(pdfData);
@@ -103,10 +158,11 @@ function generateInvoicePdf(saleHeader, saleItems) {
             // THERMAL 80MM LAYOUT
             // =========================================================================
             if (isThermal) {
-                const storeTitle = (tmplConfig.header_title || saleHeader.outlet_name || `OUTLET #${saleHeader.outlet_id || '1'}`).toString().toUpperCase();
+                const storeTitle = (snapshot?.legal_name || tmplConfig.header_title || saleHeader.outlet_name || `OUTLET #${saleHeader.outlet_id || '1'}`).toString().toUpperCase();
                 const invHeading = (tmplConfig.invoice_title || 'TAX INVOICE').toString().toUpperCase();
-                const addressText = tmplConfig.header_subtext || saleHeader.outlet_address || '';
-                const taxReg = tmplConfig.tax_reg_no || saleHeader.tax_reg_no || '';
+                const addressText = snapshot?.address || tmplConfig.header_subtext || saleHeader.outlet_address || '';
+                const taxReg = snapshot ? (snapshot.registration ? `${issuerLabel}: ${snapshot.registration}` : '')
+                    : tmplConfig.tax_reg_no || saleHeader.tax_reg_no || '';
                 doc.fillColor('#000000').fontSize(11).font(fontBold).text(storeTitle, margin, doc.y, { width: contentWidth, align: 'center' });
                 if (addressText) {
                     doc.fontSize(7.5).font(fontRegular).text(addressText, margin, doc.y, { width: contentWidth, align: 'center' });
@@ -139,11 +195,13 @@ function generateInvoicePdf(saleHeader, saleItems) {
                 doc.text(`Bill: ${saleHeader.sale_no || 'N/A'}`);
                 const cashierSuffix = (showCashier && (saleHeader.cashier_name || saleHeader.created_by)) ? ` | Cashier: ${saleHeader.cashier_name || saleHeader.created_by}` : '';
                 if (showPaymentMode) {
-                    doc.text(`Date: ${new Date(saleHeader.sale_date || Date.now()).toLocaleDateString()} | Mode: ${saleHeader.payment_mode || 'Cash'}${cashierSuffix}`);
+                    doc.text(`Date: ${issueDate} | Mode: ${saleHeader.payment_mode || 'Cash'}${cashierSuffix}`);
                 }
                 else {
-                    doc.text(`Date: ${new Date(saleHeader.sale_date || Date.now()).toLocaleDateString()}${cashierSuffix}`);
+                    doc.text(`Date: ${issueDate}${cashierSuffix}`);
                 }
+                if (snapshot?.region)
+                    doc.text(`Tax region: ${snapshot.region}`);
                 if (saleHeader.customer_name && saleHeader.customer_name !== 'Walk-in Customer') {
                     doc.text(`Customer: ${saleHeader.customer_name}`);
                 }
@@ -156,8 +214,8 @@ function generateInvoicePdf(saleHeader, saleItems) {
                         ? `${brand} - ${baseName}`
                         : baseName;
                     const qty = Number(item.qty || 1).toFixed(2);
-                    const rate = Number(item.rate || 0).toFixed(2);
-                    const lineTotal = Number(item.line_total || (Number(qty) * Number(rate))).toFixed(2);
+                    const rate = money(item.rate);
+                    const lineTotal = money(item.line_total ?? (Number(qty) * Number(item.rate || 0)));
                     const lineY = doc.y;
                     doc.font(fontBold).fontSize(8).text(displayName, margin, lineY, { width: contentWidth - 55 });
                     doc.text(lineTotal, margin, lineY, { width: contentWidth, align: 'right' });
@@ -170,16 +228,21 @@ function generateInvoicePdf(saleHeader, saleItems) {
                 }
                 doc.fontSize(8).font(fontRegular).text('-'.repeat(44), margin, doc.y, { width: contentWidth, align: 'center' });
                 // Totals
-                const netAmount = Number(saleHeader.net_amount || saleHeader.total_amount || 0).toFixed(2);
-                const subTotal = Number(saleHeader.sub_total || saleHeader.amount || netAmount).toFixed(2);
+                const netAmount = money(saleHeader.net_amount ?? saleHeader.total_amount);
+                const subTotal = money(saleHeader.sub_total ?? saleHeader.amount ?? saleHeader.net_amount ?? saleHeader.total_amount);
                 doc.fontSize(8).font(fontRegular);
                 const subY = doc.y;
                 doc.text('Subtotal:', margin, subY);
                 doc.text(subTotal, margin, subY, { width: contentWidth, align: 'right' });
-                if (showTaxBreakup && saleHeader.tax_amount) {
+                if (showTaxBreakup && taxTotal) {
                     const taxY = doc.y;
-                    doc.text('Tax:', margin, taxY);
-                    doc.text(Number(saleHeader.tax_amount).toFixed(2), margin, taxY, { width: contentWidth, align: 'right' });
+                    doc.text(`${taxLabel}:`, margin, taxY);
+                    doc.text(money(taxTotal), margin, taxY, { width: contentWidth, align: 'right' });
+                }
+                if (showTaxBreakup) {
+                    for (const detail of taxDetails) {
+                        doc.text(detail, margin, doc.y, { width: contentWidth });
+                    }
                 }
                 doc.fontSize(9.5).font(fontBold);
                 const netY = doc.y + 2;
@@ -197,9 +260,10 @@ function generateInvoicePdf(saleHeader, saleItems) {
             const themeColor = isA5 ? '#0B5CAD' : '#1e3a8a';
             const titleFontSize = isA5 ? 18 : 22;
             const docTitle = (tmplConfig.invoice_title || 'TAX INVOICE').toString().toUpperCase();
-            const storeName = tmplConfig.header_title || saleHeader.outlet_name || 'RETAIL POS STORE';
-            const storeAddress = tmplConfig.header_subtext || saleHeader.outlet_address || '';
-            const taxReg = tmplConfig.tax_reg_no || '';
+            const storeName = snapshot?.legal_name || tmplConfig.header_title || saleHeader.outlet_name || 'RETAIL POS STORE';
+            const storeAddress = snapshot?.address || tmplConfig.header_subtext || saleHeader.outlet_address || '';
+            const taxReg = snapshot ? (snapshot.registration ? `${issuerLabel}: ${snapshot.registration}` : '')
+                : tmplConfig.tax_reg_no || saleHeader.tax_reg_no || '';
             // Header Banner
             doc.fillColor(themeColor).fontSize(titleFontSize).font(fontBold).text(docTitle, margin, margin, { width: contentWidth, align: 'right' });
             doc.fillColor('#64748B').fontSize(isA5 ? 8 : 9).font(fontRegular).text(storeName, margin, doc.y, { width: contentWidth, align: 'right' });
@@ -230,8 +294,10 @@ function generateInvoicePdf(saleHeader, saleItems) {
             const colWidth = (contentWidth - 20) / 2;
             doc.fillColor('#1F2937').fontSize(isA5 ? 9.5 : 10.5).font(fontBold).text('Billed From:', margin, startY);
             doc.font(fontRegular).fontSize(isA5 ? 8 : 9).text(`Store / Outlet: ${saleHeader.outlet_id || '1'}`);
-            if (showPlaceOfSupply)
-                doc.text(`Place of Supply: ${saleHeader.billing_country || 'Commercial'}`);
+            if (showPlaceOfSupply && country)
+                doc.text(`Outlet Country: ${country}`);
+            if (snapshot?.region)
+                doc.text(`Tax region: ${snapshot.region}`);
             doc.font(fontBold).fontSize(isA5 ? 9.5 : 10.5).text('Billed To (Customer):', margin + colWidth + 20, startY);
             doc.font(fontRegular).fontSize(isA5 ? 8 : 9).text(`Name: ${saleHeader.customer_name || 'Walk-in Customer'}`);
             if (saleHeader.customer_phone)
@@ -244,7 +310,7 @@ function generateInvoicePdf(saleHeader, saleItems) {
             doc.rect(margin, transY, contentWidth, isA5 ? 18 : 22).fill('#F8FAFC');
             doc.fillColor('#334155').font(fontBold).fontSize(isA5 ? 7.5 : 8.5);
             doc.text(`Invoice: ${saleHeader.sale_no || 'N/A'}`, margin + 8, transY + (isA5 ? 4 : 6));
-            doc.text(`Date: ${new Date(saleHeader.sale_date || Date.now()).toLocaleDateString()}`, margin + (contentWidth * 0.4), transY + (isA5 ? 4 : 6));
+            doc.text(`Date: ${issueDate}`, margin + (contentWidth * 0.4), transY + (isA5 ? 4 : 6));
             if (showCashier && (saleHeader.cashier_name || saleHeader.created_by)) {
                 doc.text(`Cashier: ${saleHeader.cashier_name || saleHeader.created_by}`, margin + (contentWidth * 0.55), transY + (isA5 ? 4 : 6));
             }
@@ -280,6 +346,10 @@ function generateInvoicePdf(saleHeader, saleItems) {
             let index = 0;
             for (const item of (saleItems || [])) {
                 const rowHeight = isA5 ? 18 : 20;
+                if (currentY + rowHeight > doc.page.height - margin) {
+                    doc.addPage();
+                    currentY = margin;
+                }
                 if (index % 2 === 1) {
                     doc.rect(margin, currentY, contentWidth, rowHeight).fill('#F8FAFC');
                     doc.fillColor('#374151');
@@ -290,8 +360,8 @@ function generateInvoicePdf(saleHeader, saleItems) {
                     ? `${brand} - ${baseName}`
                     : baseName;
                 const qty = Number(item.qty || 1).toFixed(2);
-                const rate = Number(item.rate || 0).toFixed(2);
-                const lineTotal = Number(item.line_total || (Number(qty) * Number(rate))).toFixed(2);
+                const rate = money(item.rate);
+                const lineTotal = money(item.line_total ?? (Number(qty) * Number(item.rate || 0)));
                 const hsnVal = (item.hsn_code || item.hsnSacCode || '--').toString().trim();
                 let rx = margin + 6;
                 doc.text(displayName, rx, currentY + 4, { width: descWidth, lineBreak: false });
@@ -309,20 +379,31 @@ function generateInvoicePdf(saleHeader, saleItems) {
                 index++;
             }
             doc.y = currentY + 12;
+            if (showTaxBreakup && taxDetails.length) {
+                doc.fillColor('#334155').font(fontRegular).fontSize(isA5 ? 7.5 : 8.5);
+                if (doc.y + 18 > doc.page.height - margin)
+                    doc.addPage();
+                for (const detail of taxDetails) {
+                    doc.text(detail, margin, doc.y, { width: contentWidth });
+                }
+                doc.moveDown(0.5);
+            }
+            if (doc.y + (isA5 ? 54 : 64) > doc.page.height - margin)
+                doc.addPage();
             // Totals Box
             const totalsBoxWidth = isA5 ? 180 : 220;
             const totalsBoxX = margin + contentWidth - totalsBoxWidth;
             const totalsBoxY = doc.y;
             doc.rect(totalsBoxX, totalsBoxY, totalsBoxWidth, isA5 ? 54 : 64).fill('#F8FAFC');
             doc.fillColor('#1E293B').font(fontBold).fontSize(isA5 ? 8 : 9);
-            const netAmount = Number(saleHeader.net_amount || saleHeader.total_amount || 0).toFixed(2);
-            const subTotal = Number(saleHeader.sub_total || saleHeader.amount || netAmount).toFixed(2);
+            const netAmount = money(saleHeader.net_amount ?? saleHeader.total_amount);
+            const subTotal = money(saleHeader.sub_total ?? saleHeader.amount ?? saleHeader.net_amount ?? saleHeader.total_amount);
             doc.text('Subtotal:', totalsBoxX + 10, totalsBoxY + 8);
             doc.text(subTotal, totalsBoxX + 10, totalsBoxY + 8, { width: totalsBoxWidth - 20, align: 'right' });
-            if (showTaxBreakup && saleHeader.tax_amount) {
+            if (showTaxBreakup && taxTotal) {
                 doc.font(fontRegular).fontSize(isA5 ? 7.5 : 8.5);
-                doc.text('Tax:', totalsBoxX + 10, totalsBoxY + (isA5 ? 22 : 26));
-                doc.text(Number(saleHeader.tax_amount).toFixed(2), totalsBoxX + 10, totalsBoxY + (isA5 ? 22 : 26), { width: totalsBoxWidth - 20, align: 'right' });
+                doc.text(`${taxLabel}:`, totalsBoxX + 10, totalsBoxY + (isA5 ? 22 : 26));
+                doc.text(money(taxTotal), totalsBoxX + 10, totalsBoxY + (isA5 ? 22 : 26), { width: totalsBoxWidth - 20, align: 'right' });
             }
             doc.fontSize(isA5 ? 9.5 : 11).fillColor('#15803D').font(fontBold);
             doc.text('Net Total:', totalsBoxX + 10, totalsBoxY + (isA5 ? 36 : 42));
@@ -341,7 +422,15 @@ function generateInvoicePdf(saleHeader, saleItems) {
             }
             // Footer note
             const footerText = tmplConfig.footer_note || 'Thank you for your business! This is a computer generated invoice record.';
-            doc.fillColor('#94A3B8').fontSize(isA5 ? 7 : 7.5).font(fontRegular).text(footerText, margin, doc.page.height - (isA5 ? 24 : 34), { align: 'center', width: contentWidth });
+            doc.fillColor('#94A3B8').fontSize(isA5 ? 7 : 7.5).font(fontRegular);
+            const footerY = Math.max(doc.y, totalsBoxY + (isA5 ? 54 : 64)) + 10;
+            if (footerY + doc.heightOfString(footerText, { width: contentWidth }) > doc.page.height - margin) {
+                doc.addPage();
+                doc.text(footerText, margin, margin, { align: 'center', width: contentWidth });
+            }
+            else {
+                doc.text(footerText, margin, footerY, { align: 'center', width: contentWidth });
+            }
             doc.end();
         }
         catch (e) {

@@ -62,10 +62,8 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
       (o) => o['id'] == _selectedOutletId,
       orElse: () => _allOutlets.isNotEmpty ? _allOutlets.first : null,
     );
-    final rawBillingCountry = selectedOutlet?['billing_country']?.toString().trim() ?? '';
     final rawOutletCountry = selectedOutlet?['country']?.toString().trim() ?? '';
-    final selectedCountry = rawBillingCountry.isNotEmpty ? rawBillingCountry : rawOutletCountry;
-    final isIndia = CountryTaxHelper.isIndiaCountry(selectedCountry);
+    final isIndia = rawOutletCountry.isNotEmpty && CountryTaxHelper.isIndiaCountry(rawOutletCountry);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -359,7 +357,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       child: _buildTile(
                         context,
                         title: 'GST Compliance & Return Hub (GSTR-1, 3B, 2B)',
-                        subtitle: '1-Click Direct GSP API filing, B2B/B2CS tax breakdown, HSN register, and Gov-certified JSON exporter',
+                        subtitle: 'B2B and B2CS tax breakdowns, HSN register, and GSTR-1 draft export',
                         icon: Icons.account_balance_wallet,
                         color: tealColor,
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => GstComplianceScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),

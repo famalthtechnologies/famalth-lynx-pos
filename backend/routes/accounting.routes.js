@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+const outletCountry_1 = require("../utils/outletCountry");
 const express_1 = __importDefault(require("express"));
 const router = express_1.default.Router();
 const auth = require('../middlewares/auth.middleware');
@@ -43,6 +44,20 @@ router.get('/reports/trial-balance', reportsCtrl.getTrialBalance);
 router.get('/reports/profit-loss', reportsCtrl.getProfitAndLoss);
 router.get('/reports/balance-sheet', reportsCtrl.getBalanceSheet);
 router.get('/reports/brs', reportsCtrl.getBankReconciliation);
+// Statutory filing here is scoped to outlets registered in India.
+router.use('/tax', async (req, res, next) => {
+    try {
+        const outletId = Number(req.user?.outlet_id);
+        const outlet = outletId > 0 && await req.propertyDb.models.outlets.findByPk(outletId);
+        if (!outlet || (0, outletCountry_1.normalizeOutletCountry)(outlet.country) !== 'India') {
+            return res.status(403).json({ success: false, message: 'Indian tax filing requires an outlet registered in India.' });
+        }
+        next();
+    }
+    catch (error) {
+        next(error);
+    }
+});
 // Statutory Tax Compliance (GST & ITR) Endpoints
 router.get('/tax/gst-summary', taxCtrl.getGstSummary);
 router.get('/tax/gstr1-export', taxCtrl.exportGstr1Json);

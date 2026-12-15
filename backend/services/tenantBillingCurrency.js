@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.tenantBillingCountry = tenantBillingCountry;
 exports.tenantBillingCurrency = tenantBillingCurrency;
+exports.subscriptionTaxLabel = subscriptionTaxLabel;
 exports.getTenantBillingAmounts = getTenantBillingAmounts;
 exports.getUsdToInrRate = getUsdToInrRate;
 const rateCacheMs = 60 * 60 * 1000;
@@ -56,6 +57,13 @@ function tenantBillingCurrency(tenant) {
     const configured = tenant.custom_metadata?.currency?.trim().toUpperCase();
     const source = configured && /^[A-Z]{3}$/.test(configured) ? configured : 'INR';
     return { source, currency: source === 'INR' && !isIndia ? 'USD' : source, country };
+}
+function subscriptionTaxLabel(country) {
+    if (/^(india|in|ind)$/i.test(country))
+        return 'GST';
+    if (/^(us|usa|united states(?: of america)?)$/i.test(country))
+        return 'Sales Tax';
+    return 'Tax';
 }
 async function getTenantBillingAmounts(tenant) {
     const { source, currency, country } = tenantBillingCurrency(tenant);

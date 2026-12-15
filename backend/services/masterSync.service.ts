@@ -68,6 +68,7 @@ export async function provisionRegistrationLicense(db: any, outlet: any, transac
         tenant_id: masterOutlet.tenant_id, license_key: `LIC-REGISTRATION-${masterOutlet.tenant_id}`,
         tier_name: registrationLicenseTier, valid_from: validFrom, valid_till: validTill,
         max_outlets: 10, max_terminals: 20, warning_zone_days: 7, grace_period_days: 0,
+        tax_percentage: country === 'India' ? 18 : 0,
         payment_status: 'UNPAID', status: 'ACTIVE',
     }, { transaction });
     return license.valid_till;

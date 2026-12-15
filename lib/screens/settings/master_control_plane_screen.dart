@@ -5385,21 +5385,21 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                         final isActive = tenant['status'] == 'ACTIVE';
                         final daysLeft = metrics['daysLeft'] ?? 0;
                         final warningLevel = metrics['warningLevel'] ?? 'SAFE';
-                        final curSym = _currencySymbol(tenant);
-
+                        final displayBilling = tenant['displayBilling'] as Map?;
+                        final curSym = displayBilling?['currency']?.toString() ?? '';
                         final activeLic = ((tenant['licenses'] as List<dynamic>?)?.isNotEmpty == true)
                             ? (tenant['licenses'] as List<dynamic>).first
                             : {};
-                        final subtotal = double.tryParse((activeLic['subscription_amount'] ?? 4999.0).toString()) ?? 4999.0;
-                        final taxRate = double.tryParse((activeLic['tax_percentage'] ?? (curSym == '\$' ? 8.25 : 18.0)).toString()) ?? (curSym == '\$' ? 8.25 : 18.0);
-                        final taxName = tenant['custom_metadata']?['tax_name'] ?? (curSym == '\$' ? 'Sales Tax' : (curSym == '₹' ? 'GST' : 'VAT'));
-                        final total = (subtotal + (subtotal * taxRate / 100)).toStringAsFixed(2);
+                        final subtotal = displayBilling?['subtotal'] ?? '—';
+                        final taxRate = double.tryParse((activeLic['tax_percentage'] ?? 0).toString()) ?? 0;
+                        final taxName = tenant['tax_name'] ?? 'Tax';
+                        final total = displayBilling?['total'] ?? '—';
 
                         final warningColor = warningLevel == 'CRITICAL_RED' || warningLevel == 'EXPIRED'
                             ? const Color(0xFFEF4444)
                             : (warningLevel == 'WARNING_AMBER' ? const Color(0xFFF59E0B) : const Color(0xFF10B981));
 
-                        final country = tenant['country'] ?? tenant['custom_metadata']?['country'] ?? (curSym == '\$' ? 'USA' : 'India');
+                        final country = tenant['country'] ?? tenant['custom_metadata']?['country'] ?? 'International';
                         final validTillRaw = metrics['validTill'] ?? tenant['license_end_date'] ?? activeLic['valid_till'];
                         DateTime? validTillDt = validTillRaw != null ? DateTime.tryParse(validTillRaw.toString()) : null;
                         String validTillFormatted = validTillDt != null
@@ -5545,7 +5545,7 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
                               children: [
                                 // Line 1: Plan Quota & Subscription
                                 Text(
-                                  'Outlets: ${outlets.length} | Seats: ${metrics['maxTerminals'] ?? 1} | Plan: $curSym$subtotal + $taxName ($taxRate%) = $curSym$total | RM: ${rm != null ? rm['full_name'] : "Unassigned"}${reseller != null ? " | Reseller: ${reseller['company_name']}" : ""}',
+                                  'Outlets: ${outlets.length} | Seats: ${metrics['maxTerminals'] ?? 1} | Plan: $subtotal + $taxName ($taxRate%) = $total | RM: ${rm != null ? rm['full_name'] : "Unassigned"}${reseller != null ? " | Reseller: ${reseller['company_name']}" : ""}',
                                   style: const TextStyle(color: Color(0xFF334155), fontSize: 12, fontWeight: FontWeight.w600),
                                 ),
                                 const SizedBox(height: 5),

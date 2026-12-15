@@ -150,8 +150,8 @@ class _SaleScreenState extends State<SaleScreen> {
   String _voucherUsageMode = 'APPLY_NOW';
   String _entryMode = 'SCAN';
   String _orderType = 'B2C';
-  String _taxMode = 'CGST_SGST';
-  String _billingCountry = 'India';
+  String _taxMode = 'EXCLUSIVE';
+  String _billingCountry = '';
   String _billFormat = 'A4';
   String _selectedCatalogCategory = 'ALL';
   int _displayedCatalogCount = 35;
@@ -685,7 +685,7 @@ class _SaleScreenState extends State<SaleScreen> {
                   unit: 'PCS',
                   qty: qty,
                   rate: resolvedRate,
-                  taxType: 'GST',
+                  taxType: CountryTaxHelper.isIndiaCountry(_billingCountry) ? 'GST' : 'VAT',
                   taxPercent: 0.0,
                   notes: (preload['notes'] ?? preload['remarks'])?.toString(),
                   modifierDetails: modDetails.isNotEmpty ? modDetails : null,
@@ -1318,16 +1318,73 @@ class _SaleScreenState extends State<SaleScreen> {
     return 'Next purchase offer - ${messages.join(' ')}';
   }
 
+  Map<String, dynamic>? _checkoutTaxRules;
+  Map<String, dynamic>? _checkoutChargeTax;
+
+  TaxGroup _checkoutTaxGroup(Map rule) {
+    final components = (rule['components'] as List).map((part) {
+      return TaxGroupComponent(
+        id: '',
+        taxGroupId: '',
+        componentCode: part['code'].toString(),
+        componentName: part['label'].toString(),
+        rate: (part['rate'] as num).toDouble(),
+      );
+    }).toList();
+    return TaxGroup(
+      id: '', outletId: 0, groupName: 'Outlet tax',
+      totalRate: components.fold(0.0, (sum, item) => sum + item.rate),
+      isTaxInclusive: rule['inclusive'] == true,
+      components: components,
+    );
+  }
+
+  Future<bool> _prepareCheckoutTax() async {
+    try {
+      final response = await ApiClient.post('${ApiEndpoints.taxGroups}/local-rules/quote', {
+        'item_ids': _items.map((item) => item.itemId).toSet().toList(),
+        'date': _saleDate.toIso8601String(),
+        'delivery': _orderType == 'DELIVERY',
+        'address': _customerAddress.text.trim().isNotEmpty
+            ? _customerAddress.text.trim() : _selectedCustomer?.customerAddress,
+        'customer_tax_id': _customerGstin.text.trim().isNotEmpty
+            ? _customerGstin.text.trim() : _selectedCustomer?.customerGstin,
+        'has_charges': _charges.any((charge) => charge.isEnabled && charge.calculationValue > 0),
+      });
+      if (!mounted) return false;
+      if (response['success'] != true) throw StateError(response['message'] ?? 'Tax rules could not be loaded.');
+      setState(() {
+        _checkoutTaxRules = response['enabled'] == true ? Map<String, dynamic>.from(response['items']) : null;
+        _checkoutChargeTax = response['charge'] is Map ? Map<String, dynamic>.from(response['charge']) : null;
+      });
+      return true;
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      return false;
+    }
+  }
+
   InvoiceComputation get _invoice => PosBillingEngine.compute(
-        items: _items,
-        taxMode: _taxMode,
+        items: _checkoutTaxRules == null ? _items : _items.map((item) {
+          final rule = _checkoutTaxRules![item.itemId.toString()];
+          if (rule is! Map) return item;
+          final tax = _checkoutTaxGroup(rule);
+          return item.copyWith(taxPercent: tax.totalRate, taxType: 'LOCAL',
+            taxGroup: tax, isTaxInclusive: tax.isTaxInclusive);
+        }).toList(),
+        taxMode: _checkoutTaxRules == null ? _taxMode : 'EXCLUSIVE',
         schemeDiscountAmount: _schemeDiscountAmount,
         manualDiscountAmount: _manualDiscountAmount +
             _voucherDiscountAmount +
             _loyaltyDiscountAmount,
-        charges: _charges,
+        charges: _checkoutChargeTax == null ? _charges : _charges.map((charge) {
+          final tax = _checkoutTaxGroup(_checkoutChargeTax!);
+          return charge.copyWith(taxable: tax.totalRate > 0, taxPercent: tax.totalRate,
+            taxGroup: tax, taxType: 'LOCAL');
+        }).toList(),
         schemeItemId: _selectedScheme?.itemId,
         taxGroups: _loadedTaxGroups,
+        taxPrecision: _checkoutTaxRules == null ? null : CurrencyService.decimals,
       );
   double get _payableInvoiceTotal {
     double rawTotal = math.max(_invoice.netAmount, 0);
@@ -3483,7 +3540,9 @@ class _SaleScreenState extends State<SaleScreen> {
 
   Future<void> _editTaxDialog(int index) async {
     final item = _items[index];
-    String tempTaxType = item.taxType.isEmpty ? 'GST' : item.taxType;
+    final india = CountryTaxHelper.isIndiaCountry(_billingCountry);
+    final types = india ? ['GST', 'IGST', 'VAT', 'NONE'] : ['VAT', 'NONE'];
+    String tempTaxType = types.contains(item.taxType) ? item.taxType : types.first;
     final percentController = TextEditingController(
       text: item.taxPercent.toStringAsFixed(item.taxPercent % 1 == 0 ? 0 : 2),
     );
@@ -3500,11 +3559,13 @@ class _SaleScreenState extends State<SaleScreen> {
                 DropdownButtonFormField<String>(
                   value: tempTaxType,
                   decoration: const InputDecoration(labelText: 'Tax Type'),
-                  items: const [
-                    DropdownMenuItem(value: 'GST', child: Text('GST')),
-                    DropdownMenuItem(value: 'IGST', child: Text('IGST')),
-                    DropdownMenuItem(value: 'VAT', child: Text('VAT')),
-                    DropdownMenuItem(value: 'NONE', child: Text('No Tax')),
+                  items: [
+                    for (final type in types)
+                      DropdownMenuItem(
+                        value: type,
+                        child: Text(type == 'NONE' ? 'No Tax' :
+                          (india ? type : CountryTaxHelper.taxName(_billingCountry))),
+                      ),
                   ],
                   onChanged: (value) {
                     if (value != null) setDialogState(() => tempTaxType = value);
@@ -4613,7 +4674,7 @@ class _SaleScreenState extends State<SaleScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: gstCtrl,
-                decoration: const InputDecoration(labelText: 'GST No'),
+                decoration: InputDecoration(labelText: CountryTaxHelper.taxIdLabel(_billingCountry)),
               ),
             ],
           ),
@@ -4751,7 +4812,7 @@ class _SaleScreenState extends State<SaleScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: gstCtrl,
-                decoration: const InputDecoration(labelText: 'GST No'),
+                decoration: InputDecoration(labelText: CountryTaxHelper.taxIdLabel(_billingCountry)),
               ),
             ],
           ),
@@ -4799,7 +4860,7 @@ class _SaleScreenState extends State<SaleScreen> {
   Future<void> _exportCustomerListExcel(List<SaleCustomer> customers) async {
     final excel = exc.Excel.createExcel();
     final sheet = excel['Customers'];
-    final headers = ['Name', 'Number', 'Address', 'GSTIN'];
+    final headers = ['Name', 'Number', 'Address', CountryTaxHelper.taxIdLabel(_billingCountry)];
 
     for (var i = 0; i < headers.length; i++) {
       sheet
@@ -4865,7 +4926,7 @@ class _SaleScreenState extends State<SaleScreen> {
           ),
           pw.SizedBox(height: 12),
           pw.Table.fromTextArray(
-            headers: const ['Name', 'Number', 'Address', 'GSTIN'],
+            headers: ['Name', 'Number', 'Address', CountryTaxHelper.taxIdLabel(_billingCountry)],
             data: rows,
           ),
         ],
@@ -4912,7 +4973,7 @@ class _SaleScreenState extends State<SaleScreen> {
                           controller: searchCtrl,
                           decoration: const InputDecoration(
                             labelText: 'Search customer',
-                            hintText: 'Name, phone, address, GSTIN',
+                            hintText: 'Name, phone, address, tax ID',
                             prefixIcon: Icon(Icons.search),
                           ),
                           onChanged: (value) => reloadCustomers(value),
@@ -4949,11 +5010,11 @@ class _SaleScreenState extends State<SaleScreen> {
                         : SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: DataTable(
-                              columns: const [
-                                DataColumn(label: Text('Name')),
+                              columns: [
+                                const DataColumn(label: Text('Name')),
                                 DataColumn(label: Text('Number')),
                                 DataColumn(label: Text('Address')),
-                                DataColumn(label: Text('GSTIN')),
+                                DataColumn(label: Text(CountryTaxHelper.taxIdLabel(_billingCountry))),
                                 DataColumn(label: Text('Action')),
                               ],
                               rows: customers.map((customer) {
@@ -6035,8 +6096,15 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     if (!_validateSchemeCustomerRequirement()) return;
 
+    if (!await _prepareCheckoutTax() || !mounted) return;
     final result = await _showPaymentDialog();
-    if (result == null) return;
+    if (result == null) {
+      if (mounted) setState(() {
+        _checkoutTaxRules = null;
+        _checkoutChargeTax = null;
+      });
+      return;
+    }
     setState(() {
       _checkoutSummary = result.summary;
       _paymentEntries = result.entries;
@@ -7182,7 +7250,7 @@ class _SaleScreenState extends State<SaleScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Generates $guestCount separate tax invoices in database (${CurrencyService.format(perPersonAmount)} each) with custom Company Name, GSTIN, and Payment Receipt.',
+                                'Generates $guestCount separate tax invoices in database (${CurrencyService.format(perPersonAmount)} each) with custom company name, tax ID, and payment receipt.',
                                 style: const TextStyle(fontSize: 11, color: Color(0xFF3B82F6)),
                               ),
                             ],
@@ -7233,8 +7301,8 @@ class _SaleScreenState extends State<SaleScreen> {
                                             child: TextField(
                                               controller: corpGstinCtrls[gNum],
                                               style: const TextStyle(fontSize: 12),
-                                              decoration: const InputDecoration(
-                                                labelText: 'GSTIN (Optional)',
+                                              decoration: InputDecoration(
+                                                labelText: '${CountryTaxHelper.taxIdLabel(_billingCountry)} (Optional)',
                                                 isDense: true,
                                                 contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                                                 border: OutlineInputBorder(),
@@ -7659,8 +7727,11 @@ class _SaleScreenState extends State<SaleScreen> {
       });
     }
     try {
+      if (status == 'COMPLETED' && _checkoutTaxRules == null && !await _prepareCheckoutTax()) return;
       await _persistSaleInternal(status: status, printAfterSave: printAfterSave);
     } finally {
+      _checkoutTaxRules = null;
+      _checkoutChargeTax = null;
       stopTimer?.call();
       _processingStopwatch.stop();
       if (mounted) setState(() => _isBillProcessing = false);
@@ -7880,7 +7951,7 @@ class _SaleScreenState extends State<SaleScreen> {
       }
     }
     final String? resolvedCustomerGstin = gstin.isEmpty ? null : gstin;
-    final String resolvedOrderType = (resolvedCustomerGstin != null && resolvedCustomerGstin.isNotEmpty)
+    final String resolvedOrderType = (_orderType != 'DELIVERY' && resolvedCustomerGstin != null && resolvedCustomerGstin.isNotEmpty)
         ? 'B2B'
         : _orderType;
 
@@ -7891,7 +7962,7 @@ class _SaleScreenState extends State<SaleScreen> {
       status: status,
       orderType: resolvedOrderType,
       billingCountry: _billingCountry,
-      billingTaxMode: _taxMode,
+      billingTaxMode: _checkoutTaxRules == null ? _taxMode : 'EXCLUSIVE',
       billFormat: _billFormat,
       saleSource: _selectedSaleSource,
       customerName:
@@ -8187,7 +8258,11 @@ class _SaleScreenState extends State<SaleScreen> {
             order.tokenNo ??
             '').toString();
         final luckyVouchers = saveResponse?['data']?['lucky_draw_vouchers'] ?? saveResponse?['lucky_draw_vouchers'];
+        final localTax = modifyResponse?['local_tax_snapshot'] ??
+            saveResponse?['data']?['local_tax_snapshot'];
         final printOrder = order.copyWith(
+          localTaxSnapshot: localTax is Map ? Map<String, dynamic>.from(localTax) : null,
+          currencyCode: (modifyResponse?['currency_code'] ?? saveResponse?['data']?['currency_code'])?.toString(),
           saleNo: primarySaleNo.trim().isNotEmpty ? primarySaleNo : order.saleNo,
           tokenNo: isTokenSystemEnabled ? (primaryTokenNo.trim().isNotEmpty ? primaryTokenNo : order.tokenNo) : null,
           status: status,
@@ -8380,7 +8455,7 @@ class _SaleScreenState extends State<SaleScreen> {
         pattern: 'dd-MMM-yyyy HH:mm',
       );
       _orderType = details['order_type']?.toString() ?? 'B2C';
-      _billingCountry = details['billing_country']?.toString() ?? 'India';
+      _billingCountry = details['billing_country']?.toString() ?? _billingCountry;
       _taxMode = details['billing_tax_mode']?.toString() ?? 'CGST_SGST';
       _billFormat = settingsCtrl.settings?.billFormat ?? (details['bill_format']?.toString() ?? 'A4');
       _paymentMode = details['payment_mode']?.toString() ?? 'CASH';
@@ -8744,7 +8819,11 @@ class _SaleScreenState extends State<SaleScreen> {
       ),
       status: details['status']?.toString() ?? 'COMPLETED',
       orderType: details['order_type']?.toString() ?? 'B2C',
-      billingCountry: details['billing_country']?.toString() ?? 'India',
+      billingCountry: details['billing_country']?.toString() ?? _billingCountry,
+      localTaxSnapshot: details['local_tax_snapshot'] is Map
+          ? Map<String, dynamic>.from(details['local_tax_snapshot'] as Map)
+          : null,
+      currencyCode: details['currency_code']?.toString(),
       billingTaxMode: details['billing_tax_mode']?.toString() ?? 'CGST_SGST',
       billFormat: _billFormat, // Always use current settings format for reprints
       saleSource: details['sale_source']?.toString(),
@@ -10958,7 +11037,7 @@ class _SaleScreenState extends State<SaleScreen> {
               unit: 'PCS',
               qty: qty,
               rate: resolvedRate,
-              taxType: 'GST',
+              taxType: CountryTaxHelper.isIndiaCountry(_billingCountry) ? 'GST' : 'VAT',
               taxPercent: 0.0,
               notes: (preload['notes'] ?? preload['remarks'])?.toString(),
               modifierDetails: modDetails.isNotEmpty ? modDetails : null,
@@ -15273,7 +15352,7 @@ class _SaleScreenState extends State<SaleScreen> {
               _compactField(_doctorName, 'Prescribed Doctor (Optional)', width: 200),
               _compactField(_patientName, 'Patient Name (Optional)', width: 180),
               if (_orderType == 'B2B')
-                _compactField(_customerGstin, 'Customer GSTIN', width: 180),
+                _compactField(_customerGstin, 'Customer ${CountryTaxHelper.taxIdLabel(_billingCountry)}', width: 180),
               SizedBox(
                 width: 180,
                 child: Builder(
@@ -17253,8 +17332,8 @@ class _SaleScreenState extends State<SaleScreen> {
                                 TextFormField(
                                   initialValue: customer.customerGstin.trim().isEmpty ? 'N/A' : customer.customerGstin,
                                   readOnly: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'GSTIN',
+                                  decoration: InputDecoration(
+                                    labelText: CountryTaxHelper.taxIdLabel(_billingCountry),
                                     border: OutlineInputBorder(),
                                     isDense: true,
                                   ),
@@ -17283,7 +17362,7 @@ class _SaleScreenState extends State<SaleScreen> {
                         Flexible(
                           child: Text(
                             [
-                              if (customer.customerGstin.trim().isNotEmpty) 'GSTIN: ${customer.customerGstin.trim()}',
+                              if (customer.customerGstin.trim().isNotEmpty) '${CountryTaxHelper.taxIdLabel(_billingCountry)} ${customer.customerGstin.trim()}',
                               if (customer.customerAddress.trim().isNotEmpty) 'Address: ${customer.customerAddress.trim()}',
                             ].join(' | '),
                             maxLines: 1,

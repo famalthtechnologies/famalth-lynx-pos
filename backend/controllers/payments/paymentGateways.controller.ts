@@ -1,3 +1,5 @@
+import { registeredOutletProfile } from '../../utils/outletCountry';
+import { loadCurrency } from '../../utils/currency';
 import { Request, Response } from 'express';
 const MpesaService = require('../../services/mpesa.service');
 
@@ -390,8 +392,10 @@ export const pushQrToUsbMobile = async (req: Request, res: Response) => {
             ? await (req as any).propertyDb.models.property_info.findOne({ where: { outlet_id } }).catch(() => null)
             : null;
 
-        if ((settings?.base_currency_code || propInfo?.currency_code || 'INR').toUpperCase() !== 'INR') {
-            return res.status(400).json({ success: false, message: 'UPI payments require an INR outlet.' });
+        const profile = await registeredOutletProfile(req.propertyDb, outlet_id);
+        const currency = await loadCurrency(req.propertyDb, outlet_id);
+        if (profile.billing_country !== 'India' || currency.code !== 'INR') {
+            return res.status(400).json({ success: false, message: 'UPI payments require an INR outlet registered in India.' });
         }
 
         const custom = safeParseJson(settings?.custom_settings);

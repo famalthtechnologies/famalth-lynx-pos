@@ -3062,30 +3062,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             );
           }
         } else if (itemTaxType == 'US_SALES_TAX' || itemTaxType == 'SALES_TAX' || itemTaxType == 'COMPOSITE') {
-          final stateRate = itemTaxPercent > 1.0 ? double.parse((itemTaxPercent - 1.0).toStringAsFixed(2)) : itemTaxPercent;
-          final cityRate = itemTaxPercent > 1.0 ? 1.0 : 0.0;
-          itemBreakdowns.add(
-            TaxBreakdown(
-              code: 'STATE_TAX',
-              label: 'STATE SALES TAX (${stateRate.toStringAsFixed(stateRate.truncateToDouble() == stateRate ? 0 : 2)}%)',
-              taxType: 'STATE_TAX',
-              rate: stateRate,
-              taxableAmount: netTaxableForBreakup,
-              taxAmount: netTaxableForBreakup * stateRate / 100,
-            ),
-          );
-          if (cityRate > 0) {
-            itemBreakdowns.add(
-              TaxBreakdown(
-                code: 'CITY_TAX',
-                label: 'CITY TAX (${cityRate.toStringAsFixed(cityRate.truncateToDouble() == cityRate ? 0 : 2)}%)',
-                taxType: 'CITY_TAX',
-                rate: cityRate,
-                taxableAmount: netTaxableForBreakup,
-                taxAmount: netTaxableForBreakup * cityRate / 100,
-              ),
-            );
-          }
+          itemBreakdowns.add(TaxBreakdown.salesTax(itemTaxPercent, netTaxableForBreakup));
         } else if (itemTaxType == 'VAT') {
           itemBreakdowns.add(
             TaxBreakdown(
@@ -3130,30 +3107,7 @@ class _CustomerAppScreenState extends State<CustomerAppScreen> {
             ),
           ]);
         } else if (taxMode == 'US_SALES_TAX' || taxMode == 'SALES_TAX') {
-          final stateRate = itemTaxPercent > 1.0 ? double.parse((itemTaxPercent - 1.0).toStringAsFixed(2)) : itemTaxPercent;
-          final cityRate = itemTaxPercent > 1.0 ? 1.0 : 0.0;
-          itemBreakdowns.add(
-            TaxBreakdown(
-              code: 'STATE_TAX',
-              label: 'STATE SALES TAX (${stateRate.toStringAsFixed(stateRate.truncateToDouble() == stateRate ? 0 : 2)}%)',
-              taxType: 'STATE_TAX',
-              rate: stateRate,
-              taxableAmount: netTaxableForBreakup,
-              taxAmount: netTaxableForBreakup * stateRate / 100,
-            ),
-          );
-          if (cityRate > 0) {
-            itemBreakdowns.add(
-              TaxBreakdown(
-                code: 'CITY_TAX',
-                label: 'CITY TAX (${cityRate.toStringAsFixed(cityRate.truncateToDouble() == cityRate ? 0 : 2)}%)',
-                taxType: 'CITY_TAX',
-                rate: cityRate,
-                taxableAmount: netTaxableForBreakup,
-                taxAmount: netTaxableForBreakup * cityRate / 100,
-              ),
-            );
-          }
+          itemBreakdowns.add(TaxBreakdown.salesTax(itemTaxPercent, netTaxableForBreakup));
         } else if (taxMode == 'VAT' || (!isIndia && taxName == 'VAT')) {
           itemBreakdowns.add(
             TaxBreakdown(

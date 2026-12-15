@@ -6390,6 +6390,125 @@ COMMIT;
                 }
             }
         }
+    },
+    {
+        version: 167,
+        description: 'Snapshot the transaction currency on new sales',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS currency_code VARCHAR(3);
+
+        CREATE OR REPLACE FUNCTION snapshot_sale_currency() RETURNS trigger AS $$
+        DECLARE
+          registered_country TEXT;
+          registered_country_name TEXT;
+          billing_country_setting TEXT;
+          configured_currency TEXT;
+        BEGIN
+          IF NEW.currency_code IS NOT NULL THEN RETURN NEW; END IF;
+
+          SELECT UPPER(TRIM(o.country)), TRIM(o.country), UPPER(TRIM(s.billing_country)),
+                 UPPER(TRIM(s.base_currency_code))
+          INTO registered_country, registered_country_name, billing_country_setting, configured_currency
+          FROM outlets o
+          LEFT JOIN system_settings s ON s.outlet_id = o.id
+          WHERE o.id = NEW.outlet_id;
+
+          IF COALESCE(registered_country, '') NOT IN ('IN','IND','INDIA') THEN
+            IF NULLIF(TRIM(NEW.billing_country), '') IS NULL OR
+               UPPER(TRIM(NEW.billing_country)) IN ('IN','IND','INDIA') THEN
+              NEW.billing_country := COALESCE(NULLIF(registered_country_name, ''), '');
+            END IF;
+            IF UPPER(COALESCE(NEW.billing_tax_mode, '')) ~ '(CGST|SGST|IGST|INTER.?STATE)' THEN
+              NEW.billing_tax_mode := 'EXCLUSIVE';
+            END IF;
+          END IF;
+
+          IF configured_currency ~ '^[A-Z]{3}$' AND configured_currency <> 'XXX'
+              AND (registered_country IS NULL OR registered_country = '' OR
+                   registered_country IN ('IN','IND','INDIA') OR
+                   billing_country_setting NOT IN ('','IN','IND','INDIA'))
+          THEN
+            NEW.currency_code := configured_currency;
+          ELSE
+            NEW.currency_code := CASE
+              WHEN registered_country IN ('US','USA','UNITED STATES','UNITED STATES OF AMERICA') THEN 'USD'
+              WHEN registered_country IN ('CN','CHINA','PRC') THEN 'CNY'
+              WHEN registered_country IN ('DE','GERMANY','FR','FRANCE','IT','ITALY') THEN 'EUR'
+              WHEN registered_country IN ('JP','JAPAN') THEN 'JPY'
+              WHEN registered_country IN ('GB','UK','UNITED KINGDOM') THEN 'GBP'
+              WHEN registered_country IN ('IN','IND','INDIA') THEN 'INR'
+              WHEN registered_country IN ('RU','RUSSIA','RUSSIAN FEDERATION') THEN 'RUB'
+              WHEN registered_country IN ('CA','CANADA') THEN 'CAD'
+              WHEN registered_country IN ('KE','KENYA') THEN 'KES'
+              WHEN registered_country IN ('AE','UAE','UNITED ARAB EMIRATES') THEN 'AED'
+              WHEN registered_country IN ('AU','AUSTRALIA') THEN 'AUD'
+              ELSE NULL
+            END;
+          END IF;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+
+        DROP TRIGGER IF EXISTS snapshot_sale_currency ON sales_headers;
+        CREATE TRIGGER snapshot_sale_currency BEFORE INSERT ON sales_headers
+          FOR EACH ROW EXECUTE FUNCTION snapshot_sale_currency();
+      `);
+        }
+    },
+    {
+        version: 168,
+        description: 'Correct GST filing history recorded by the legacy simulator',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE tax_filing_logs ALTER COLUMN status SET DEFAULT 'PENDING';
+
+        UPDATE tax_filing_logs
+        SET status = 'SIMULATED'
+        WHERE filing_type = 'GSTR1'
+          AND filing_mode = 'DIRECT_GSP_API'
+          AND status = 'FILED'
+          AND ack_number ~ '^GSTN-ACK-[0-9A-Z]+-[0-9]{4}$';
+      `);
+        }
+    },
+    {
+        version: 169,
+        description: 'Store outlet tax rules and transaction tax snapshots',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE outlets ADD COLUMN IF NOT EXISTS local_tax_settings JSONB;
+        ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS local_tax_snapshot JSONB;
+        ALTER TABLE sales_credit_notes ADD COLUMN IF NOT EXISTS local_tax_snapshot JSONB;
+
+        CREATE OR REPLACE FUNCTION require_local_sale_tax_snapshot() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.status NOT IN ('COMPLETED', 'RETURNED')
+             OR NEW.local_tax_snapshot IS NOT NULL THEN RETURN NEW; END IF;
+          IF TG_OP = 'UPDATE' AND OLD.status IN ('COMPLETED', 'RETURNED') THEN RETURN NEW; END IF;
+          IF EXISTS (SELECT 1 FROM outlets WHERE id = NEW.outlet_id
+                     AND local_tax_settings->'enabled' = 'true'::jsonb) THEN
+            RAISE EXCEPTION 'Finalize this sale through a checkout that validates the outlet tax rules.';
+          END IF;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS require_local_sale_tax_snapshot ON sales_headers;
+        CREATE TRIGGER require_local_sale_tax_snapshot BEFORE INSERT OR UPDATE OF status ON sales_headers
+          FOR EACH ROW EXECUTE FUNCTION require_local_sale_tax_snapshot();
+
+        CREATE OR REPLACE FUNCTION copy_return_tax_snapshot() RETURNS trigger AS $$
+        BEGIN
+          SELECT local_tax_snapshot INTO NEW.local_tax_snapshot
+          FROM sales_headers WHERE id = NEW.sale_id AND outlet_id = NEW.outlet_id;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS copy_return_tax_snapshot ON sales_credit_notes;
+        CREATE TRIGGER copy_return_tax_snapshot BEFORE INSERT ON sales_credit_notes
+          FOR EACH ROW EXECUTE FUNCTION copy_return_tax_snapshot();
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.pushQrToUsbMobile = exports.getUsbConnectedDevices = exports.saveGatewaysConfig = exports.getGatewaysConfig = void 0;
+const outletCountry_1 = require("../../utils/outletCountry");
+const currency_1 = require("../../utils/currency");
 const MpesaService = require('../../services/mpesa.service');
 function safeParseJson(data, defaultVal = {}) {
     if (!data)
@@ -367,8 +369,10 @@ const pushQrToUsbMobile = async (req, res) => {
         const propInfo = req.propertyDb.models.property_info
             ? await req.propertyDb.models.property_info.findOne({ where: { outlet_id } }).catch(() => null)
             : null;
-        if ((settings?.base_currency_code || propInfo?.currency_code || 'INR').toUpperCase() !== 'INR') {
-            return res.status(400).json({ success: false, message: 'UPI payments require an INR outlet.' });
+        const profile = await (0, outletCountry_1.registeredOutletProfile)(req.propertyDb, outlet_id);
+        const currency = await (0, currency_1.loadCurrency)(req.propertyDb, outlet_id);
+        if (profile.billing_country !== 'India' || currency.code !== 'INR') {
+            return res.status(400).json({ success: false, message: 'UPI payments require an INR outlet registered in India.' });
         }
         const custom = safeParseJson(settings?.custom_settings);
         const gateways = safeParseJson(custom.payment_gateways);

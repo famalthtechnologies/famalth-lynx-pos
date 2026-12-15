@@ -3,7 +3,7 @@ import { clearVerifiedSetupEmail, hasVerifiedSetupEmail } from '../../modules/ve
 import { findReferralReseller } from '../../services/masterSync.service';
 import { normalizeOutletCountry } from '../../utils/outletCountry';
 import { randomUUID } from 'crypto';
-import { getTenantBillingAmounts, tenantBillingCurrency, TenantBillingAmounts } from '../../services/tenantBillingCurrency';
+import { subscriptionTaxLabel, getTenantBillingAmounts, tenantBillingCurrency, TenantBillingAmounts } from '../../services/tenantBillingCurrency';
 import { Request, Response } from 'express';
 import { Op, QueryTypes } from 'sequelize';
 import bcrypt from 'bcryptjs';
@@ -105,7 +105,7 @@ export class ControlPlaneController {
 
       for (const lic of allLicenses) {
         const subtotal = Number(lic.subscription_amount || 4999.00);
-        const taxRate = Number(lic.tax_percentage || 18.00);
+        const taxRate = Number(lic.tax_percentage ?? 0);
         const total = subtotal + (subtotal * (taxRate / 100));
 
         totalRevenue += total;
@@ -248,6 +248,7 @@ export class ControlPlaneController {
         order: [['created_at', 'DESC']],
       });
 
+      const displayCurrencies = new Map<string, ReturnType<typeof getTenantBillingAmounts>>();
       const clientBilling = await billingReleased();
       const enrichedTenants: any[] = [];
 
@@ -277,7 +278,7 @@ export class ControlPlaneController {
             const existingInv = await MasterInvoice.findOne({ where: { invoice_number: invoiceNumber } });
             if (!existingInv) {
               const subtotal = Number(activeLicense.subscription_amount || 4999.00);
-              const taxRate = Number(activeLicense.tax_percentage || 18.00);
+              const taxRate = Number(activeLicense.tax_percentage ?? 0);
               const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
               const totalAmount = Number((subtotal + taxAmount).toFixed(2));
               await MasterInvoice.create({
@@ -297,7 +298,7 @@ export class ControlPlaneController {
         }
 
         const subtotal = Number(activeLicense?.subscription_amount || 4999.00);
-        const taxRate = Number(activeLicense?.tax_percentage || 18.00);
+        const taxRate = Number(activeLicense?.tax_percentage ?? 0);
         const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
         const totalAmount = Number((subtotal + taxAmount).toFixed(2));
         const gracePeriodDays = Number(activeLicense?.grace_period_days || activeLicense?.warning_zone_days || 15);
@@ -317,8 +318,16 @@ export class ControlPlaneController {
         const lastActivity = maxPing > 0 ? new Date(maxPing).toISOString() : (plain.updated_at || plain.created_at || null);
 
         const meta = plain.custom_metadata || {};
-        const { source: currency, country } = tenantBillingCurrency(plain);
-        const taxName = meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
+        const { source: currency, currency: displayCurrency, country } = tenantBillingCurrency(plain);
+        const currencyKey = `${currency}:${displayCurrency}`;
+        if (!displayCurrencies.has(currencyKey)) displayCurrencies.set(currencyKey, getTenantBillingAmounts(plain));
+        const formatter = await displayCurrencies.get(currencyKey)?.catch(() => null);
+        const taxName = meta.tax_name || subscriptionTaxLabel(country);
+        const displayBilling = formatter ? {
+          currency: displayCurrency,
+          subtotal: formatter.format(subtotal),
+          total: formatter.format(totalAmount),
+        } : { currency: displayCurrency, subtotal: null, total: null };
         const realStorageBytes = meta.storage_used_bytes || plain.storage_used_bytes || null;
         const realBandwidthBytes = meta.bandwidth_used_bytes || plain.bandwidth_used_bytes || null;
 
@@ -326,6 +335,7 @@ export class ControlPlaneController {
           ...plain,
           currency,
           tax_name: taxName,
+          displayBilling,
           country,
           software_start_date: softwareStartDate,
           license_end_date: licenseEndDate,
@@ -557,7 +567,7 @@ export class ControlPlaneController {
           warning_zone_days: warning_zone_days || grace_period_days || 15,
           grace_period_days: grace_period_days || warning_zone_days || 15,
           subscription_amount: subscription_amount || 4999.00,
-          tax_percentage: tax_percentage || 18.00,
+          tax_percentage: tax_percentage ?? 0,
           next_payment_date: autoDueDate,
           payment_status: payment_status || 'PAID',
           status: 'ACTIVE',
@@ -979,10 +989,10 @@ export class ControlPlaneController {
     const billing = billingAmounts ?? await getTenantBillingAmounts(tenant);
     const { currency, country } = billing;
     const queryTaxName = query.tax_name ? String(query.tax_name) : null;
-    const taxName = queryTaxName || meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
+    const taxName = queryTaxName || meta.tax_name || subscriptionTaxLabel(country);
 
     const subtotal = Number(invoice ? invoice.subtotal : (activeLicense.subscription_amount || 4999.00));
-    const taxRate = Number(invoice ? invoice.tax_rate : (activeLicense.tax_percentage || (currency === 'USD' ? 8.25 : 18.00)));
+    const taxRate = Number(invoice ? invoice.tax_rate : (activeLicense.tax_percentage ?? 0));
     const taxAmount = Number(invoice ? invoice.tax_amount : (subtotal * (taxRate / 100)));
     const totalAmount = Number(invoice ? invoice.total_amount : (subtotal + taxAmount));
     const invoiceNumber = number || invoice?.invoice_number || `INV-${tenant.client_code}-${Date.now().toString(36).toUpperCase()}`;
@@ -1090,12 +1100,13 @@ export class ControlPlaneController {
         const plain: any = (t as any).toJSON ? (t as any).toJSON() : t;
         const lic: any = (plain.licenses || [])[0] || {};
         const meta: any = plain.custom_metadata || {};
-        const currency = meta.currency || (meta.country === 'USA' ? 'USD' : 'INR');
-        const taxName = meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
-        const country = meta.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'Global');
-        const subtotal = Number(lic.subscription_amount || 4999.00);
-        const taxRate = Number(lic.tax_percentage || 18.00);
-        const total = (subtotal * (1 + taxRate / 100)).toFixed(2);
+        const billing = await getTenantBillingAmounts(plain);
+        const { currency, country } = billing;
+        const taxName = meta.tax_name || subscriptionTaxLabel(country);
+        const sourceSubtotal = Number(lic.subscription_amount ?? 4999);
+        const taxRate = Number(lic.tax_percentage ?? 0);
+        const tax = sourceSubtotal * taxRate / 100;
+        const { subtotal, totalAmount: total } = billing.pricing(sourceSubtotal, tax, sourceSubtotal + tax);
         const rmName = plain.relationship_manager?.full_name || plain.relationship_manager?.name || 'Unassigned';
 
         rows.push([
@@ -1116,7 +1127,7 @@ export class ControlPlaneController {
           escapeCsv(subtotal.toFixed(2)),
           escapeCsv(taxName),
           escapeCsv(taxRate.toFixed(2)),
-          escapeCsv(total),
+          escapeCsv(total.toFixed(2)),
           escapeCsv(lic.payment_status || 'PAID'),
           escapeCsv(rmName)
         ].join(','));
@@ -1291,6 +1302,7 @@ export class ControlPlaneController {
 
         // Create 30-Day Evaluation License
         const license = await MasterLicense.create({
+          tax_percentage: country === 'India' ? 18 : 0,
           tenant_id: tenant.id,
           license_key: `LIC-${clientCode}-${outletCode.substring(4)}`,
           tier_name: 'PROFESSIONAL',
@@ -1643,6 +1655,9 @@ export class ControlPlaneController {
       }
 
       const showBilling = await billingReleased();
+      const billing = showBilling && subtotal > 0 ? await getTenantBillingAmounts(tenant) : null;
+      const display = billing?.pricing(subtotal, totalAmount - subtotal, totalAmount);
+
       res.set('Cache-Control', 'private, no-store');
       const finalOutletCode = resolvedOutletCode || matchedOutlet?.outlet_code || (tenant.outlets && tenant.outlets[0]?.outlet_code) || tenant.client_code;
 
@@ -1667,9 +1682,11 @@ export class ControlPlaneController {
           billingReleased: showBilling,
           ...(showBilling ? {
             nextPaymentDate: activeLicense?.next_payment_date || activeLicense?.valid_till,
-            subscriptionAmount: subtotal,
+            subscriptionAmount: display?.subtotal ?? subtotal,
+            billingCurrency: billing?.currency,
+            billingTaxLabel: subscriptionTaxLabel(billing?.country || ''),
             taxPercentage: taxRate,
-            totalPaymentAmount: totalAmount,
+            totalPaymentAmount: display?.totalAmount ?? totalAmount,
             paymentStatus,
             isPendingPayment,
             invoiceDownloadUrl: `/api/v1/control-plane/invoices/download/${tenant.id}`,

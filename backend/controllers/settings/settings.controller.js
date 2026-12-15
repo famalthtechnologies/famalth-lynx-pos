@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const outletCountry_1 = require("../../utils/outletCountry");
 const { QueryTypes } = require("sequelize");
 const audit = require('../../services/audit.service');
 const DataRetentionService = require('../../services/dataRetention.service').default || require('../../services/dataRetention.service');
@@ -130,12 +131,14 @@ exports.getSettings = async (req, res) => {
             }
         }
         const outlet = await req.propertyDb.models.outlets.findByPk(outlet_id).catch(() => null);
+        const countrySettings = (0, outletCountry_1.outletCountryProfile)(outlet?.country);
         const hasInv = (typeof require('../../utils/moduleHelper').hasInventory === 'function' ? require('../../utils/moduleHelper').hasInventory(outlet?.business_module) : false);
         // first time → defaults
         if (!settings) {
             return res.json({
                 success: true,
                 data: {
+                    ...countrySettings,
                     auto_reorder: true,
                     allow_negative_stock: !hasInv,
                     damage_approval_required: true,
@@ -145,9 +148,6 @@ exports.getSettings = async (req, res) => {
                     print_mode: 'PRINT_DIALOG',
                     default_printer_name: '',
                     default_printer_url: '',
-                    billing_country: 'India',
-                    time_zone: 'Asia/Kolkata',
-                    billing_tax_mode: 'CGST_SGST',
                     bill_format: 'A4',
                     default_charges: [],
                     voucher_rules: [],
@@ -170,15 +170,22 @@ exports.getSettings = async (req, res) => {
                     enable_token_system: false,
                     token_copies_count: 1,
                     device_printer_mappings: {},
-                    base_currency_code: 'INR',
-                    base_currency_symbol: '₹',
-                    currency_symbol_position: 'BEFORE',
-                    currency_decimals: 2,
                     restaurant_settlement_mode: 'DIRECT'
                 }
             });
         }
         let settingsData = settings.toJSON ? settings.toJSON() : settings;
+        if (outlet?.country && countrySettings.billing_country !== 'India' &&
+            (!settingsData.billing_country || (0, outletCountry_1.normalizeOutletCountry)(settingsData.billing_country) === 'India')) {
+            // Repair inherited display defaults without changing historical transactions.
+            const hasLocalCurrency = settingsData.base_currency_code &&
+                !['INR', 'KES'].includes(settingsData.base_currency_code);
+            settingsData = hasLocalCurrency ? {
+                ...settingsData,
+                billing_country: countrySettings.billing_country,
+                billing_tax_mode: countrySettings.billing_tax_mode,
+            } : { ...settingsData, ...countrySettings };
+        }
         if (!settingsData.merchant_upi_id && req.propertyDb.models.property_info) {
             const propInfo = await req.propertyDb.models.property_info.findOne({
                 where: { outlet_id }
@@ -211,6 +218,17 @@ exports.saveSettings = async (req, res) => {
             where: { outlet_id },
             transaction: t
         });
+        const outlet = await req.propertyDb.models.outlets.findByPk(outlet_id, { transaction: t });
+        const actualCountry = (0, outletCountry_1.normalizeOutletCountry)(outlet?.country);
+        const requestedCountry = (0, outletCountry_1.normalizeOutletCountry)(req.body.billing_country);
+        const profile = (0, outletCountry_1.outletCountryProfile)(actualCountry || requestedCountry || existing?.billing_country);
+        const legacyIndia = actualCountry && actualCountry !== 'India' && requestedCountry === 'India' &&
+            (!req.body.base_currency_code || req.body.base_currency_code === 'INR');
+        const inheritsIndia = actualCountry && actualCountry !== 'India' &&
+            (!existing?.billing_country || (0, outletCountry_1.normalizeOutletCountry)(existing.billing_country) === 'India') &&
+            (!existing?.base_currency_code || ['INR', 'KES'].includes(existing.base_currency_code));
+        const supplied = legacyIndia ? {} : req.body;
+        const saved = inheritsIndia ? null : existing;
         const oldData = existing ? existing.toJSON() : null;
         let rawMappings = req.body.device_printer_mappings;
         if (typeof rawMappings === 'string') {
@@ -234,9 +252,11 @@ exports.saveSettings = async (req, res) => {
             print_mode: req.body.print_mode || 'PRINT_DIALOG',
             default_printer_name: req.body.default_printer_name || '',
             default_printer_url: req.body.default_printer_url || '',
-            billing_country: req.body.billing_country || 'India',
-            time_zone: req.body.time_zone || 'Asia/Kolkata',
-            billing_tax_mode: req.body.billing_tax_mode || 'CGST_SGST',
+            billing_country: actualCountry || supplied.billing_country || saved?.billing_country || profile.billing_country,
+            time_zone: supplied.time_zone ?? saved?.time_zone ?? profile.time_zone,
+            billing_tax_mode: actualCountry && actualCountry !== 'India' &&
+                ['CGST_SGST', 'IGST'].includes(supplied.billing_tax_mode ?? saved?.billing_tax_mode)
+                ? profile.billing_tax_mode : supplied.billing_tax_mode ?? saved?.billing_tax_mode ?? profile.billing_tax_mode,
             bill_format: req.body.bill_format || existing?.bill_format || 'A4',
             default_charges: Array.isArray(req.body.default_charges)
                 ? req.body.default_charges
@@ -262,10 +282,10 @@ exports.saveSettings = async (req, res) => {
             token_copies_count: req.body.token_copies_count ?? 1,
             kot_print_mode: req.body.kot_print_mode || 'DIRECT',
             enable_kot_print: req.body.enable_kot_print ?? true,
-            base_currency_code: req.body.base_currency_code || 'INR',
-            base_currency_symbol: req.body.base_currency_symbol || '₹',
-            currency_symbol_position: req.body.currency_symbol_position || 'BEFORE',
-            currency_decimals: req.body.currency_decimals ?? 2,
+            base_currency_code: supplied.base_currency_code ?? saved?.base_currency_code ?? profile.base_currency_code,
+            base_currency_symbol: supplied.base_currency_symbol ?? saved?.base_currency_symbol ?? profile.base_currency_symbol,
+            currency_symbol_position: supplied.currency_symbol_position ?? saved?.currency_symbol_position ?? profile.currency_symbol_position,
+            currency_decimals: supplied.currency_decimals ?? saved?.currency_decimals ?? profile.currency_decimals,
             payment_modes: req.body.payment_modes || existing?.payment_modes || [
                 { id: 'CASH', name: 'Cash', enabled: true },
                 { id: 'CARD', name: 'Card', enabled: true },

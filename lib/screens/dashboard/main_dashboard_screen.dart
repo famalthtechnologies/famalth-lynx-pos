@@ -5022,6 +5022,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                       final startDate = data['softwareStartDate']?.toString().split('T').first ?? 'Standard';
                       final nextPayDate = data['nextPaymentDate']?.toString().split('T').first ?? validTill;
                       final subtotal = data['subscriptionAmount'] ?? 0.0;
+                      final billingCurrency = data['billingCurrency']?.toString() ?? '';
+                      final billingTaxLabel = data['billingTaxLabel']?.toString() ?? 'Tax';
                       final taxRate = data['taxPercentage'] ?? 0.0;
                       final totalAmount = data['totalPaymentAmount'] ?? 0.0;
                       final graceDays = data['gracePeriodDays'] ?? 0;
@@ -5185,7 +5187,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                 if (showBilling) Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
                                 if (showBilling && (subtotal > 0 || totalAmount > 0))
                                   Text(
-                                    '• Admin Plan Amount: ${CurrencyService.format(subtotal)} + GST ($taxRate%) = ${CurrencyService.format(totalAmount)}',
+                                    '• Admin Plan Amount: $billingCurrency $subtotal + $billingTaxLabel ($taxRate%) = $billingCurrency $totalAmount',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
                                   ),
                                 Text('• Grace Period: $graceDays Days after expiry', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),

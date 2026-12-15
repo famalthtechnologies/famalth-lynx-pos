@@ -119,6 +119,48 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
       label: '🇺🇸 United States (USD - \$)',
     ),
     CountryPreset(
+      name: 'China',
+      symbol: '¥',
+      code: 'CNY',
+      timezone: 'Asia/Shanghai',
+      label: 'China (CNY - ¥)',
+    ),
+    CountryPreset(
+      name: 'Japan',
+      symbol: '¥',
+      code: 'JPY',
+      timezone: 'Asia/Tokyo',
+      label: 'Japan (JPY - ¥)',
+    ),
+    CountryPreset(
+      name: 'Germany',
+      symbol: '€',
+      code: 'EUR',
+      timezone: 'Europe/Berlin',
+      label: 'Germany (EUR - €)',
+    ),
+    CountryPreset(
+      name: 'France',
+      symbol: '€',
+      code: 'EUR',
+      timezone: 'Europe/Paris',
+      label: 'France (EUR - €)',
+    ),
+    CountryPreset(
+      name: 'Italy',
+      symbol: '€',
+      code: 'EUR',
+      timezone: 'Europe/Rome',
+      label: 'Italy (EUR - €)',
+    ),
+    CountryPreset(
+      name: 'Russia',
+      symbol: '₽',
+      code: 'RUB',
+      timezone: 'Europe/Moscow',
+      label: 'Russia (RUB - ₽)',
+    ),
+    CountryPreset(
       name: 'Eurozone',
       symbol: '€',
       code: 'EUR',
@@ -1419,6 +1461,7 @@ class _SettingsScreenState extends State<SettingsScreen> with TickerProviderStat
                                       s.billingCountry = preset.name;
                                       s.baseCurrencySymbol = preset.symbol;
                                       s.baseCurrencyCode = preset.code;
+                                      s.currencyDecimals = preset.code == 'JPY' ? 0 : 2;
                                       if (TimeZoneUtils.supportedTimeZones.any((tz) => tz.id == preset.timezone)) {
                                         s.timeZone = preset.timezone;
                                       }

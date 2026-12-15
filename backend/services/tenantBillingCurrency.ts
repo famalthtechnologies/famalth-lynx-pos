@@ -58,6 +58,12 @@ export function tenantBillingCurrency(tenant: BillingTenant) {
   return { source, currency: source === 'INR' && !isIndia ? 'USD' : source, country };
 }
 
+export function subscriptionTaxLabel(country: string): string {
+  if (/^(india|in|ind)$/i.test(country)) return 'GST';
+  if (/^(us|usa|united states(?: of america)?)$/i.test(country)) return 'Sales Tax';
+  return 'Tax';
+}
+
 export async function getTenantBillingAmounts(tenant: BillingTenant) {
   const { source, currency, country } = tenantBillingCurrency(tenant);
   const exchange = source === currency ? undefined : await loadUsdRate();

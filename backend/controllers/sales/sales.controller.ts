@@ -1,3 +1,6 @@
+import { outletCountryProfile, localizeSaleTax, registeredOutletProfile } from '../../utils/outletCountry';
+import { deliveryTaxRegion, loadLocalTaxSettings, localChargeLines, localTaxSnapshot, prorateRecordedMoney } from '../../services/localTax.service';
+import { loadCurrency } from '../../utils/currency';
 const audit = require('../../services/audit.service');
 const { insertLedger, batchInsertLedger } = require('../../services/stockLedger.service');
 const { createLedgerEntry, batchCreateLedgerEntries, recalculateLedgerBalances } = require('../../services/cashLedger.service');
@@ -389,7 +392,7 @@ function checkIsTaxInclusive(item, itemMeta) {
     return flags.some(val => val === true || val === 'true' || val === 1 || val == '1' || String(val).toUpperCase() === 'YES');
 }
 
-function buildTaxCompliantFreeRow(row, itemMeta, taxMode) {
+function buildTaxCompliantFreeRow(row, itemMeta, taxMode, country) {
     const qty = toAmount(row.qty);
     const resolvedRate = toAmount(
         row.scheme_free_reference_rate ??
@@ -460,7 +463,7 @@ function buildTaxCompliantFreeRow(row, itemMeta, taxMode) {
         taxable_amount: taxableAmount,
         tax_amount: taxAmount,
         line_total: lineTotal,
-        tax_breakup: taxBreakup,
+        tax_breakup: localizeSaleTax(country, taxBreakup, taxPercent, taxableAmount, taxAmount),
         net_amount: lineTotal,
         is_scheme_free: row.is_scheme_free === true && !(row._subscription_free === true || row.is_advance_free === true),
         is_advance_free: row.is_advance_free === true || row._subscription_free === true,
@@ -2763,6 +2766,14 @@ async function createSaleVersion({
     const balanceDue = Math.max(netAmount - Math.min(amountPaid, netAmount), 0);
     const outlet_id = req.user.outlet_id;
     const created_by = req.user.id;
+    const localSettings = status === 'COMPLETED'
+        ? await loadLocalTaxSettings(req.propertyDb, outlet_id, transaction) : null;
+    const outletProfile = await registeredOutletProfile(req.propertyDb, outlet_id, transaction);
+    const isIndiaSale = outletProfile.billing_country === 'India';
+    const saleCountry = outletProfile.billing_country;
+    const requestedTaxMode = String(header.billing_tax_mode || header.billingTaxMode || '');
+    const saleTaxMode = isIndiaSale || !/CGST|SGST|IGST|INTER.?STATE/i.test(requestedTaxMode)
+        ? requestedTaxMode || outletProfile.billing_tax_mode : outletProfile.billing_tax_mode;
     const normalizedIdentity = normalizeCustomerIdentity(header);
 
     let itemMasterMap = inputItemMasterMap;
@@ -2824,6 +2835,7 @@ async function createSaleVersion({
     const headerChargeTaxTotal = toAmount(header.charge_tax_total);
     const stockLedgerLines = [];
     const salesItemRows = [];
+    const localTaxLines = [];
 
     const cachedSettings = status === 'COMPLETED' && affectStock
         ? await req.propertyDb.models.system_settings.findOne({
@@ -2903,7 +2915,9 @@ async function createSaleVersion({
         const amount = toAmount(qty * rate);
         const dbItem = itemMasterMap.get(Number(row.item_id));
         const isTaxInclusiveHeader = String(header.billing_tax_mode || header.billingTaxMode || '').toUpperCase().includes('INCLUSIVE');
-        const isTaxInclusiveRow = isTaxInclusiveHeader || checkIsTaxInclusive(row, dbItem);
+        const isTaxInclusiveRow = localSettings?.enabled
+            ? row.is_tax_inclusive === true || row.isTaxInclusive === true
+            : isTaxInclusiveHeader || checkIsTaxInclusive(row, dbItem);
         const grossInclusiveAmount = isTaxInclusiveRow ? amount : toAmount(amount * (1 + (taxPercent / 100)));
 
         let taxableAmount = amount;
@@ -2927,6 +2941,11 @@ async function createSaleVersion({
                 taxAmount = taxPercent > 0 ? toAmount(netExclusive * (taxPercent / 100)) : 0;
                 lineTotal = toAmount(taxableAmount + taxAmount);
             }
+        } else if (localSettings?.enabled && row.taxable_amount != null && row.tax_amount != null) {
+            taxableAmount = toAmount(row.taxable_amount);
+            taxAmount = toAmount(row.tax_amount);
+            lineTotal = isTaxInclusiveRow ? Math.max(0, amount - lineDiscount) : toAmount(taxableAmount + taxAmount);
+            if (!taxPercent && !taxAmount) lineTotal = Math.max(0, amount - lineDiscount);
         } else if (isTaxInclusiveRow) {
             const netInclusive = Math.max(0, amount - lineDiscount);
             if (taxPercent > 0) {
@@ -2978,14 +2997,18 @@ async function createSaleVersion({
             ? row.tax_breakup
             : [];
 
-        const headerTaxMode = String(header.billing_tax_mode || header.billingTaxMode || 'CGST_SGST').trim().toUpperCase();
+        const headerTaxMode = saleTaxMode.trim().toUpperCase();
         const isInterstateIgst = headerTaxMode === 'IGST' 
           || headerTaxMode.startsWith('IGST') 
           || headerTaxMode.includes('INTERSTATE') 
           || headerTaxMode.includes('INTER_STATE') 
           || headerTaxMode.includes('INTER STATE');
 
-        if (isInterstateIgst) {
+        if (localSettings?.enabled) {
+            // The rule engine verifies the recorded components before the sale is written.
+        } else if (!isIndiaSale) {
+            rowTaxes = localizeSaleTax(saleCountry, rowTaxes, taxPercent, taxableAmount, taxAmount);
+        } else if (isInterstateIgst) {
             if (taxPercent > 0) {
                 rowTaxes = [
                     {
@@ -3025,6 +3048,12 @@ async function createSaleVersion({
             }
         }
 
+        localTaxLines.push({
+            itemId: Number(row.item_id),
+            name: row.item_name || row.item_code, category: dbItem?.item_group || '',
+            amount, discount: lineDiscount, recordedTax: taxAmount, recordedBase: taxableAmount,
+            inclusive: isTaxInclusiveRow, recordedParts: rowTaxes,
+        });
         for (const tax of rowTaxes) {
             const taxCode = String(tax?.code || '').trim().toUpperCase();
             const taxLabel = String(tax?.label || taxCode || '').trim();
@@ -3313,6 +3342,17 @@ async function createSaleVersion({
         : (paymentMode === 'CASH' && amountPaid > derivedNetAmount ? Math.max(toAmount(amountPaid - derivedNetAmount), 0) : 0);
 
 
+    const isDeliveryTax = String(header.sale_source || header.order_type || '').toUpperCase() === 'DELIVERY' ||
+        String(header.order_type || '').toUpperCase() === 'DELIVERY';
+    const localTax = localSettings?.enabled ? localTaxSnapshot(localSettings, {
+        date: new Date(header.sale_date || Date.now()),
+        destination: isDeliveryTax ? deliveryTaxRegion(header.customer_address) : undefined,
+        customerTaxId: normalizedIdentity.customer_gstin,
+        invoiceNumber: header.sale_no,
+        currency: (await loadCurrency(req.propertyDb, outlet_id)).code,
+        lines: [...localTaxLines, ...localChargeLines(headerCharges, headerChargeTaxTotal)],
+    }) : null;
+
     const saleCreateData = {
         outlet_id,
         sale_no: header.sale_no,
@@ -3320,6 +3360,8 @@ async function createSaleVersion({
         token_no: header.token_no || null,
         customer_name: normalizedIdentity.customer_name || null,
         customer_phone: normalizedIdentity.customer_phone || null,
+        customer_gstin: normalizedIdentity.customer_gstin || null,
+        customer_address: header.customer_address || null,
         order_type: header.order_type || header.orderType || 'STORE',
         sale_source: header.sale_source || header.saleSource || header.order_type || header.orderType || 'STORE',
         payment_mode: paymentMode,
@@ -3339,6 +3381,7 @@ async function createSaleVersion({
         tax_breakup: adjustedTaxBreakup,
         charges: headerCharges,
         charge_total: headerChargeTotal,
+        charge_tax_total: headerChargeTaxTotal,
         total_discount: derivedTotalDiscount,
         scheme_id: header.scheme_id ? Number(header.scheme_id) : (header.schemeId ? Number(header.schemeId) : null),
         scheme_name: header.scheme_name || header.schemeName || null,
@@ -3355,14 +3398,17 @@ async function createSaleVersion({
         is_latest: true,
         is_deleted: false,
         ...commFields,
-        ...overrides
+        ...overrides,
+        billing_country: saleCountry,
+        billing_tax_mode: saleTaxMode,
+        ...(localTax && { local_tax_snapshot: localTax, currency_code: localTax.currency }),
     };
 
 
     let _t2 = Date.now();
     const sale = await req.propertyDb.models.sales_headers.create(saleCreateData, {
         transaction,
-        returning: ['id', 'sale_no', 'status', 'outlet_id', 'net_amount', 'change_amount', 'balance_due']
+        returning: ['id', 'sale_no', 'status', 'outlet_id', 'net_amount', 'change_amount', 'balance_due', 'local_tax_snapshot', 'currency_code']
     });
     console.log(`[PERF-CSV] sales_headers.create: ${Date.now() - _t2}ms`);
 
@@ -3953,7 +3999,8 @@ exports.createSale = async (req, res) => {
         const itemMetaMap = new Map(
             itemRows.map((row) => [Number(row.id), row.toJSON()])
         );
-        const taxMode = String(header.billing_tax_mode || 'CGST_SGST').trim().toUpperCase();
+        const profile = await registeredOutletProfile(req.propertyDb, Number(req.user.outlet_id), t);
+        const taxMode = String(header.billing_tax_mode || profile.billing_tax_mode).trim().toUpperCase();
         const splitItems = saleItems.reduce(
             (acc, row) => {
                 if (toAmount(row?.qty) <= 0) {
@@ -3969,7 +4016,7 @@ exports.createSale = async (req, res) => {
             { paid: [], free: [] }
         );
         const freeBillItems = splitItems.free.map((row) =>
-            buildTaxCompliantFreeRow(row, itemMetaMap.get(Number(row.item_id)), taxMode)
+            buildTaxCompliantFreeRow(row, itemMetaMap.get(Number(row.item_id)), taxMode, profile.billing_country)
         );
         const freeBillDiscount = toRoundedAmount(
             freeBillItems.reduce((sum, row) => sum + toAmount(row.line_total), 0)
@@ -4555,6 +4602,8 @@ exports.createSale = async (req, res) => {
                 token_no: referenceSale.token_no || primarySale?.token_no || null,
                 free_sale_id: freeSale?.id || null,
                 free_sale_no: freeSale?.sale_no || null,
+                local_tax_snapshot: (primarySale || referenceSale).local_tax_snapshot,
+                currency_code: (primarySale || referenceSale).currency_code,
                 sale_ids: createdSales.map((sale) => sale.id),
                 sale_nos: createdSales.map((sale) => sale.sale_no),
                 lucky_draw_vouchers: luckyDrawVouchers
@@ -4906,6 +4955,8 @@ exports.modifySale = async (req, res) => {
         res.json({
             success: true,
             sale_id: newSale.id,
+            local_tax_snapshot: newSale.local_tax_snapshot,
+            currency_code: newSale.currency_code,
             message: 'Sales bill modified successfully'
         });
     } catch (error) {
@@ -6024,15 +6075,17 @@ exports.getSaleDetails = async (req, res) => {
             const raw = typeof cn.toJSON === 'function' ? cn.toJSON() : cn;
             return {
                 ...raw,
-                billing_country: sale.billing_country || sale.billingCountry || 'India',
-                billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'CGST_SGST',
+                currency_code: sale.currency_code,
+                billing_country: sale.billing_country || sale.billingCountry || '',
+                billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'EXCLUSIVE',
                 sale: {
                     id: sale.id,
                     sale_no: sale.sale_no,
                     sale_date: sale.sale_date,
                     bill_format: sale.bill_format,
-                    billing_country: sale.billing_country || sale.billingCountry || 'India',
-                    billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'CGST_SGST',
+                        currency_code: sale.currency_code,
+                    billing_country: sale.billing_country || sale.billingCountry || '',
+                    billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'EXCLUSIVE',
                     items: sale.items
                 }
             };
@@ -7273,6 +7326,10 @@ exports.generateFinalSettlement = async (req, res) => {
         }, { transaction: t });
 
         if (isCreditCarryForward && balanceDue > 0) {
+            const outlet = await req.propertyDb.models.outlets.findByPk(req.user.outlet_id, {
+                attributes: ['country'], transaction: t,
+            });
+            const profile = outletCountryProfile(outlet?.country);
             const creditSaleNo = `SUBCRED-${Date.now()}`;
             await req.propertyDb.models.sales_headers.create({
                 outlet_id: req.user.outlet_id,
@@ -7289,8 +7346,8 @@ exports.generateFinalSettlement = async (req, res) => {
                 change_amount: 0,
                 balance_due: balanceDue,
                 order_type: 'B2C',
-                billing_country: 'India',
-                billing_tax_mode: 'CGST_SGST',
+                billing_country: profile.billing_country,
+                billing_tax_mode: profile.billing_tax_mode,
                 bill_format: 'A4',
                 tax_percent: 0,
                 scheme_id: null,
@@ -8150,18 +8207,25 @@ exports.returnSale = async (req, res) => {
     try {
         const { sale_id, items } = req.body;
         const outlet_id = req.user.outlet_id;
+        if (!Array.isArray(items) || !items.length) {
+            await t.rollback();
+            return res.status(400).json({ success: false, message: 'Select items to return.' });
+        }
 
         const sale = await req.propertyDb.models.sales_headers.findOne({
             where: { id: sale_id, outlet_id, is_deleted: false },
             include: [{ model: req.propertyDb.models.sales_items, as: 'items' }],
-            transaction: t
+            transaction: t,
+            lock: { level: t.LOCK.UPDATE, of: req.propertyDb.models.sales_headers }
         });
 
         if (!sale) {
+            await t.rollback();
             return res.status(404).json({ success: false, message: 'Sale not found' });
         }
 
         if (sale.status !== 'COMPLETED' && sale.status !== 'RETURNED') {
+            await t.rollback();
             return res.status(400).json({ success: false, message: 'Only completed sales can be returned' });
         }
 
@@ -8195,10 +8259,14 @@ exports.returnSale = async (req, res) => {
             if (!saleItem) continue;
 
             const qtyToReturn = Number(returnItem.qty_to_return || 0);
-            if (qtyToReturn <= 0) continue;
+            if (!Number.isFinite(qtyToReturn) || qtyToReturn <= 0) continue;
 
             const prevReturned = alreadyReturned[saleItem.item_id] || 0;
-            const maxReturnable = Number(saleItem.qty) - prevReturned;
+            const acceptedInRequest = cnItems.filter(item => item.item_id === saleItem.item_id)
+                .reduce((total, item) => total + item.qty, 0);
+            const previousQuantity = prevReturned + acceptedInRequest;
+            const originalQuantity = Number(saleItem.qty);
+            const maxReturnable = originalQuantity - previousQuantity;
             if (qtyToReturn > maxReturnable + 0.009) {
                 await t.rollback();
                 return res.status(400).json({
@@ -8208,10 +8276,13 @@ exports.returnSale = async (req, res) => {
             }
 
             // Calculate proportionate values
-            const proportion = qtyToReturn / Number(saleItem.qty);
-            const rawTaxable = toAmount(Number(saleItem.taxable_amount) * proportion);
-            const tax_amount = toAmount(Number(saleItem.tax_amount || 0) * proportion);
-            const line_total = toAmount(Number(saleItem.line_total || 0) * proportion);
+            const currency = sale.local_tax_snapshot?.currency;
+            const prorate = value => currency
+                ? prorateRecordedMoney(toAmount(value), previousQuantity, qtyToReturn, originalQuantity, currency)
+                : toAmount(value) * qtyToReturn / originalQuantity;
+            const rawTaxable = prorate(saleItem.taxable_amount);
+            let tax_amount = prorate(saleItem.tax_amount);
+            const line_total = prorate(saleItem.line_total);
             const rate = Number(saleItem.rate);
             const tax_percent = Number(saleItem.tax_percent || 0);
             const isNonTaxable = tax_percent <= 0 && tax_amount <= 0;
@@ -8226,7 +8297,7 @@ exports.returnSale = async (req, res) => {
             if (Array.isArray(saleItem.tax_breakup) && saleItem.tax_breakup.length > 0) {
                 tax_breakup = saleItem.tax_breakup.map((tax: any) => {
                     const rawAmt = tax.taxAmount ?? tax.tax_amount ?? tax.amount ?? 0;
-                    const taxAmt = toAmount(Number(rawAmt) * proportion);
+                    const taxAmt = prorate(rawAmt);
                     const code = String(tax.code || '').trim().toUpperCase();
                     if (code === 'CGST') cgst_amount += taxAmt;
                     if (code === 'SGST' || code === 'UTGST') sgst_amount += taxAmt;
@@ -8238,6 +8309,7 @@ exports.returnSale = async (req, res) => {
                         tax_amount: taxAmt
                     };
                 });
+                if (currency) tax_amount = tax_breakup.reduce((sum, part) => sum + part.tax_amount, 0);
             }
 
             if (tax_amount > 0 && tax_breakup.length === 0) {
@@ -8247,7 +8319,7 @@ exports.returnSale = async (req, res) => {
                   || headerMode.includes('INTERSTATE') 
                   || headerMode.includes('INTER_STATE') 
                   || headerMode.includes('INTER STATE');
-                const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA' || !sale.billing_country;
+                const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA';
                 if (isIgstHeader) {
                     igst_amount = tax_amount;
                     tax_breakup = [
@@ -8462,7 +8534,12 @@ exports.returnSale = async (req, res) => {
         res.json({
             success: true,
             message: 'Sale returned, Credit Note generated, and pending refund recorded successfully',
-            credit_note: creditNote
+            credit_note: {
+                ...creditNote.toJSON(), currency_code: sale.currency_code,
+                billing_country: sale.billing_country, billing_tax_mode: sale.billing_tax_mode,
+                sale: { id: sale.id, sale_no: sale.sale_no, sale_date: sale.sale_date,
+                    bill_format: sale.bill_format, currency_code: sale.currency_code },
+            }
         });
     } catch (err) {
         await t.rollback();
@@ -8499,7 +8576,7 @@ exports.listRefunds = async (req, res) => {
             {
                 model: req.propertyDb.models.sales_headers,
                 as: 'sale',
-                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin'],
+                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin', 'currency_code'],
                 required: false
             }
         ];

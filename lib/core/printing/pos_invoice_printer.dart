@@ -258,7 +258,7 @@ class PosInvoicePrinter {
     String authorizedSignatureLabel = 'Authorized Signatory',
     int copyCount = 1,
     SystemSettings? settings,
-  }) async {
+  }) => CurrencyService.withReceiptCurrency(order.currencyCode, () async {
     SystemSettings? sysSettings = settings;
     if (sysSettings == null) {
       final settingsCtrl = SystemSettingsController();
@@ -273,9 +273,32 @@ class PosInvoicePrinter {
       prop = propCtrl.data;
     }
 
-    final receiptConfig = sysSettings?.receiptTemplateConfig ?? {};
-    final a4Config = sysSettings?.a4TemplateConfig ?? {};
-    final a5Config = sysSettings?.a5TemplateConfig ?? {};
+    final taxSnapshot = order.localTaxSnapshot;
+    if (taxSnapshot != null && prop != null) {
+      prop = prop.copyWith(
+        propertyName: taxSnapshot['legal_name']?.toString(),
+        legalName: taxSnapshot['legal_name']?.toString(),
+        address: taxSnapshot['address']?.toString(),
+        city: '',
+        state: '',
+        pinCode: '',
+        gstNo: taxSnapshot['registration']?.toString(),
+      );
+    }
+    Map<String, dynamic> invoiceConfig(Map<String, dynamic>? current) {
+      return {
+        ...?current,
+        if (taxSnapshot != null) ...{
+          'header_title': taxSnapshot['legal_name'],
+          'header_subtext': taxSnapshot['address'],
+          'tax_reg_no': taxSnapshot['registration'],
+          'show_tax_breakup': true,
+        },
+      };
+    }
+    final receiptConfig = invoiceConfig(sysSettings?.receiptTemplateConfig);
+    final a4Config = invoiceConfig(sysSettings?.a4TemplateConfig);
+    final a5Config = invoiceConfig(sysSettings?.a5TemplateConfig);
     final bool showBrandName = receiptConfig['show_brand'] ?? (sysSettings?.showBrandName ?? true);
     final bool enableTokenSystem = receiptConfig['show_token'] ?? (sysSettings?.enableTokenSystem ?? false);
 
@@ -384,7 +407,7 @@ class PosInvoicePrinter {
     }
 
     return document.save();
-  }
+  });
 
   static pw.Widget _buildThermalReceipt(
       _InvoiceContext data, pw.MemoryImage? logo) {
@@ -967,7 +990,7 @@ class PosInvoicePrinter {
 
           // --- Custom Thermal Receipt Footer ---
           // UPI QR Code Section (if enabled)
-          if (CurrencyService.code == 'INR' && (cfg['show_upi_qr'] ?? (data.property?.printUpiQr == true)) && billUpiId.isNotEmpty) ...[
+          if (_isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && (cfg['show_upi_qr'] ?? (data.property?.printUpiQr == true)) && billUpiId.isNotEmpty) ...[
             pw.SizedBox(height: 6 * scale),
             pw.Center(
               child: pw.BarcodeWidget(
@@ -1407,7 +1430,7 @@ class PosInvoicePrinter {
                             (order.customerGstin ?? '').trim() != '--' &&
                             (order.customerGstin ?? '').trim() != '-')
                           _a4MetaRow(
-                            'GSTIN',
+                            CountryTaxHelper.taxIdLabel(order.billingCountry),
                             order.customerGstin!.trim(),
                           ),
                       ],
@@ -1438,7 +1461,7 @@ class PosInvoicePrinter {
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                 children: [
                   // Payment Details Box
-                  if (a5ShowBankDetails && ((a5BankName.isNotEmpty || a5BankAccNo.isNotEmpty) || (CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty))) ...[
+                  if (a5ShowBankDetails && ((a5BankName.isNotEmpty || a5BankAccNo.isNotEmpty) || (_isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty))) ...[
                     pw.Container(
                       padding: const pw.EdgeInsets.all(6),
                       decoration: pw.BoxDecoration(
@@ -1469,7 +1492,7 @@ class PosInvoicePrinter {
                                     ],
                                   ),
                                 ),
-                              if (CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty) ...[
+                              if (_isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && a5ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty) ...[
                                 pw.SizedBox(width: 6),
                                 pw.Column(
                                   children: [
@@ -1951,7 +1974,7 @@ class PosInvoicePrinter {
                             (order.customerGstin ?? '').trim() != '--' &&
                             (order.customerGstin ?? '').trim() != '-')
                           _a4MetaRow(
-                            'GSTIN',
+                            CountryTaxHelper.taxIdLabel(order.billingCountry),
                             order.customerGstin!.trim(),
                           ),
                         if ((order.doctorName ?? '').trim().isNotEmpty)
@@ -1986,7 +2009,7 @@ class PosInvoicePrinter {
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                 children: [
                   // Payment Details Box (Bank Transfer + UPI QR side-by-side)
-                  if (a4ShowBankDetails || (CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)) ...[
+                  if (a4ShowBankDetails || (_isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)) ...[
                     pw.Container(
                       padding: const pw.EdgeInsets.all(8),
                       decoration: pw.BoxDecoration(
@@ -2022,11 +2045,11 @@ class PosInvoicePrinter {
 
                               // Divider between NEFT and UPI QR
                               if (a4ShowBankDetails && (a4BankName.isNotEmpty || a4BankAccNo.isNotEmpty) &&
-                                  CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
+                                  _isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
                                 pw.Container(width: 0.5, height: 48, color: PdfColors.grey300, margin: const pw.EdgeInsets.symmetric(horizontal: 10)),
 
                               // UPI QR Code
-                              if (CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
+                              if (_isIndiaCountry(order.billingCountry) && CurrencyService.code == 'INR' && a4ShowQrCode && (data.property?.upiId ?? '').trim().isNotEmpty)
                                 pw.Row(
                                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                                   children: [
@@ -2225,7 +2248,7 @@ class PosInvoicePrinter {
         !hasExplicitSingleTax;
 
     final List<String> headers = ['S.No', 'Description of Goods'];
-    if (showHsnCode) headers.add('HSN / SAC Code');
+    if (showHsnCode) headers.add(isIndia ? 'HSN / SAC Code' : 'Item Code');
     headers.add('Qty');
     headers.add('Unit');
     headers.add('Unit Rate');
@@ -2703,45 +2726,14 @@ class PosInvoicePrinter {
     return 'Total Savings';
   }
 
-  static bool _isIndiaCountry(String? country) {
-    if (country == null || country.trim().isEmpty) {
-      return CurrencyService.symbol == '₹' || CurrencyService.code == 'INR';
-    }
-    final c = country.trim().toLowerCase();
-    if (c == 'usa' || c == 'united states' || c == 'kenya' || c == 'uk' || c == 'united kingdom' || c == 'uae') {
-      return false;
-    }
-    if (c == 'india') return true;
-    return CurrencyService.symbol == '₹' || CurrencyService.code == 'INR';
-  }
+  static bool _isIndiaCountry(String? country) =>
+      CountryTaxHelper.isIndiaCountry(country);
 
-  static String _taxIdLabel([String? country]) {
-    final c = (country ?? '').trim().toLowerCase();
-    if (c == 'usa' || c == 'united states') return 'Tax ID';
-    if (c == 'kenya') return 'PIN';
-    if (c == 'uk' || c == 'united kingdom') return 'VAT Reg No';
-    if (c == 'uae') return 'TRN';
-    if (c == 'india' || _isIndiaCountry(country)) return 'GSTIN';
-    if (CurrencyService.symbol == '\$') return 'Tax ID';
-    if (CurrencyService.code == 'KES') return 'PIN';
-    if (CurrencyService.symbol == '£') return 'VAT Reg No';
-    if (CurrencyService.code == 'AED') return 'TRN';
-    return 'Tax ID';
-  }
+  static String _taxIdLabel([String? country]) =>
+      CountryTaxHelper.taxIdLabel(country);
 
-  static String _businessRegLabel([String? country]) {
-    final c = (country ?? '').trim().toLowerCase();
-    if (c == 'usa' || c == 'united states') return 'State Tax ID';
-    if (c == 'kenya') return 'Business Reg No';
-    if (c == 'uk' || c == 'united kingdom') return 'CRN';
-    if (c == 'uae') return 'Trade License';
-    if (c == 'india' || _isIndiaCountry(country)) return 'PAN';
-    if (CurrencyService.symbol == '\$') return 'State Tax ID';
-    if (CurrencyService.code == 'KES') return 'Business Reg No';
-    if (CurrencyService.symbol == '£') return 'CRN';
-    if (CurrencyService.code == 'AED') return 'Trade License';
-    return 'State Tax ID';
-  }
+  static String _businessRegLabel([String? country]) =>
+      CountryTaxHelper.businessRegLabel(country);
 
   static bool _isExchangeOrder(SaleOrder order) {
     final paymentMode = order.paymentMode.trim().toUpperCase();
@@ -3122,7 +3114,7 @@ class PosInvoicePrinter {
 
     // 2. Build the secondary detail string separated by pipes (|) for a clean look
     final detailParts = <String>[
-      if (showHsn && hsnOrCode.isNotEmpty) 'HSN $hsnOrCode',
+      if (showHsn && hsnOrCode.isNotEmpty) '${_isIndiaCountry(order.billingCountry) ? 'HSN' : 'Item code'} $hsnOrCode',
       qtyUnitRate,
       if (item.isSchemeFree || item.isAdvanceFree) 'FREE',
       if (item.taxPercent > 0)
@@ -3736,31 +3728,7 @@ class PosInvoicePrinter {
           normalizedType == 'COMPOSITE' ||
           billingMode == 'US_SALES_TAX' ||
           billingMode == 'SALES_TAX') {
-        final stateRate = charge.taxPercent > 1.0 ? double.parse((charge.taxPercent - 1.0).toStringAsFixed(2)) : charge.taxPercent;
-        final cityRate = charge.taxPercent > 1.0 ? 1.0 : 0.0;
-
-        addTax(
-          TaxBreakdown(
-            code: 'STATE_TAX',
-            label: 'STATE SALES TAX (${_formatTaxPercent(stateRate)}%)',
-            taxType: 'STATE_TAX',
-            rate: stateRate,
-            taxableAmount: taxableAmount,
-            taxAmount: taxableAmount * stateRate / 100,
-          ),
-        );
-        if (cityRate > 0) {
-          addTax(
-            TaxBreakdown(
-              code: 'CITY_TAX',
-              label: 'CITY TAX (${_formatTaxPercent(cityRate)}%)',
-              taxType: 'CITY_TAX',
-              rate: cityRate,
-              taxableAmount: taxableAmount,
-              taxAmount: taxableAmount * cityRate / 100,
-            ),
-          );
-        }
+        addTax(TaxBreakdown.salesTax(charge.taxPercent, taxableAmount));
         continue;
       }
 
@@ -4039,28 +4007,7 @@ class PosInvoicePrinter {
     if (normalizedType == 'US_SALES_TAX' ||
         normalizedType == 'COMPOSITE' ||
         normalizedType == 'SALES_TAX') {
-      final stateRate = taxPercent > 1.0 ? double.parse((taxPercent - 1.0).toStringAsFixed(2)) : taxPercent;
-      final cityRate = taxPercent > 1.0 ? 1.0 : 0.0;
-
-      return [
-        TaxBreakdown(
-          code: 'STATE_TAX',
-          label: 'STATE SALES TAX (${_formatTaxPercent(stateRate)}%)',
-          taxType: 'STATE_TAX',
-          rate: stateRate,
-          taxableAmount: taxableAmount,
-          taxAmount: taxableAmount * stateRate / 100,
-        ),
-        if (cityRate > 0)
-          TaxBreakdown(
-            code: 'CITY_TAX',
-            label: 'CITY TAX (${_formatTaxPercent(cityRate)}%)',
-            taxType: 'CITY_TAX',
-            rate: cityRate,
-            taxableAmount: taxableAmount,
-            taxAmount: taxableAmount * cityRate / 100,
-          ),
-      ];
+      return [TaxBreakdown.salesTax(taxPercent, taxableAmount, amount: taxAmount)];
     }
     if (normalizedType == 'VAT') {
       return [
@@ -5189,7 +5136,7 @@ class PosInvoicePrinter {
   static Future<Uint8List> buildCreditNotePdf({
     required Map<String, dynamic> creditNote,
     required PropertyInfo? property,
-  }) async {
+  }) => CurrencyService.withReceiptCurrency((creditNote['currency_code'] ?? (creditNote['sale'] is Map ? creditNote['sale']['currency_code'] : null))?.toString(), () async {
     final fonts = await getInvoiceFonts();
     final document = pw.Document(
       theme: pw.ThemeData.withFont(
@@ -5725,7 +5672,7 @@ class PosInvoicePrinter {
     }
 
     return document.save();
-  }
+  });
 
   static pw.Widget _buildThermalCreditNoteReceipt(
       Map<String, dynamic> creditNote, PropertyInfo? property, pw.MemoryImage? logo,
@@ -5940,10 +5887,6 @@ class PosInvoicePrinter {
                   'CREDIT NOTE',
                   style: emphasisStyle.copyWith(fontSize: 11),
                 ),
-                pw.Text(
-                  isIndia ? 'GST COMPLIANT' : 'TAX COMPLIANT',
-                  style: bodyStyle.copyWith(fontSize: 7.5),
-                ),
               ],
             ),
           ),
@@ -6140,7 +6083,7 @@ class PosInvoicePrinter {
     required String pmDetails,
     required String gateway,
     String? creditNoteNo,
-  }) async {
+  }) => CurrencyService.withReceiptCurrency(order['currency_code']?.toString(), () async {
     final fonts = await getInvoiceFonts();
     final document = pw.Document(
       theme: pw.ThemeData.withFont(
@@ -6251,7 +6194,7 @@ class PosInvoicePrinter {
     );
 
     return document.save();
-  }
+  });
 
   static pw.Widget _thermalDividerWidget() {
     return pw.Container(
