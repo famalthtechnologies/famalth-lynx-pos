@@ -33,7 +33,23 @@ async function nextSubscriptionSaleNumber(db: any, outletId: string | number, to
     return prefix + String(row.n).padStart(4, '0');
 }
 
+function recurringDeliverySubscription(sub: any): boolean {
+    const type = String(sub.subscription_type || 'DAILY_QTY').trim().toUpperCase();
+    return type === 'DAILY_QTY' && String(sub.source_module || '').trim().toUpperCase() !== 'CLINIC'
+        && !(Number(sub.total_allowed_services) > 0);
+}
+
+function salesQuantity(value: unknown, itemId: number): number {
+    const quantity = Number(value ?? 0);
+    const rounded = Math.round((quantity + Number.EPSILON) * 100) / 100;
+    if (!Number.isFinite(quantity) || quantity < 0 || (quantity > 0 && rounded === 0)) {
+        throw new Error(`Item ${itemId} has an invalid daily quantity for a sale (${value}). Enter at least 0.01.`);
+    }
+    return rounded;
+}
+
 export async function createDraftForSubscription(db: any, sub: any, outletId: string | number, today: string): Promise<number | null> {
+    if (!recurringDeliverySubscription(sub)) return null;
     let transaction;
     try {
         transaction = await db.transaction();
@@ -52,9 +68,10 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
 
         if (subItems && subItems.length > 0) {
             for (const sItem of subItems) {
+                const qty = salesQuantity(sItem.daily_qty, sItem.item_id);
+                if (qty === 0) continue;
                 if (!sItem.item) throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
                 const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
-                const qty = parseFloat(sItem.daily_qty ?? 1);
                 const lineAmt = rate * qty;
                 totalQty += qty;
                 subTotal += lineAmt;
@@ -69,7 +86,8 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
         } else if (sub.item || sub.item_master) {
             const itemMaster = sub.item || sub.item_master;
             const rate = parseFloat(itemMaster.retail_sale_price ?? itemMaster.rate ?? 0);
-            const qty = parseFloat(sub.daily_allowed_qty ?? 1);
+            const qty = salesQuantity(sub.daily_allowed_qty, sub.item_id);
+            if (qty === 0) throw new Error('No positive daily delivery quantity is configured.');
             const lineAmt = rate * qty;
             totalQty = qty;
             subTotal = lineAmt;
@@ -83,7 +101,7 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
         }
 
         if (lines.length === 0) {
-            throw new Error('No items to subscribe');
+            throw new Error('No items with a positive daily delivery quantity are configured.');
         }
 
         const dailyDeliveryCharge = parseFloat(sub.delivery_charge_amount || 0.0);
@@ -151,6 +169,7 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
 }
 
 export async function createAcceptedSaleForSubscription(db: any, sub: any, outletId: string | number, today: string): Promise<number | null> {
+    if (!recurringDeliverySubscription(sub)) return null;
     let transaction;
     try {
         transaction = await db.transaction();
@@ -172,10 +191,11 @@ export async function createAcceptedSaleForSubscription(db: any, sub: any, outle
 
         if (subItems && subItems.length > 0) {
             for (const sItem of subItems) {
+                const qty = salesQuantity(sItem.daily_qty, sItem.item_id);
+                if (qty === 0) continue;
                 if (!sItem.item) throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
                 const isTaxInclusive = String(sItem.item.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || sItem.item.is_tax_inclusive === true;
                 const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
-                const qty = parseFloat(sItem.daily_qty ?? 1);
                 const amt = rate * qty;
                 totalQty += qty;
                 subTotal += amt;
@@ -251,7 +271,8 @@ export async function createAcceptedSaleForSubscription(db: any, sub: any, outle
             const itemMaster = sub.item || sub.item_master;
             const isTaxInclusive = String(itemMaster?.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || itemMaster?.is_tax_inclusive === true;
             const rate = parseFloat(itemMaster.retail_sale_price ?? itemMaster.rate ?? 0);
-            const qty = parseFloat(sub.daily_allowed_qty ?? 1);
+            const qty = salesQuantity(sub.daily_allowed_qty, sub.item_id);
+            if (qty === 0) throw new Error('No positive daily delivery quantity is configured.');
             const amt = rate * qty;
             totalQty = qty;
             subTotal = amt;
@@ -324,7 +345,7 @@ export async function createAcceptedSaleForSubscription(db: any, sub: any, outle
         }
 
         if (lines.length === 0) {
-            throw new Error('No items to subscribe');
+            throw new Error('No items with a positive daily delivery quantity are configured.');
         }
 
         const dailyDeliveryCharge = parseFloat(sub.delivery_charge_amount || 0.0);
@@ -502,6 +523,7 @@ export async function runSubscriptionDelivery(db: any): Promise<boolean> {
             log('Outlet ' + outletId + ': ' + subscriptions.length + ' active subscriptions');
             let processed = 0, skipped = 0, failed = 0;
             for (const sub of subscriptions) {
+                if (!recurringDeliverySubscription(sub)) { skipped++; continue; }
                 let alreadyDone = false;
                 try {
                     const ex: any[] = await db.query(
