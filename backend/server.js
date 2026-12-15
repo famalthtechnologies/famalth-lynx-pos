@@ -76,8 +76,6 @@ app.use(context_middleware_1.contextMiddleware);
 app.use((req, res, next) => {
     res.setHeader('X-Powered-By', 'Famalth Business Solutions - FAMALTH LYNX');
     res.setHeader('X-Platform-Vendor', 'Famalth Ecosystem');
-    const reqId = req.id || '-';
-    console.log(`[REQUEST] [${reqId}] ${req.method} ${req.originalUrl || req.url}`);
     next();
 });
 const decryptConfig_1 = __importDefault(require("./utils/decryptConfig"));

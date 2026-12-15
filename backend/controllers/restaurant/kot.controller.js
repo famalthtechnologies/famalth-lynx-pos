@@ -74,7 +74,6 @@ const listKots = async (req, res) => {
         const kots = await req.propertyDb.models.kot_headers.findAll({
             where: whereClause,
             distinct: true,
-            logging: console.log,
             include: [
                 { model: req.propertyDb.models.restaurant_tables, as: 'table', attributes: ['table_name', 'status', 'current_guest_count', 'capacity'], required: false },
                 { model: req.propertyDb.models.hr_employees, as: 'waiter', attributes: [['full_name', 'employee_name']], required: false },

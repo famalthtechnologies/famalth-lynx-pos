@@ -196,7 +196,6 @@ export const listTables = async (req: Request, res: Response) => {
     try {
         const outlet_id = (req as any).user?.outlet_id;
         const { floor_id, dining_area_id } = req.query as any;
-        console.log(`[API listTables] GET called. outlet_id: ${outlet_id}, floor_id: ${floor_id}, dining_area_id: ${dining_area_id}`);
 
         const whereClause: any = { outlet_id };
         if (floor_id && floor_id !== 'undefined' && floor_id !== 'null' && floor_id !== '') {
@@ -208,7 +207,6 @@ export const listTables = async (req: Request, res: Response) => {
 
         const tables = await (req as any).propertyDb.models.restaurant_tables.findAll({
             where: whereClause,
-            logging: console.log,
             include: [
                 { model: (req as any).propertyDb.models.floors, as: 'floor', attributes: ['name'], required: false },
                 { model: (req as any).propertyDb.models.dining_areas, as: 'dining_area', attributes: ['name'], required: false },
@@ -351,7 +349,6 @@ export const listTables = async (req: Request, res: Response) => {
             return plain;
         });
 
-        console.log(`✔ [API listTables] Returning ${tables.length} tables successfully.`);
         res.json({ success: true, data });
     } catch (err: any) {
         console.error("❌ [API listTables] Error loading tables:", err);
@@ -363,7 +360,6 @@ export const createTable = async (req: Request, res: Response) => {
     try {
         const outlet_id = (req as any).user?.outlet_id;
         const { floor_id, dining_area_id, table_type_id, table_name, capacity, x_coordinate, y_coordinate } = req.body;
-        console.log("-> [API createTable] POST called with payload:", req.body);
 
         const table = await (req as any).propertyDb.models.restaurant_tables.create({
             outlet_id,
@@ -376,7 +372,6 @@ export const createTable = async (req: Request, res: Response) => {
             x_coordinate,
             y_coordinate
         });
-        console.log("✔ [API createTable] Table created successfully in database. ID:", table.id);
         res.json({ success: true, data: table });
     } catch (err: any) {
         console.error("❌ [API createTable] Error creating table in database:", err);

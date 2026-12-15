@@ -73,8 +73,6 @@ app.use(contextMiddleware);
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Powered-By', 'Famalth Business Solutions - FAMALTH LYNX');
     res.setHeader('X-Platform-Vendor', 'Famalth Ecosystem');
-    const reqId = (req as any).id || '-';
-    console.log(`[REQUEST] [${reqId}] ${req.method} ${req.originalUrl || req.url}`);
     next();
 });
 

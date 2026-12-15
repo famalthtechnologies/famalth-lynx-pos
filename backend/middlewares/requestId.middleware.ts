@@ -12,6 +12,12 @@ export function requestIdMiddleware(req: Request, res: Response, next: NextFunct
     (req as any).id = requestId;
     res.setHeader('X-Request-ID', requestId);
 
+    res.once('finish', () => {
+        if (res.statusCode < 500) return;
+        const requestPath = (req.originalUrl || req.url).split('?')[0];
+        console.error(`[REQUEST] [${requestId}] ${req.method} ${requestPath} returned ${res.statusCode}`);
+    });
+
     next();
 }
 

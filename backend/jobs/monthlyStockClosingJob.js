@@ -139,10 +139,7 @@ async function runMonthlyStockClosingAllOutlets(propertyDb) {
     const outlets = await activeDb.query(`SELECT id FROM outlets WHERE is_active = TRUE ORDER BY id ASC;`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
     for (const o of outlets) {
         try {
-            const closed = await closeCompletedMonthsForOutlet(activeDb, Number(o.id));
-            if (closed > 0) {
-                console.log(`📦 [MONTHLY STOCK CLOSING] Closed ${closed} completed month(s) for outlet_id=${o.id}`);
-            }
+            await closeCompletedMonthsForOutlet(activeDb, Number(o.id));
         }
         catch (err) {
             console.warn(`⚠️ [MONTHLY STOCK CLOSING] Failed for outlet_id=${o.id}: ${err.message}`);

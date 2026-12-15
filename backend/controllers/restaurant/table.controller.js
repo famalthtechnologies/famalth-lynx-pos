@@ -205,7 +205,6 @@ const listTables = async (req, res) => {
     try {
         const outlet_id = req.user?.outlet_id;
         const { floor_id, dining_area_id } = req.query;
-        console.log(`[API listTables] GET called. outlet_id: ${outlet_id}, floor_id: ${floor_id}, dining_area_id: ${dining_area_id}`);
         const whereClause = { outlet_id };
         if (floor_id && floor_id !== 'undefined' && floor_id !== 'null' && floor_id !== '') {
             whereClause.floor_id = floor_id;
@@ -215,7 +214,6 @@ const listTables = async (req, res) => {
         }
         const tables = await req.propertyDb.models.restaurant_tables.findAll({
             where: whereClause,
-            logging: console.log,
             include: [
                 { model: req.propertyDb.models.floors, as: 'floor', attributes: ['name'], required: false },
                 { model: req.propertyDb.models.dining_areas, as: 'dining_area', attributes: ['name'], required: false },
@@ -342,7 +340,6 @@ const listTables = async (req, res) => {
             }
             return plain;
         });
-        console.log(`✔ [API listTables] Returning ${tables.length} tables successfully.`);
         res.json({ success: true, data });
     }
     catch (err) {
@@ -355,7 +352,6 @@ const createTable = async (req, res) => {
     try {
         const outlet_id = req.user?.outlet_id;
         const { floor_id, dining_area_id, table_type_id, table_name, capacity, x_coordinate, y_coordinate } = req.body;
-        console.log("-> [API createTable] POST called with payload:", req.body);
         const table = await req.propertyDb.models.restaurant_tables.create({
             outlet_id,
             floor_id,
@@ -367,7 +363,6 @@ const createTable = async (req, res) => {
             x_coordinate,
             y_coordinate
         });
-        console.log("✔ [API createTable] Table created successfully in database. ID:", table.id);
         res.json({ success: true, data: table });
     }
     catch (err) {

@@ -1065,7 +1065,6 @@ async function allocateMilkSubscriptionCoverage({ req, header, items, transactio
             const isTaxInclusiveItem = checkIsTaxInclusive(sourceRow, subscription?.item);
             const taxAmount = isTaxInclusiveItem ? 0 : (preTaxAmount * taxPercent / 100.0);
             const coveredAmount = preTaxAmount + taxAmount;
-            console.log(`[SUBSCRIPTION COVERAGE] item_id=${itemId} rate=${agreedRate} qty=${coveredQty} taxPercent=${taxPercent} is_tax_inclusive=${sourceRow.is_tax_inclusive} isTaxInclusive=${sourceRow.isTaxInclusive} tax_type=${sourceRow.tax_type} isTaxInclusiveItem=${isTaxInclusiveItem} coveredAmount=${coveredAmount}`);
             remainingQty -= coveredQty;
             sourceCoveredQty += coveredQty;
             sourceCoveredAmount += coveredAmount;
@@ -2738,7 +2737,6 @@ async function createSaleVersion({
 
     const { calculateCommissionFields } = require('../../utils/commissionHelper');
     const baseAmount = toAmount(header.taxable_amount ?? header.sub_total ?? netAmount);
-    let _t = Date.now();
     const commFields = await calculateCommissionFields(
         req.propertyDb,
         header.sale_source || 'Store',
@@ -2748,8 +2746,6 @@ async function createSaleVersion({
         transaction,
         { itemMasterMap }
     );
-    console.log(`[PERF-CSV] calculateCommissionFields: ${Date.now()-_t}ms`);
-    _t = Date.now();
 
     const headerCharges = Array.isArray(header.charges) ? header.charges : [];
     const headerChargeTotal = toAmount(header.charge_total);
@@ -3326,26 +3322,19 @@ async function createSaleVersion({
     };
 
 
-    let _t2 = Date.now();
     const sale = await req.propertyDb.models.sales_headers.create(saleCreateData, {
         transaction,
         returning: ['id', 'sale_no', 'status', 'outlet_id', 'net_amount', 'change_amount', 'balance_due', 'local_tax_snapshot', 'currency_code']
     });
-    console.log(`[PERF-CSV] sales_headers.create: ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     for (const itemRow of salesItemRows) itemRow.sale_id = sale.id;
     if (salesItemRows.length > 0) await req.propertyDb.models.sales_items.bulkCreate(salesItemRows, { transaction });
-    console.log(`[PERF-CSV] sales_items.bulkCreate(${salesItemRows.length}): ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     if (status === 'COMPLETED' && affectStock && stockLedgerLines.length > 0) {
         const { batchInsertLedger } = require('../../services/stockLedger.service');
         await batchInsertLedger({ db: req.propertyDb, outlet_id, lines: stockLedgerLines, ref_no: header.sale_no, txn_type: stockTxnType, txn_date: header.sale_date, systemSettings: cachedSettings, transaction });
     }
-    console.log(`[PERF-CSV] batchInsertLedger: ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     if (createPayment) {
         const ledgerDiscountAmount = toAmount(header.ledger_discount_amount ?? header.total_discount ?? 0);
         const allLedgerEntries = [
@@ -3459,7 +3448,6 @@ async function createSaleVersion({
             }
         }
     }
-    console.log(`[PERF-CSV] batchCreateLedgerEntries: ${Date.now() - _t2}ms`);
 
     if (status === 'COMPLETED' && advanceApplied > 0.009 && req.propertyDb.models.customer_advances) {
         try {
@@ -3745,7 +3733,6 @@ exports.getNextSaleNo = async (req, res) => {
 };
 
 exports.createSale = async (req, res) => {
-    const tStart = Date.now();
     const t = await req.propertyDb.transaction();
     let luckyDrawVouchers = [];
     const createdSales = [];
@@ -3848,14 +3835,12 @@ exports.createSale = async (req, res) => {
         }
 
         if (status === 'COMPLETED') {
-            let t1 = Date.now();
             await ensureCustomerSchemeEnrollments({
                 req,
                 transaction: t,
                 header: headerForCreate,
                 selectedSchemes
             });
-            console.log(`[PERF] ensureCustomerSchemeEnrollments: ${Date.now()-t1}ms`);
         }
 
         let saleItems = saleItemsRaw;
@@ -3868,7 +3853,6 @@ exports.createSale = async (req, res) => {
         const hasPreSplitItems = itemsPreSplit || (Array.isArray(saleItemsRaw) && saleItemsRaw.some((row: any) => row.is_advance_free === true || row._subscription_free === true));
         if (status === 'COMPLETED') {
             if (hasPreSplitItems) {
-                let t2 = Date.now();
                 subscriptionAllocation = await collectPreSplitSubscriptionAllocation({
                     req,
                     header: headerForCreate,
@@ -3876,28 +3860,21 @@ exports.createSale = async (req, res) => {
                     transaction: t
                 });
                 saleItems = subscriptionAllocation.items;
-                console.log(`[PERF] collectPreSplitSubscriptionAllocation: ${Date.now()-t2}ms`);
             } else {
-                let t3 = Date.now();
                 subscriptionAllocation = await allocateMilkSubscriptionCoverage({
                     req,
                     header: headerForCreate,
                     items: saleItemsRaw,
                     transaction: t
                 });
-                console.log(`[PERF] allocateMilkSubscriptionCoverage: ${Date.now()-t3}ms`);
-                let t4 = Date.now();
                 saleItems = await applyItemCycleSchemesToSale({
                     req,
                     header: headerForCreate,
                     items: subscriptionAllocation.items,
                     transaction: t
                 });
-                console.log(`[PERF] applyItemCycleSchemesToSale: ${Date.now()-t4}ms`);
-                let t5 = Date.now();
                 saleItems = await allocateItemAdvanceConsumption({ req, header: headerForCreate, items: saleItems, transaction: t })
                     .then((result) => result.items);
-                console.log(`[PERF] allocateItemAdvanceConsumption: ${Date.now()-t5}ms`);
             }
         }
 
@@ -4075,7 +4052,6 @@ exports.createSale = async (req, res) => {
         }
 
         if (splitItems.paid.length > 0) {
-            let t6 = Date.now();
             primarySale = await createSaleVersion({
                 req,
                 transaction: t,
@@ -4088,7 +4064,6 @@ exports.createSale = async (req, res) => {
                 affectStock,
                 itemMasterMap: itemMetaMap
             });
-            console.log(`[PERF] createSaleVersion(paid): ${Date.now()-t6}ms`);
             createdSales.push(primarySale);
 
         }
@@ -4172,7 +4147,6 @@ exports.createSale = async (req, res) => {
                 header,
                 allocation: subscriptionAllocation
             });
-            let t7 = Date.now();
             await markSingleUseSchemesAsConsumed({
                 req,
                 header,
@@ -4180,9 +4154,7 @@ exports.createSale = async (req, res) => {
                 appliedSchemeIds: collectAppliedSchemeIds(header, saleItems),
                 transaction: t
             });
-            console.log(`[PERF] markSingleUseSchemesAsConsumed: ${Date.now()-t7}ms`);
 
-            let t8 = Date.now();
             const loyaltyResult = await applyLoyaltyOnCompletedSale({
                 db: req.propertyDb,
                 outlet_id: req.user.outlet_id,
@@ -4191,7 +4163,6 @@ exports.createSale = async (req, res) => {
                 header,
                 transaction: t
             });
-            console.log(`[PERF] applyLoyaltyOnCompletedSale: ${Date.now()-t8}ms`);
             // ⚡ Static Model.update — no RETURNING *
             await req.propertyDb.models.sales_headers.update({
                 loyalty_points_earned: loyaltyResult.earned_points,
@@ -4224,7 +4195,6 @@ exports.createSale = async (req, res) => {
 
 
         // --- LUCKY DRAW INTERCEPTION HOOK ---
-        let _tLD = Date.now();
         if (status === 'COMPLETED' && referenceSale.customer_phone) {
             try {
                 const activeCampaign = await req.propertyDb.models.lucky_draw_campaigns.findOne({
@@ -4349,7 +4319,6 @@ exports.createSale = async (req, res) => {
                 console.error('[LUCKY DRAW CHECKOUT HOOK FAIL]', ldErr.message);
             }
         }
-        console.log(`[PERF] luckyDraw: ${Date.now()-_tLD}ms`);
 
         const outlet_id = req.user?.outlet_id || req.body.header?.outlet_id || req.body.outlet_id || 1;
         const tableId = req.body.table_id || req.body.header?.table_id || req.body.tableId || req.body.header?.tableId;
@@ -4416,9 +4385,7 @@ exports.createSale = async (req, res) => {
             }
         }
 
-        let t10 = Date.now();
         await t.commit();
-        console.log(`[PERF] t.commit: ${Date.now()-t10}ms`);
 
         // Trigger WhatsApp Checkout Billing alert asynchronously
         if (status === 'COMPLETED' && referenceSale.customer_phone) {
@@ -4434,7 +4401,6 @@ exports.createSale = async (req, res) => {
             }
         }
 
-        console.log(`[PERF] Backend createSale completed in ${Date.now() - tStart}ms`);
 
         res.json({
             success: true,
@@ -6602,7 +6568,6 @@ exports.listSubscriptions = async (req, res) => {
             bypassOutletFilter: true
         });
 
-        console.log("[DEBUG listSubscriptions] Found subscriptions count:", subscriptions.length);
 
         const data = [];
         for (const subscription of subscriptions) {
@@ -8013,8 +7978,6 @@ exports.deleteSubscription = async (req, res) => {
     const t = await req.propertyDb.transaction();
     try {
         const subscriptionId = Number(req.params.id);
-        console.log("[DEBUG deleteSubscription] Called with ID:", subscriptionId);
-        console.log("[DEBUG deleteSubscription] User resolved:", req.user);
 
         if (!Number.isFinite(subscriptionId) || subscriptionId <= 0) {
             await t.rollback();
@@ -8029,7 +7992,6 @@ exports.deleteSubscription = async (req, res) => {
             transaction: t
         });
 
-        console.log("[DEBUG deleteSubscription] Found subscription database record:", subscription ? subscription.toJSON() : null);
 
         if (!subscription) {
             await t.rollback();

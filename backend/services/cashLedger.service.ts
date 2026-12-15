@@ -381,7 +381,6 @@ export async function batchCreateLedgerEntries({ db, outlet_id, entries, transac
     const firstDate = entries[0].txn_date ?? new Date();
     const firstNormalizedDate = dateKey(firstDate);
 
-    let _tL = Date.now();
     const lastEntry = await db.models.cash_ledger.findOne({
         where: {
             outlet_id,
@@ -393,8 +392,6 @@ export async function batchCreateLedgerEntries({ db, outlet_id, entries, transac
         attributes: ['balance', 'txn_date'],
         transaction
     });
-    console.log(`[PERF-CL] cash_ledger.findOne: ${Date.now() - _tL}ms`);
-    _tL = Date.now();
 
     let runningBalance: number;
     if (lastEntry) {
@@ -439,7 +436,6 @@ export async function batchCreateLedgerEntries({ db, outlet_id, entries, transac
         transaction,
         returning: false
     });
-    console.log(`[PERF-CL] cash_ledger.bulkCreate(${rows.length}): ${Date.now() - _tL}ms`);
 
     return created;
 }
