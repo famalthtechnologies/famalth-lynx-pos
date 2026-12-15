@@ -126,11 +126,15 @@ app.use('/storage', express.static(path.join(rootDir, 'storage')));
 
 let schemaReady = false;
 const bundledPostgres = process.env.FAMALTH_BUNDLED_POSTGRES === 'true' && Boolean(process.env.DB_DATABASE);
+const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
+
+app.get('/readyz', (_req, res) => {
+    return res.status(schemaReady ? 200 : 503).json({ ready: schemaReady });
+});
 
 // health
 app.get('/health', async (req: Request, res: Response) => {
     try {
-        const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
         // In cloud mode, skip local file checks (license.key / sysConfig.enc not present in cloud)
         if (!isCloudMode) {
             const licensePath = path.join(rootDir, 'license.key');
@@ -195,12 +199,19 @@ app.get('/health', async (req: Request, res: Response) => {
     }
 });
 
+// Reject cloud API calls while migrations run, including services using the old Render health URL.
+app.use('/api', (_req, res, next) => {
+    if (isCloudMode && !schemaReady) {
+        return res.status(503).json({ success: false, message: 'The server is preparing the database. Please try again shortly.' });
+    }
+    next();
+});
+
 app.use(dbMiddleware);
 app.use(timezoneMiddleware);
 app.use('/api', apiLimiter);
 
 const licensePath = path.join(rootDir, 'license.key');
-const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
 let license: any = { allowed_mode: isCloudMode ? 'ONLINE' : 'OFFLINE' };
 
 if (isCloudMode) {
@@ -651,7 +662,7 @@ if (isCloudMode) {
             console.warn('⚠️ Failed to verify accounting tables:', accErr.message);
         }
 
-        await runMigrations(propertyDb);
+        await runMigrations(propertyDb, { strict: isCloudMode });
         schemaReady = true;
 
         console.log('✅ Database migrations complete');

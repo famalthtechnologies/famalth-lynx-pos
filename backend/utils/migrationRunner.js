@@ -6,9 +6,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.runMigrations = runMigrations;
 const migrations_1 = __importDefault(require("./migrations"));
 async function runMigrations(db, { strict = false } = {}) {
-    const lockId = 78451239;
-    await db.query(`SELECT pg_advisory_lock(${lockId})`).catch(() => { });
-    try {
+    // Keep the lock on one checked-out connection. Migrations still manage their own SQL transactions.
+    await db.transaction(async (lockTransaction) => {
+        await db.query('SELECT pg_advisory_xact_lock(78451239)', { transaction: lockTransaction });
         await db.query(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version INT PRIMARY KEY,
@@ -40,10 +40,7 @@ async function runMigrations(db, { strict = false } = {}) {
                 currentVersion = migration.version;
             }
         }
-    }
-    finally {
-        await db.query(`SELECT pg_advisory_unlock(${lockId})`).catch(() => { });
-    }
+    });
 }
 runMigrations.default = runMigrations;
 runMigrations.runMigrations = runMigrations;

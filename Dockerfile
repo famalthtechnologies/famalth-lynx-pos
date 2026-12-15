@@ -30,7 +30,7 @@ ENV NODE_ENV=production \
 
 # Built-in health check for zero-downtime rolling deploys on Render & DigitalOcean
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT:-3000}/api/system/server-time || exit 1
+  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT:-3000}/readyz || exit 1
 
 # Start full-stack server
 CMD ["node", "server.js"]

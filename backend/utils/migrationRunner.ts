@@ -1,9 +1,9 @@
 import migrations from './migrations';
 
 export async function runMigrations(db: any, { strict = false } = {}): Promise<void> {
-    const lockId = 78451239;
-    await db.query(`SELECT pg_advisory_lock(${lockId})`).catch(() => {});
-    try {
+    // Keep the lock on one checked-out connection. Migrations still manage their own SQL transactions.
+    await db.transaction(async lockTransaction => {
+        await db.query('SELECT pg_advisory_xact_lock(78451239)', { transaction: lockTransaction });
         await db.query(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version INT PRIMARY KEY,
@@ -42,9 +42,7 @@ export async function runMigrations(db: any, { strict = false } = {}): Promise<v
                 currentVersion = migration.version;
             }
         }
-    } finally {
-        await db.query(`SELECT pg_advisory_unlock(${lockId})`).catch(() => {});
-    }
+    });
 }
 
 (runMigrations as any).default = runMigrations;

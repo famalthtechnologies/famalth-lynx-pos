@@ -124,10 +124,13 @@ app.use('/uploads', express_1.default.static(path_1.default.join(rootDir, 'uploa
 app.use('/storage', express_1.default.static(path_1.default.join(rootDir, 'storage')));
 let schemaReady = false;
 const bundledPostgres = process.env.FAMALTH_BUNDLED_POSTGRES === 'true' && Boolean(process.env.DB_DATABASE);
+const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
+app.get('/readyz', (_req, res) => {
+    return res.status(schemaReady ? 200 : 503).json({ ready: schemaReady });
+});
 // health
 app.get('/health', async (req, res) => {
     try {
-        const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
         // In cloud mode, skip local file checks (license.key / sysConfig.enc not present in cloud)
         if (!isCloudMode) {
             const licensePath = path_1.default.join(rootDir, 'license.key');
@@ -189,11 +192,17 @@ app.get('/health', async (req, res) => {
         res.status(500).json({ success: false, action: 'ERROR', message: "Fatal health check error." });
     }
 });
+// Reject cloud API calls while migrations run, including services using the old Render health URL.
+app.use('/api', (_req, res, next) => {
+    if (isCloudMode && !schemaReady) {
+        return res.status(503).json({ success: false, message: 'The server is preparing the database. Please try again shortly.' });
+    }
+    next();
+});
 app.use(db_middleware_1.default);
 app.use(timezone_middleware_1.default);
 app.use('/api', rateLimit_middleware_1.apiLimiter);
 const licensePath = path_1.default.join(rootDir, 'license.key');
-const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
 let license = { allowed_mode: isCloudMode ? 'ONLINE' : 'OFFLINE' };
 if (isCloudMode) {
     console.log('☁️ [SYSTEM] Cloud mode detected. Bypassing local license.key and sysConfig.enc checks.');
@@ -641,7 +650,7 @@ else {
         catch (accErr) {
             console.warn('⚠️ Failed to verify accounting tables:', accErr.message);
         }
-        await (0, migrationRunner_1.default)(propertyDb);
+        await (0, migrationRunner_1.default)(propertyDb, { strict: isCloudMode });
         schemaReady = true;
         console.log('✅ Database migrations complete');
         // Note: Model sync disabled to prevent duplicate PostgreSQL constraint index generation. Database migrations manage table schema.

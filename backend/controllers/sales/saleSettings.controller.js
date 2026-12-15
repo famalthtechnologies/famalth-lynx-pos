@@ -9,8 +9,8 @@ const resolveOutletId = (req) => {
 };
 async function seedOutletDefaults(req, table, outletId, defaults) {
     await req.propertyDb.query(`
-    INSERT INTO ${table} (outlet_id, name, is_system, is_active)
-    SELECT :outletId, seed.name, seed.is_system, TRUE
+    INSERT INTO ${table} (outlet_id, name, is_system, is_active, created_at, updated_at)
+    SELECT :outletId, seed.name, seed.is_system, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
     FROM jsonb_to_recordset(CAST(:defaults AS jsonb)) AS seed(name text, is_system boolean)
     ON CONFLICT (outlet_id, name) DO NOTHING
   `, { replacements: { outletId, defaults: JSON.stringify(defaults) } });

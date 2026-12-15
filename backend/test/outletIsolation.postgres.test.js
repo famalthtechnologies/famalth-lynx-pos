@@ -65,6 +65,37 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         }
     });
 
+    await t.test('the migrated schema covers every column in the active property ORM registry', async () => {
+        const modelDb = new Sequelize('postgres://localhost/fixture', { logging: false });
+        const propertyDbPath = require.resolve('../db/propertyDb');
+        const originalPropertyDb = require.cache[propertyDbPath];
+        const originalModels = require.cache[modelPath];
+        try {
+            require.cache[propertyDbPath] = { id: propertyDbPath, loaded: true, exports: modelDb };
+            delete require.cache[modelPath];
+            require('../db/models');
+        } finally {
+            require.cache[modelPath] = originalModels;
+            if (originalPropertyDb) require.cache[propertyDbPath] = originalPropertyDb;
+            else delete require.cache[propertyDbPath];
+        }
+        try {
+            const [rows] = await db.query(`
+                SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'
+            `);
+            const columns = new Set(rows.map(row => `${row.table_name}.${row.column_name}`));
+            const models = Object.values(modelDb.models);
+            assert.ok(models.length > 100);
+            const mappedColumns = models.flatMap(model => Object.values(model.rawAttributes)
+                .filter(attribute => attribute.type.key !== 'VIRTUAL')
+                .map(attribute => `${model.getTableName()}.${attribute.field || attribute.fieldName}`));
+            assert.deepEqual(mappedColumns.filter(column => !columns.has(column)), []);
+            t.diagnostic(`Verified ${mappedColumns.length} mapped fields across ${models.length} models.`);
+        } finally {
+            await modelDb.close();
+        }
+    });
+
     const [[catalog]] = await db.query(`
         SELECT count(*)::int AS tables,
             count(*) FILTER (WHERE relrowsecurity)::int AS row_security_tables
@@ -117,6 +148,10 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         await db.query('CREATE UNIQUE INDEX legacy_payment_global_name ON payment_methods(name)');
         await db.query('ALTER TABLE sale_sources ADD CONSTRAINT legacy_source_global_name UNIQUE (name)');
         await migrations.find(entry => entry.version === 170).up(db);
+        await db.query(`
+            ALTER TABLE payment_methods ALTER COLUMN created_at DROP DEFAULT, ALTER COLUMN updated_at DROP DEFAULT;
+            ALTER TABLE sale_sources ALTER COLUMN created_at DROP DEFAULT, ALTER COLUMN updated_at DROP DEFAULT;
+        `);
         const [fresh] = await db.query(
             "INSERT INTO outlets(outlet_code,outlet_name,country) VALUES ('SETTINGS_A','Settings A','United States'),('SETTINGS_B','Settings B','United States') RETURNING id",
         );
@@ -137,11 +172,35 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             assert.equal(payment.code, 200);
             assert.deepEqual(payment.data.data.map(row => row.name).sort(), ['BANK', 'CARD', 'CASH', 'CREDIT']);
             assert.ok(payment.data.data.every(row => row.outlet_id === outlet.id));
+            assert.ok(payment.data.data.every(row => row.created_at && row.updated_at));
             const sources = await invoke(listSaleSources, settingsDb, outlet.id);
             assert.equal(sources.code, 200);
             assert.deepEqual(sources.data.data.map(row => row.name).sort(), ['App', 'Store']);
             assert.ok(sources.data.data.every(row => row.outlet_id === outlet.id));
+            assert.ok(sources.data.data.every(row => row.created_at && row.updated_at));
         }
+        const [[original]] = await db.query("SELECT created_at FROM payment_methods WHERE outlet_id = $1 AND name = 'CASH'",
+            { bind: [fresh[0].id] });
+        await db.query(`
+            ALTER TABLE payment_methods ALTER COLUMN updated_at DROP NOT NULL;
+            UPDATE payment_methods SET updated_at = NULL WHERE outlet_id = ${fresh[0].id};
+            ALTER TABLE sale_sources DROP COLUMN updated_at;
+        `);
+        await migrations.find(entry => entry.version === 172).up(db);
+        const [[fixed]] = await db.query("SELECT created_at, updated_at FROM payment_methods WHERE outlet_id = $1 AND name = 'CASH'",
+            { bind: [fresh[0].id] });
+        assert.deepEqual(fixed.created_at, original.created_at);
+        assert.deepEqual(fixed.updated_at, original.created_at);
+        const [[added]] = await db.query("SELECT updated_at FROM sale_sources WHERE outlet_id = $1 AND name = 'Store'",
+            { bind: [fresh[0].id] });
+        assert.ok(added.updated_at);
+        const [defaults] = await db.query(`
+            SELECT column_default, is_nullable FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name IN ('payment_methods', 'sale_sources')
+              AND column_name IN ('created_at', 'updated_at')
+        `);
+        assert.equal(defaults.length, 4);
+        assert.ok(defaults.every(row => row.column_default && row.is_nullable === 'NO'));
         const { getGatewaysConfig } = require('../controllers/payments/paymentGateways.controller');
         const response = await invoke(getGatewaysConfig, { models: {
             outlets: { findByPk: async () => ({ country: 'United States' }) },

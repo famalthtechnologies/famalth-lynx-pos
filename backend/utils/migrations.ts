@@ -6578,6 +6578,34 @@ COMMIT;
         );
       `);
     }
+  },
+  {
+    version: 172,
+    description: 'Repair timestamps for existing outlet sale sources and payment methods',
+    up: async (db: any) => {
+      await db.query(`
+        ALTER TABLE sale_sources
+          ADD COLUMN IF NOT EXISTS created_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP,
+          ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP,
+          ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+        ALTER TABLE payment_methods
+          ADD COLUMN IF NOT EXISTS created_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP,
+          ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP,
+          ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+
+        UPDATE sale_sources SET created_at = COALESCE(created_at, updated_at, CURRENT_TIMESTAMP),
+          updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+        WHERE created_at IS NULL OR updated_at IS NULL;
+        UPDATE payment_methods SET created_at = COALESCE(created_at, updated_at, CURRENT_TIMESTAMP),
+          updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+        WHERE created_at IS NULL OR updated_at IS NULL;
+
+        ALTER TABLE sale_sources ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
+        ALTER TABLE payment_methods ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
+      `);
+    }
   }
 ];
 
