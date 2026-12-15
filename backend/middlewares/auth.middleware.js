@@ -72,7 +72,7 @@ const authMiddleware = async (req, res, next, requireStaffSession = false) => {
                 const rawUserId = Number(req.user.id || 0);
                 const validUser = rawUserId
                     ? await req.propertyDb.models.users.findByPk(rawUserId, {
-                        attributes: ['id', 'is_active', 'outlet_id'],
+                        attributes: ['id', 'is_active', 'outlet_id', 'role'],
                         bypassOutletFilter: true
                     })
                     : null;
@@ -83,6 +83,25 @@ const authMiddleware = async (req, res, next, requireStaffSession = false) => {
                         forceLogout: true,
                         message: 'User account no longer exists or is inactive. Please login again.'
                     });
+                }
+                if (data.linked_admin_user_id || data.linked_admin_outlet_id) {
+                    const parentId = Number(data.linked_admin_outlet_id);
+                    const [parentAdmin, child] = await Promise.all([
+                        req.propertyDb.models.users.findOne({
+                            where: { id: data.linked_admin_user_id, outlet_id: parentId, role: 'ADMIN', is_active: true },
+                            attributes: ['id'],
+                            bypassOutletFilter: true
+                        }),
+                        req.propertyDb.models.outlets.findOne({
+                            where: { id: data.outlet_id, parent_outlet_id: parentId, is_active: true },
+                            attributes: ['id'],
+                            bypassOutletFilter: true
+                        })
+                    ]);
+                    if (data.role !== 'ADMIN' || validUser.role !== 'ADMIN' || !parentAdmin || !child) {
+                        return res.status(403).json({ success: false, forceLogout: true,
+                            message: 'The linked outlet administrator session is no longer authorized.' });
+                    }
                 }
             }
             catch {

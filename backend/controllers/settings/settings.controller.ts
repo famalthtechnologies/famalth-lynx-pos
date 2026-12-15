@@ -633,17 +633,23 @@ exports.getOnboardingStatus = async (req: any, res: any) => {
             db.models.outlets ? db.models.outlets.findByPk(outletId).catch(() => null) : null
         ]);
 
+        const businessType = resolveBusinessModule(
+            outletObj?.business_module || req.user?.business_module,
+            propInfo?.business_type || req.user?.outlet_type || outletObj?.outlet_type
+        );
         const hasVal = (v: any) => !!(v && v.toString().trim().length > 0);
         const propConfigured = !!(
             propInfo &&
-            hasVal(propInfo.property_name) &&
-            hasVal(propInfo.legal_name) &&
+            hasVal(propInfo.property_name || outletObj?.outlet_name) &&
+            hasVal(propInfo.legal_name || outletObj?.outlet_name) &&
+            hasVal(propInfo.business_type || outletObj?.outlet_type) &&
+            hasVal(businessType) &&
             hasVal(propInfo.address) &&
             hasVal(propInfo.city) &&
             hasVal(propInfo.pin_code) &&
             hasVal(propInfo.contact_person) &&
-            hasVal(propInfo.mobile) &&
-            hasVal(propInfo.email)
+            hasVal(propInfo.mobile || outletObj?.contact_phone) &&
+            hasVal(propInfo.email || outletObj?.contact_email)
         );
         const settingsConfigured = !!(systemSettings && (systemSettings.base_currency_symbol || systemSettings.billing_country));
         const taxGroupConfigured = (taxGroupsCount > 0);
@@ -653,11 +659,6 @@ exports.getOnboardingStatus = async (req: any, res: any) => {
         const supplierConfigured = (suppliersCount > 0);
         const restaurantConfigured = (tablesCount > 0);
         const usersConfigured = (usersCount > 1);
-
-        const businessType = resolveBusinessModule(
-            outletObj?.business_module || req.user?.business_module,
-            propInfo?.business_type || req.user?.outlet_type || outletObj?.outlet_type
-        );
 
         res.json({
             success: true,

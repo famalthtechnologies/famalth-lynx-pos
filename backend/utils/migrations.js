@@ -6509,6 +6509,62 @@ COMMIT;
           FOR EACH ROW EXECUTE FUNCTION copy_return_tax_snapshot();
       `);
         }
+    },
+    {
+        version: 170,
+        description: 'Remove legacy global uniqueness from outlet sale sources and payment methods',
+        up: async (db) => {
+            await db.query(`
+        DO $$
+        DECLARE legacy RECORD;
+        BEGIN
+          FOR legacy IN
+            SELECT ns.nspname AS schema_name, tbl.relname AS table_name, idx.relname AS index_name, con.conname
+            FROM pg_index i
+            JOIN pg_class tbl ON tbl.oid = i.indrelid
+            JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+            JOIN pg_class idx ON idx.oid = i.indexrelid
+            JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
+            LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid
+              AND con.conrelid = tbl.oid AND con.contype = 'u'
+            WHERE ns.nspname = current_schema()
+              AND tbl.relname IN ('sale_sources', 'payment_methods')
+              AND i.indisunique AND NOT i.indisprimary AND i.indnkeyatts = 1
+              AND a.attname = 'name' AND i.indpred IS NULL
+          LOOP
+            IF legacy.conname IS NOT NULL THEN
+              EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I',
+                legacy.schema_name, legacy.table_name, legacy.conname);
+            ELSE
+              EXECUTE format('DROP INDEX %I.%I', legacy.schema_name, legacy.index_name);
+            END IF;
+          END LOOP;
+        END $$;
+      `);
+        }
+    },
+    {
+        version: 171,
+        description: 'Persist one-time email challenges for linked outlet sign-in',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS outlet_switch_otps (
+          source_outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          source_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          session_hash VARCHAR(64) NOT NULL,
+          email VARCHAR(254) NOT NULL,
+          nonce UUID NOT NULL UNIQUE,
+          code_hash VARCHAR(60) NOT NULL,
+          requested_at TIMESTAMPTZ NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          attempts_left SMALLINT NOT NULL CHECK (attempts_left BETWEEN 0 AND 5),
+          delivered_at TIMESTAMPTZ,
+          used_at TIMESTAMPTZ,
+          PRIMARY KEY (source_outlet_id, source_user_id, target_outlet_id)
+        );
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

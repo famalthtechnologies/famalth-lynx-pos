@@ -22,6 +22,8 @@ function safeParseJson(data, defaultVal = {}) {
 const getGatewaysConfig = async (req, res) => {
     try {
         const outlet_id = req.user.outlet_id;
+        const outlet = await (0, outletCountry_1.registeredOutletProfile)(req.propertyDb, outlet_id);
+        const isIndia = outlet.billing_country === 'India';
         const settings = await req.propertyDb.models.system_settings.findOne({
             where: { outlet_id }
         });
@@ -40,7 +42,7 @@ const getGatewaysConfig = async (req, res) => {
         const resolvedUpiId = upi.upi_id || propInfo?.upi_id || settings?.merchant_upi_id || '';
         const resolvedPayeeName = upi.payee_name || propInfo?.upi_payee_name || propInfo?.legal_name || propInfo?.property_name || '';
         const resolvedPrintUpiQr = upi.print_upi_qr ?? propInfo?.print_upi_qr ?? true;
-        const resolvedUpiEnabled = upi.enabled !== undefined ? Boolean(upi.enabled) : Boolean(resolvedUpiId || true);
+        const resolvedUpiEnabled = isIndia && (upi.enabled !== undefined ? Boolean(upi.enabled) : Boolean(resolvedUpiId));
         // Razorpay (check custom_settings or root fallback)
         const isRazorpayRoot = settings?.payment_gateway_provider === 'RAZORPAY';
         const razorpayKeyId = razorpay.key_id || (isRazorpayRoot ? (settings?.payment_gateway_api_key || '') : '');
@@ -64,7 +66,7 @@ const getGatewaysConfig = async (req, res) => {
                 active_methods: safeParseJson(settings?.payment_modes, [
                     { id: 'CASH', name: 'Cash', enabled: true },
                     { id: 'CARD', name: 'Credit / Debit Card', enabled: true },
-                    { id: 'UPI', name: 'UPI / QR Pay', enabled: true },
+                    ...(isIndia ? [{ id: 'UPI', name: 'UPI / QR Pay', enabled: resolvedUpiEnabled }] : []),
                     { id: 'STRIPE', name: 'Stripe / Apple Pay', enabled: false },
                     { id: 'SQUARE', name: 'Square POS', enabled: false },
                     { id: 'MPESA', name: 'M-Pesa (Kenya)', enabled: mpesaEnabled },

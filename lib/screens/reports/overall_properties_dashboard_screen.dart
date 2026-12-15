@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:syncfusion_flutter_charts/charts.dart';
 import '../../core/api/api_client.dart';
-import '../../core/auth/auth_service.dart';
+import '../../widgets/outlet_switch_otp_dialog.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/navigation/home_route_helper.dart';
 
@@ -109,11 +109,15 @@ class _OverallPropertiesDashboardScreenState
     setState(() => _isSwitching = true);
     try {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Logging in directly to $outletName ($outletCode)...')),
+        SnackBar(content: Text('Checking access to $outletName ($outletCode)…')),
       );
 
-      await AuthService.switchOutlet(outletId);
+      final switched = await switchOutletWithVerification(context, outletId, outletName);
       if (!mounted) return;
+      if (!switched) {
+        setState(() => _isSwitching = false);
+        return;
+      }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

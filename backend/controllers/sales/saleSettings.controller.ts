@@ -1,13 +1,26 @@
 import { Request, Response } from 'express';
+import { outletCountryProfile } from '../../utils/outletCountry';
 
 const resolveOutletId = (req: any): number => {
-  const raw = req.outlet?.id || req.user?.outlet_id || req.query?.outlet_id || req.body?.outlet_id || 1;
+  const raw = req.user?.outlet_id || req.outlet?.id || req.query?.outlet_id || req.body?.outlet_id || 1;
   const parsed = parseInt(String(raw), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 };
 
+async function seedOutletDefaults(req: Request, table: 'sale_sources' | 'payment_methods',
+  outletId: number, defaults: { name: string; is_system: boolean }[]) {
+  await req.propertyDb.query(`
+    INSERT INTO ${table} (outlet_id, name, is_system, is_active)
+    SELECT :outletId, seed.name, seed.is_system, TRUE
+    FROM jsonb_to_recordset(CAST(:defaults AS jsonb)) AS seed(name text, is_system boolean)
+    ON CONFLICT (outlet_id, name) DO NOTHING
+  `, { replacements: { outletId, defaults: JSON.stringify(defaults) } });
+}
+
 const isIndiaOutlet = async (req: any, outletId: number): Promise<boolean> => {
   try {
+    const outlet = await req.propertyDb?.models?.outlets?.findByPk(outletId, { attributes: ['country'] });
+    if (outlet?.country) return outletCountryProfile(outlet.country).billing_country === 'India';
     const settingsModel = req.propertyDb?.models?.system_settings;
     if (!settingsModel) return false;
     const settings = await settingsModel.findOne({
@@ -41,12 +54,7 @@ export const listSaleSources = async (req: Request, res: Response): Promise<any>
         { outlet_id: outletId, name: 'Store', is_system: true, is_active: true },
         { outlet_id: outletId, name: 'App', is_system: true, is_active: true }
       ];
-      for (const item of defaults) {
-        await SaleSource.findOrCreate({
-          where: { outlet_id: outletId, name: item.name },
-          defaults: item
-        });
-      }
+      await seedOutletDefaults(req, 'sale_sources', outletId, defaults);
       sources = await SaleSource.findAll({
         where: { outlet_id: outletId },
         order: [
@@ -195,12 +203,7 @@ export const listPaymentMethods = async (req: Request, res: Response): Promise<a
         { outlet_id: outletId, name: 'CREDIT', is_system: true, is_active: true },
         ...(india ? [{ outlet_id: outletId, name: 'UPI', is_system: false, is_active: true }] : [])
       ];
-      for (const item of defaults) {
-        await PaymentMethod.findOrCreate({
-          where: { outlet_id: outletId, name: item.name },
-          defaults: item
-        });
-      }
+      await seedOutletDefaults(req, 'payment_methods', outletId, defaults);
       methods = await PaymentMethod.findAll({
         where: { outlet_id: outletId },
         order: [

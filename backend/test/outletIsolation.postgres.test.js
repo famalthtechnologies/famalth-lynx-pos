@@ -80,6 +80,96 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         "INSERT INTO outlets(outlet_code,outlet_name) VALUES ('ISO_A','Outlet A'),('ISO_B','Outlet B') RETURNING id",
     );
 
+    await t.test('linked outlet codes require delivery, expire, and can be consumed only once by the requesting session', async () => {
+        const email = require('../modules/emailService');
+        const { sendOutletSwitchOtp, verifyOutletSwitchOtp, switchIdentity } = require('../services/outletSwitchOtp.service');
+        const [[user]] = await db.query(
+            "INSERT INTO users(outlet_id,username,password_hash,full_name,role) VALUES ($1,'otp-fixture','fixture','Test Admin','ADMIN') RETURNING id",
+            { bind: [a.id] },
+        );
+        const identity = switchIdentity(a.id, user.id, b.id, 'session fixture A');
+        const address = 'child@example.com';
+        t.mock.method(email, 'sendEmail', async () => false);
+        assert.equal(await sendOutletSwitchOtp(db, identity, address), 'EMAIL_FAILED');
+        assert.equal(await verifyOutletSwitchOtp(db, identity, address, '123456'), false);
+        assert.equal(await sendOutletSwitchOtp(db, identity, address), 'COOLDOWN');
+        await db.query("UPDATE outlet_switch_otps SET requested_at = now() - interval '61 seconds'");
+        let code;
+        email.sendEmail.mock.mockImplementation(async (to, _subject, html) => {
+            assert.equal(to, address);
+            code = html.match(/<strong>(\d{6})<\/strong>/)[1];
+            return true;
+        });
+        assert.equal(await sendOutletSwitchOtp(db, identity, address), 'SENT');
+        assert.equal(await verifyOutletSwitchOtp(db, { ...identity, session: 'other-session' }, address, code), false);
+        assert.equal(await verifyOutletSwitchOtp(db, identity, 'changed@example.com', code), false);
+        assert.equal(await verifyOutletSwitchOtp(db, identity, address, code === '000000' ? '111111' : '000000'), false);
+        assert.equal(await verifyOutletSwitchOtp(db, identity, address, code), true);
+        assert.equal(await verifyOutletSwitchOtp(db, identity, address, code), false);
+        await db.query("UPDATE outlet_switch_otps SET requested_at = now() - interval '61 seconds'");
+        assert.equal(await sendOutletSwitchOtp(db, identity, address), 'SENT');
+        await db.query("UPDATE outlet_switch_otps SET expires_at = now() - interval '1 second'");
+        assert.equal(await verifyOutletSwitchOtp(db, identity, address, code), false);
+        email.sendEmail.mock.restore();
+    });
+
+    await t.test('new outlets load their own payment and sale defaults after legacy global indexes are removed', async () => {
+        await db.query('CREATE UNIQUE INDEX legacy_payment_global_name ON payment_methods(name)');
+        await db.query('ALTER TABLE sale_sources ADD CONSTRAINT legacy_source_global_name UNIQUE (name)');
+        await migrations.find(entry => entry.version === 170).up(db);
+        const [fresh] = await db.query(
+            "INSERT INTO outlets(outlet_code,outlet_name,country) VALUES ('SETTINGS_A','Settings A','United States'),('SETTINGS_B','Settings B','United States') RETURNING id",
+        );
+        const { listPaymentMethods, listSaleSources } = require('../controllers/sales/saleSettings.controller');
+        const settingsDb = {
+            ...db,
+            models: {
+                sale_sources: { findAll: ({ where }) => db.query('SELECT * FROM sale_sources WHERE outlet_id = :id', {
+                    replacements: { id: where.outlet_id }, type: QueryTypes.SELECT,
+                }) },
+                payment_methods: { findAll: ({ where }) => db.query('SELECT * FROM payment_methods WHERE outlet_id = :id', {
+                    replacements: { id: where.outlet_id }, type: QueryTypes.SELECT,
+                }) },
+            },
+        };
+        for (const outlet of [...fresh, fresh[1]]) {
+            const payment = await invoke(listPaymentMethods, settingsDb, outlet.id);
+            assert.equal(payment.code, 200);
+            assert.deepEqual(payment.data.data.map(row => row.name).sort(), ['BANK', 'CARD', 'CASH', 'CREDIT']);
+            assert.ok(payment.data.data.every(row => row.outlet_id === outlet.id));
+            const sources = await invoke(listSaleSources, settingsDb, outlet.id);
+            assert.equal(sources.code, 200);
+            assert.deepEqual(sources.data.data.map(row => row.name).sort(), ['App', 'Store']);
+            assert.ok(sources.data.data.every(row => row.outlet_id === outlet.id));
+        }
+        const { getGatewaysConfig } = require('../controllers/payments/paymentGateways.controller');
+        const response = await invoke(getGatewaysConfig, { models: {
+            outlets: { findByPk: async () => ({ country: 'United States' }) },
+            system_settings: { findOne: async () => null },
+        } }, fresh[0].id);
+        assert.equal(response.code, 200);
+        assert.equal(response.data.data.upi.enabled, false);
+        assert.ok(response.data.data.active_methods.every(method => method.id !== 'UPI'));
+    });
+
+    await t.test('a saved property with all marked fields is configured without optional state or tax details', async () => {
+        const { getOnboardingStatus } = require('../controllers/settings/settings.controller');
+        const property = {
+            address: '100 Test Street', city: 'Test City', pin_code: '12345', contact_person: 'Test Owner',
+        };
+        const outlet = {
+            outlet_name: 'Test Store', outlet_type: 'Retail Store', business_module: 'RETAIL',
+            contact_email: 'store@example.com', contact_phone: '5550100',
+        };
+        const fixture = { models: {
+            property_info: { findOne: async () => property },
+            outlets: { findByPk: async () => outlet },
+        } };
+        assert.equal((await invoke(getOnboardingStatus, fixture, a.id)).data.data.property_configured, true);
+        property.contact_person = ' ';
+        assert.equal((await invoke(getOnboardingStatus, fixture, a.id)).data.data.property_configured, false);
+    });
+
     await t.test('outlet tax settings, sale snapshots and credit note reporting are scoped', async () => {
         const { getLocalTaxReport, saveLocalTaxSettings } = require('../controllers/settings/localTax.controller');
         const { localTaxSnapshot } = require('../services/localTax.service');

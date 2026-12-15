@@ -26,7 +26,7 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
   bool _enablePaymentGateway = false;
 
   // 2. India (UPI, Razorpay, PineLabs / Ezetap POS)
-  bool _upiEnabled = true;
+  bool _upiEnabled = false;
   final _upiIdCtrl = TextEditingController();
   final _upiPayeeNameCtrl = TextEditingController();
   bool _printUpiQr = true;
@@ -262,7 +262,7 @@ class _PaymentGatewaysScreenState extends State<PaymentGatewaysScreen> with Sing
 
           // UPI
           final upi = d['upi'] ?? {};
-          _upiEnabled = upi['enabled'] ?? true;
+          _upiEnabled = upi['enabled'] == true;
           _upiIdCtrl.text = upi['upi_id'] ?? '';
           _upiPayeeNameCtrl.text = upi['payee_name'] ?? '';
           _printUpiQr = upi['print_upi_qr'] ?? true;

@@ -54,7 +54,7 @@ class OutletOnboardingController extends ChangeNotifier {
       OnboardingStepStatus(
         key: 'PROPERTY',
         title: 'Property & Branding Setup',
-        subtitle: 'Configure store name, address, phone number, GSTIN, and receipt logo',
+        subtitle: 'Complete the required store, business, address, and contact fields',
         icon: Icons.storefront_rounded,
         isConfigured: propertyConfigured,
         allowedModules: const ['RETAIL', 'RESTAURANT', 'HOTEL', 'INVENTORY', 'CLINIC', 'HRMS', 'ACCOUNTING', 'ALL'],
@@ -320,9 +320,10 @@ class OutletOnboardingController extends ChangeNotifier {
         bool hasVal(dynamic v) => v != null && v.toString().trim().isNotEmpty;
         propertyConfigured = hasVal(data['property_name'] ?? data['propertyName']) &&
             hasVal(data['legal_name'] ?? data['legalName']) &&
+            hasVal(data['business_type'] ?? data['outlet_type']) &&
+            hasVal(data['outlet_module'] ?? data['business_module'] ?? userModule) &&
             hasVal(data['address']) &&
             hasVal(data['city']) &&
-            hasVal(data['state']) &&
             hasVal(data['pin_code'] ?? data['pinCode']) &&
             hasVal(data['contact_person'] ?? data['contactPerson']) &&
             hasVal(data['mobile'] ?? data['phone']) &&

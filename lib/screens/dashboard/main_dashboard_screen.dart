@@ -34,7 +34,7 @@ import '../../core/config/date_time_service.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../core/auth/token_storage.dart';
-import '../../core/auth/auth_service.dart';
+import '../../widgets/outlet_switch_otp_dialog.dart';
 import '../../core/navigation/home_route_helper.dart';
 import '../../core/config/app_config.dart';
 import '../../core/navigation/ai_navigation_registry.dart';
@@ -2356,7 +2356,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
           ],
         ),
         content: Text(
-          'Login directly to $outletName ($outletCode) without entering user ID and password?',
+          'Request access to $outletName ($outletCode). Child outlets require an email verification code.',
           style: const TextStyle(fontSize: 14),
         ),
         actions: [
@@ -2379,13 +2379,14 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     try {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Logging in directly to $outletName ($outletCode)...')),
+          SnackBar(content: Text('Checking access to $outletName ($outletCode)…')),
         );
       }
 
-      await AuthService.switchOutlet(targetId);
-
       if (!mounted) return;
+      final switched = await switchOutletWithVerification(context, targetId, outletName.toString());
+
+      if (!mounted || !switched) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
