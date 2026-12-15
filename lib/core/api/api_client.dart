@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -109,6 +110,21 @@ class ApiClient {
     return _handleResponse(response, path: path, silent: silent);
   }
 
+  static Future<Uint8List> getPdf(String path) async {
+    final response = await http.get(
+      _uri(path),
+      headers: await _headers(path, null),
+    ).timeout(_resolveTimeout(path, null));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _handleResponse(response, path: path);
+      throw Exception('Could not load invoice PDF.');
+    }
+    if (!(response.headers['content-type'] ?? '').startsWith('application/pdf')) {
+      throw Exception('The server did not return an invoice PDF.');
+    }
+    return response.bodyBytes;
+  }
+
   // ---------------- POST ----------------
   static Future<dynamic> post(
     String path,
@@ -123,6 +139,38 @@ class ApiClient {
       body: jsonEncode(body),
     ).timeout(_resolveTimeout(path, timeout));
     return _handleResponse(response, path: path, silent: silent);
+  }
+
+  static Future<dynamic> postZip(
+    String path,
+    Stream<List<int>> bytes,
+    int length, {
+    required Duration timeout,
+    String contentType = 'application/zip',
+  }) async {
+    final client = http.Client();
+    try {
+      final request = http.StreamedRequest('POST', _uri(path))
+        ..headers.addAll(await _headers(path))
+        ..headers['Content-Type'] = contentType
+        ..contentLength = length;
+      final response = await Future.wait([
+        client.send(request).then(http.Response.fromStream),
+        request.sink.addStream(bytes).then((_) => request.sink.close()),
+      ], eagerError: true).timeout(timeout);
+      final uploadResponse = response.first as http.Response;
+      if (uploadResponse.statusCode == 500 &&
+          uploadResponse.body.contains('Cannot destructure property') &&
+          uploadResponse.body.contains('base64') &&
+          uploadResponse.body.contains('req.body')) {
+        throw Exception(
+          'The destination server uses an older restore API. Update the server to a release that supports streamed ZIP restores, then retry.',
+        );
+      }
+      return _handleResponse(uploadResponse, path: path);
+    } finally {
+      client.close();
+    }
   }
 
   // ---------------- PUT ----------------
@@ -463,7 +511,7 @@ class ApiClient {
     }
     final data = jsonDecode(response.body);
     if (response.statusCode >= 400 || (data is Map && data['success'] == false)) {
-      if (response.statusCode == 503 || (data is Map && data['maintenance'] == true)) {
+      if (data is Map && data['maintenance'] == true) {
         // Admin console is strictly exempt from client terminal lockout
         if (isAdminConsole) {
           return {

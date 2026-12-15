@@ -62,6 +62,7 @@ backend/client.json
 # Database Backups & Operational Logs (CRITICAL: Local automated backups must never enter version control)
 backend/backups/
 backups/
+backup-keys/
 *.backup
 *.dump
 *.sql

@@ -1,12 +1,14 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:open_file/open_file.dart';
-import 'package:pdf/pdf.dart';
+import 'package:printing/printing.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../controllers/inventory/item_controller.dart';
+import '../../core/currency/currency_service.dart';
+import '../../core/printing/item_barcode_labels.dart';
 import '../../core/printing/pos_invoice_printer.dart';
+import '../../core/utils/file_download_helper.dart';
 import '../../models/inventory/item_model.dart';
 
 class ItemBarcodeManagerScreen extends StatefulWidget {
@@ -43,7 +45,9 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
 
   bool _selectAllVisible = false;
   bool _regenerateExisting = false;
-  String _sizeKey = '50x30';
+  ItemLabelSize _labelSize = ItemLabelSize.standard;
+  ItemLabelPaper _paper = ItemLabelPaper.a4;
+  bool _printPrice = false;
   bool _busy = false;
 
   // Checkbox toggles (default enabled for complete metadata sticker)
@@ -52,12 +56,6 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
   bool _printMfgDate = true;
   bool _printExpiryDate = true;
   bool _printCountry = true;
-
-  static const Map<String, _LabelSize> _labelSizes = {
-    '38x25': _LabelSize('Small Label', 38, 25, 9),
-    '50x30': _LabelSize('Medium Label (Standard)', 50, 30, 10),
-    '70x40': _LabelSize('Large Label (Enterprise)', 70, 40, 12),
-  };
 
   @override
   void initState() {
@@ -105,6 +103,24 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
     return value == null || value < 1 ? 1 : value;
   }
 
+  String _priceWithSellingUnit(Item item, String amount) {
+    final unit = item.unit.trim();
+    return unit.isEmpty ? '$amount (unit not set)' : '$amount / $unit';
+  }
+
+  String? _packContents(Item item, Map<String, Item> itemsByCode) {
+    final looseCode = item.looseItemCode.trim().toUpperCase();
+    if (!item.packQty.isFinite || item.packQty <= 0 || looseCode.isEmpty) {
+      return null;
+    }
+    final looseUnit = itemsByCode[looseCode]?.unit.trim();
+    if (looseUnit == null || looseUnit.isEmpty) return null;
+    final qty = item.packQty.truncateToDouble() == item.packQty
+        ? item.packQty.toStringAsFixed(0)
+        : item.packQty.toString();
+    return 'Pack: $qty $looseUnit';
+  }
+
   Future<void> _generateBarcodeLabels() async {
     final selectedItems =
         widget.items.where((item) => _selected[item.id] == true).toList();
@@ -115,15 +131,34 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
       return;
     }
 
+    final paper = _paper;
+    final size = _labelSize;
+    final printName = _printItemName;
+    final printPrice = _printPrice;
+    final quantities = {for (final item in selectedItems) item.id: _qtyFor(item)};
+    final details = [
+      if (_printBatchNo && _batchNoCtrl.text.trim().isNotEmpty)
+        'Batch: ${_batchNoCtrl.text.trim()}',
+      if (_printMfgDate && _mfgDateCtrl.text.trim().isNotEmpty)
+        'Packed: ${_mfgDateCtrl.text.trim()}',
+      if (_printExpiryDate && _expiryDateCtrl.text.trim().isNotEmpty)
+        'Best before: ${_expiryDateCtrl.text.trim()}',
+      if (_printCountry && _countryCtrl.text.trim().isNotEmpty)
+        'Origin: ${_countryCtrl.text.trim()}',
+    ];
+
     setState(() => _busy = true);
     try {
       final updatedItems = await widget.itemController.generateBarcodes(
         itemIds: selectedItems.map((item) => item.id).toList(),
         forceRegenerate: _regenerateExisting,
       );
+      if (!mounted) return;
 
-      final updatedById = {
-        for (final item in updatedItems) item.id: item,
+      final updatedById = {for (final item in updatedItems) item.id: item};
+      final itemsByCode = {
+        for (final item in widget.items) item.itemCode.trim().toUpperCase(): item,
+        for (final item in updatedItems) item.itemCode.trim().toUpperCase(): item,
       };
       final printableItems = selectedItems
           .map((item) => updatedById[item.id] ?? item)
@@ -136,42 +171,57 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
             .toList(growable: false),
       );
 
-      final pdf = await PosInvoicePrinter.createDocument();
-      final size = _labelSizes[_sizeKey]!;
-      final labels = <pw.Widget>[];
-
-      for (final item in printableItems) {
-        for (int i = 0; i < _qtyFor(item); i++) {
-          labels.add(_buildPdfLabel(item, size));
-        }
+      if (printableItems.isEmpty) {
+        throw StateError('No barcodes are available for the selected items.');
       }
 
-      pdf.addPage(
-        pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(10),
-          build: (_) => [
-            pw.Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: labels,
+      final pdf = await PosInvoicePrinter.createDocument();
+      addItemBarcodeLabelPages(
+        pdf,
+        paper: paper,
+        size: size,
+        labels: [
+          for (final item in printableItems)
+            ItemBarcodeLabel(
+              barcode: item.barcode.trim(),
+              quantity: quantities[item.id]!,
+              name: printName && item.itemName.trim().isNotEmpty
+                  ? item.itemName.trim()
+                  : null,
+              price: printPrice
+                  ? _priceWithSellingUnit(
+                      item, PosInvoicePrinter.formatMoney(item.retailSalePrice))
+                  : null,
+              packContents: _packContents(item, itemsByCode),
+              details: details,
             ),
-          ],
-        ),
+        ],
       );
+      final bytes = await pdf.save();
+      if (!mounted) return;
 
-      final directory =
-          Directory('${Platform.environment['USERPROFILE']}\\Downloads');
+      if (paper != ItemLabelPaper.a4) {
+        await Printing.layoutPdf(
+          name: 'Item barcode labels',
+          format: paper.pageFormat(size),
+          dynamicLayout: false,
+          usePrinterSettings: true,
+          forceCustomPrintPaper: true,
+          onLayout: (_) async => bytes,
+        );
+        return;
+      }
+
       final fileName =
           'item_barcode_labels_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      final file = File('${directory.path}\\$fileName');
-      await file.writeAsBytes(await pdf.save(), flush: true);
-      await OpenFile.open(file.path);
+      final path = await saveOrDownloadBinaryFile(filename: fileName, bytes: bytes);
+      if (path == null) throw StateError('Could not save the barcode label PDF.');
+      if (!kIsWeb) await OpenFile.open(path);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Barcode label PDF saved successfully: ${file.path}'),
+          content: Text('Barcode label PDF saved: $path'),
           backgroundColor: const Color(0xFF008060),
         ),
       );
@@ -187,111 +237,14 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
     }
   }
 
-  /// Builds PDF label sticker matching Image 1 format
-  pw.Widget _buildPdfLabel(Item item, _LabelSize size) {
-    final labelW = size.widthMm * PdfPageFormat.mm;
-    final labelH = size.heightMm * PdfPageFormat.mm;
-
-    final metaRows = <pw.Widget>[];
-
-    if (_printItemName && item.itemName.trim().isNotEmpty) {
-      metaRows.add(
-        pw.Padding(
-          padding: const pw.EdgeInsets.only(bottom: 2),
-          child: pw.Text(
-            item.itemName.trim().toUpperCase(),
-            style: pw.TextStyle(
-              fontSize: size.fontSize * 0.85,
-              fontWeight: pw.FontWeight.bold,
-              color: PdfColors.black,
-            ),
-            maxLines: 1,
-          ),
-        ),
-      );
-    }
-    if (_printBatchNo && _batchNoCtrl.text.trim().isNotEmpty) {
-      metaRows.add(_buildPdfMetaRow('BATCH NO.', _batchNoCtrl.text.trim(), size.fontSize));
-    }
-    if (_printMfgDate && _mfgDateCtrl.text.trim().isNotEmpty) {
-      metaRows.add(_buildPdfMetaRow('PACKED ON', _mfgDateCtrl.text.trim(), size.fontSize));
-    }
-    if (_printExpiryDate && _expiryDateCtrl.text.trim().isNotEmpty) {
-      metaRows.add(_buildPdfMetaRow('BEST BEFORE', _expiryDateCtrl.text.trim(), size.fontSize));
-    }
-    if (_printCountry && _countryCtrl.text.trim().isNotEmpty) {
-      metaRows.add(_buildPdfMetaRow('COUNTRY OF ORIGIN', _countryCtrl.text.trim(), size.fontSize));
-    }
-
-    final barcodeText = item.barcode.trim().isEmpty ? '8906123450128' : item.barcode.trim();
-
-    return pw.Container(
-      width: labelW,
-      height: labelH,
-      padding: const pw.EdgeInsets.all(5),
-      decoration: pw.BoxDecoration(
-        color: PdfColors.white,
-        border: pw.Border.all(color: PdfColors.black, width: 0.8),
-        borderRadius: pw.BorderRadius.circular(4),
-      ),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          if (metaRows.isNotEmpty) ...[
-            pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: metaRows,
-            ),
-            pw.SizedBox(height: 3),
-          ],
-          pw.Expanded(
-            child: pw.Center(
-              child: pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: barcodeText,
-                drawText: true,
-                textStyle: pw.TextStyle(
-                  fontSize: size.fontSize * 0.85,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  pw.Widget _buildPdfMetaRow(String label, String value, double baseFontSize) {
-    final style = pw.TextStyle(
-      fontSize: baseFontSize * 0.72,
-      fontWeight: pw.FontWeight.bold,
-      color: PdfColors.black,
-    );
-
-    return pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 1.5),
-      child: pw.Row(
-        children: [
-          pw.SizedBox(
-            width: 76,
-            child: pw.Text(label, style: style),
-          ),
-          pw.Text(': ', style: style),
-          pw.Expanded(
-            child: pw.Text(value.toUpperCase(), style: style, maxLines: 1),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final items = _filteredItems;
     final selectedCount =
         widget.items.where((item) => _selected[item.id] == true).length;
-    final sampleItem = items.isNotEmpty ? items.first : null;
+    final sampleItem = items
+        .where((item) => _selected[item.id] == true)
+        .firstOrNull ?? items.firstOrNull;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -341,7 +294,13 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
                           strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(Icons.print, size: 18),
-              label: Text(_busy ? 'Generating...' : 'Print Barcode PDF'),
+              label: Text(
+                _busy
+                    ? 'Generating...'
+                    : _paper == ItemLabelPaper.a4
+                        ? 'Print Barcode PDF'
+                        : 'Print Thermal Labels',
+              ),
             ),
           ),
         ],
@@ -394,9 +353,10 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
                       // Label Size Dropdown
                       Expanded(
                         flex: 2,
-                        child: DropdownButtonFormField<String>(
+                        child: DropdownButtonFormField<ItemLabelSize>(
+                          key: ValueKey(_paper),
                           isExpanded: true,
-                          value: _sizeKey,
+                          initialValue: _labelSize,
                           decoration: InputDecoration(
                             labelText: 'Label Size',
                             isDense: true,
@@ -406,32 +366,58 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
                               borderRadius: BorderRadius.circular(8),
                             ),
                           ),
-                          items: _labelSizes.entries
-                              .map(
-                                (entry) => DropdownMenuItem(
-                                  value: entry.key,
-                                  child: Text(
-                                    '${entry.value.name} (${entry.key} mm)',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
+                          items: ItemLabelSize.values
+                              .where(_paper.supports)
+                              .map((size) => DropdownMenuItem(
+                                    value: size,
+                                    child: Text(size.title, overflow: TextOverflow.ellipsis),
+                                  ))
                               .toList(),
                           onChanged: (value) {
                             if (value != null) {
-                              setState(() => _sizeKey = value);
+                              setState(() => _labelSize = value);
                             }
                           },
                         ),
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<ItemLabelPaper>(
+                    initialValue: _paper,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Printer paper',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: ItemLabelPaper.values
+                        .map((paper) => DropdownMenuItem(
+                              value: paper,
+                              child: Text(paper.title),
+                            ))
+                        .toList(),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() {
+                        _paper = value;
+                        if (!value.supports(_labelSize)) {
+                          _labelSize = ItemLabelSize.standard;
+                        }
+                      });
+                    },
+                  ),
+                  if (_paper != ItemLabelPaper.a4) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Select ${_paper.rollWidthMm?.toStringAsFixed(0) ?? _labelSize.widthMm.toStringAsFixed(0)} × ${_labelSize.heightMm.toStringAsFixed(0)} mm paper in the printer settings.',
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   const Divider(height: 1),
                   const SizedBox(height: 14),
 
                   const Text(
-                    'Label Fields & Sticker Controls (First Checkbox -> Label -> Value)',
+                    'Label fields',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
@@ -451,6 +437,12 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
                         onChanged: (val) =>
                             setState(() => _printItemName = val ?? false),
                         label: 'PRINT ITEM NAME',
+                      ),
+                      _buildOptionTile(
+                        value: _printPrice,
+                        onChanged: (val) =>
+                            setState(() => _printPrice = val ?? false),
+                        label: 'SHOW PRICE WITH CURRENCY',
                       ),
                       // 1. Batch No
                       _buildOptionTile(
@@ -739,6 +731,12 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
 
   /// Builds Live On-Screen Sticker Card matching Image 1
   Widget _buildLiveStickerCard(Item? sampleItem) {
+    final packContents = sampleItem == null
+        ? null
+        : _packContents(sampleItem, {
+            for (final item in widget.items)
+              item.itemCode.trim().toUpperCase(): item,
+          });
     final barcodeText = sampleItem != null && sampleItem.barcode.trim().isNotEmpty
         ? sampleItem.barcode.trim()
         : '8906123450128';
@@ -765,27 +763,20 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
           if (_printCountry && _countryCtrl.text.trim().isNotEmpty)
             _buildLiveMetaRow('COUNTRY OF ORIGIN', _countryCtrl.text.trim()),
           const SizedBox(height: 10),
-          // Barcode bars representation
           Center(
             child: Column(
               children: [
-                Container(
-                  height: 48,
-                  width: double.infinity,
-                  decoration: const BoxDecoration(
-                    image: DecorationImage(
-                      image: AssetImage('assets/images/barcode_pattern.png'),
-                      fit: BoxFit.cover,
-                      onError: null,
-                    ),
+                if (pw.Barcode.code128().isValid(barcodeText))
+                  Container(
+                    height: 48,
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    color: Colors.white,
+                    child: CustomPaint(painter: _BarcodePainter(barcodeText)),
                   ),
-                  child: CustomPaint(
-                    painter: _BarcodePainter(),
-                  ),
-                ),
                 const SizedBox(height: 4),
                 Text(
-                  '8   ${barcodeText.length > 6 ? barcodeText.substring(0, 6) : barcodeText}   ${barcodeText.length > 6 ? barcodeText.substring(6) : "450128"}   >',
+                  barcodeText,
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
@@ -793,6 +784,15 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
                     color: Color(0xFF1E293B),
                   ),
                 ),
+                if (_printPrice && sampleItem != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _priceWithSellingUnit(
+                      sampleItem, CurrencyService.format(sampleItem.retailSalePrice)),
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ],
+                if (packContents != null) Text(packContents),
               ],
             ),
           ),
@@ -844,40 +844,30 @@ class _ItemBarcodeManagerScreenState extends State<ItemBarcodeManagerScreen> {
   }
 }
 
-/// Custom painter to render realistic barcode bars in live preview
 class _BarcodePainter extends CustomPainter {
+  const _BarcodePainter(this.barcode);
+
+  final String barcode;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF0F172A)
-      ..strokeWidth = 2;
-
-    double x = 4;
-    int barIndex = 0;
-    while (x < size.width - 4) {
-      final width = (barIndex % 3 == 0) ? 3.5 : (barIndex % 2 == 0) ? 2.0 : 1.0;
-      final gap = (barIndex % 5 == 0) ? 4.0 : 2.5;
-
-      canvas.drawRect(Rect.fromLTWH(x, 0, width, size.height), paint);
-      x += width + gap;
-      barIndex++;
+    if (size.isEmpty) return;
+    final paint = Paint()..color = Colors.black;
+    final bars = pw.Barcode.code128().make(
+      barcode,
+      width: size.width,
+      height: size.height,
+      drawText: false,
+    );
+    for (final bar in bars.whereType<pw.BarcodeBar>().where((bar) => bar.black)) {
+      canvas.drawRect(
+        Rect.fromLTWH(bar.left, bar.top, bar.width, bar.height),
+        paint,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _LabelSize {
-  final String name;
-  final double widthMm;
-  final double heightMm;
-  final double fontSize;
-
-  const _LabelSize(
-    this.name,
-    this.widthMm,
-    this.heightMm,
-    this.fontSize,
-  );
+  bool shouldRepaint(covariant _BarcodePainter oldDelegate) =>
+      barcode != oldDelegate.barcode;
 }

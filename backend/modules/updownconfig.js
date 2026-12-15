@@ -8,7 +8,7 @@ exports.downloadSystemConfigs = downloadSystemConfigs;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const driveService_1 = require("./driveService");
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const CONFIG_ENC_PATH = path_1.default.join(rootDir, "config.enc");
 const CLIENT_JSON_PATH = path_1.default.join(rootDir, "client.json");
 /**

@@ -1,37 +1,25 @@
+"use strict";
 const fs = require('fs');
 const path = require('path');
-
 const file = path.resolve('lib/screens/hrms/hrms_masters_screen.dart');
 let code = fs.readFileSync(file, 'utf8');
-
 // 1. Add state variable _selectedOfficeFilter
 if (!code.includes('_selectedOfficeFilter')) {
-  code = code.replace(
-    'List<Map<String, dynamic>> _offices       = [];',
-    `List<Map<String, dynamic>> _offices       = [];
-  String _selectedOfficeFilter = 'all';`
-  );
+    code = code.replace('List<Map<String, dynamic>> _offices       = [];', `List<Map<String, dynamic>> _offices       = [];
+  String _selectedOfficeFilter = 'all';`);
 }
-
 // 2. In _loadAll, add ApiClient.get(ApiEndpoints.hrmsOffices)
-code = code.replace(
-  /final results = await Future\.wait\(\[\s*ApiClient\.get\(ApiEndpoints\.hrmsLeaveTypes\),\s*ApiClient\.get\(ApiEndpoints\.hrmsShifts\),\s*ApiClient\.get\(ApiEndpoints\.hrmsDesignations\),\s*ApiClient\.get\(ApiEndpoints\.hrmsSalaryComponents\),\s*ApiClient\.get\(ApiEndpoints\.hrmsPayStructures\),\s*\]\);/,
-  `final results = await Future.wait([
+code = code.replace(/final results = await Future\.wait\(\[\s*ApiClient\.get\(ApiEndpoints\.hrmsLeaveTypes\),\s*ApiClient\.get\(ApiEndpoints\.hrmsShifts\),\s*ApiClient\.get\(ApiEndpoints\.hrmsDesignations\),\s*ApiClient\.get\(ApiEndpoints\.hrmsSalaryComponents\),\s*ApiClient\.get\(ApiEndpoints\.hrmsPayStructures\),\s*\]\);/, `final results = await Future.wait([
         ApiClient.get(ApiEndpoints.hrmsLeaveTypes),
         ApiClient.get(ApiEndpoints.hrmsShifts),
         ApiClient.get(ApiEndpoints.hrmsDesignations),
         ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
         ApiClient.get(ApiEndpoints.hrmsPayStructures),
         ApiClient.get(ApiEndpoints.hrmsOffices),
-      ]);`
-);
-code = code.replace(
-  /_payStructures = _parseList\(results\[4\]\);\s*_loading = false;/,
-  `_payStructures = _parseList(results[4]);
+      ]);`);
+code = code.replace(/_payStructures = _parseList\(results\[4\]\);\s*_loading = false;/, `_payStructures = _parseList(results[4]);
         _offices       = _parseList(results[5]);
-        _loading = false;`
-);
-
+        _loading = false;`);
 // 3. Add _buildOfficeFilterBar, _officeBadge, _buildOfficeSelector before _buildOffices
 const helperWidgets = `
   // ─── OFFICE FILTER & SCOPE HELPERS ─────────────────────────
@@ -143,23 +131,15 @@ const helperWidgets = `
     );
   }
 `;
-
 if (!code.includes('_buildOfficeFilterBar()')) {
-  code = code.replace('  // ═══ OFFICES & GEOFENCING', helperWidgets + '\n  // ═══ OFFICES & GEOFENCING');
+    code = code.replace('  // ═══ OFFICES & GEOFENCING', helperWidgets + '\n  // ═══ OFFICES & GEOFENCING');
 }
-
 // 4. In build(), add _buildOfficeFilterBar() to ListView
 if (!code.includes('_buildOfficeFilterBar(),')) {
-  code = code.replace(
-    'children: [\n                      _buildOffices(),',
-    'children: [\n                      _buildOfficeFilterBar(),\n                      _buildOffices(),'
-  );
+    code = code.replace('children: [\n                      _buildOffices(),', 'children: [\n                      _buildOfficeFilterBar(),\n                      _buildOffices(),');
 }
-
 // 5. Update _buildDesignations to filter and _desigTile to show badge
-code = code.replace(
-  /_buildDesignations\(\) \{[\s\S]*?body: _designations\.isEmpty[\s\S]*?: Column\(children: _designations\.asMap\(\)\.entries/,
-  `_buildDesignations() {
+code = code.replace(/_buildDesignations\(\) \{[\s\S]*?body: _designations\.isEmpty[\s\S]*?: Column\(children: _designations\.asMap\(\)\.entries/, `_buildDesignations() {
     final filtered = _selectedOfficeFilter == 'all'
         ? _designations
         : _designations.where((d) => d['office_id'] == null || d['office_id']?.toString() == _selectedOfficeFilter).toList();
@@ -171,12 +151,8 @@ code = code.replace(
       onAdd: _addDesignation,
       body: filtered.isEmpty
           ? _emptyRow('No designations matching filter. Tap Add →')
-          : Column(children: filtered.asMap().entries`
-);
-
-code = code.replace(
-  /Expanded\(\s*child: Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*\),/,
-  `Expanded(
+          : Column(children: filtered.asMap().entries`);
+code = code.replace(/Expanded\(\s*child: Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*\),/, `Expanded(
           child: Row(
             children: [
               Flexible(
@@ -189,13 +165,9 @@ code = code.replace(
               _officeBadge(d['office_id']),
             ],
           ),
-        ),`
-);
-
+        ),`);
 // 6. Update _buildShifts and _shiftTile
-code = code.replace(
-  /_buildShifts\(\) \{[\s\S]*?body: _shifts\.isEmpty[\s\S]*?: Column\(children: _shifts\.asMap\(\)\.entries/,
-  `_buildShifts() {
+code = code.replace(/_buildShifts\(\) \{[\s\S]*?body: _shifts\.isEmpty[\s\S]*?: Column\(children: _shifts\.asMap\(\)\.entries/, `_buildShifts() {
     final filtered = _selectedOfficeFilter == 'all'
         ? _shifts
         : _shifts.where((s) => s['office_id'] == null || s['office_id']?.toString() == _selectedOfficeFilter).toList();
@@ -207,12 +179,8 @@ code = code.replace(
       onAdd: _addShift,
       body: filtered.isEmpty
           ? _emptyRow('No shifts matching filter. Tap Add →')
-          : Column(children: filtered.asMap().entries`
-);
-
-code = code.replace(
-  /Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*const SizedBox\(height: 2\),\s*Text\('\$start – \$end/,
-  `Row(
+          : Column(children: filtered.asMap().entries`);
+code = code.replace(/Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*const SizedBox\(height: 2\),\s*Text\('\$start – \$end/, `Row(
               children: [
                 Flexible(
                   child: Text(name,
@@ -225,13 +193,9 @@ code = code.replace(
               ],
             ),
             const SizedBox(height: 2),
-            Text('$start – $end`
-);
-
+            Text('$start – $end`);
 // 7. Update _buildLeaveTypes and _leaveTile
-code = code.replace(
-  /_buildLeaveTypes\(\) \{[\s\S]*?body: _leaveTypes\.isEmpty[\s\S]*?: Column\(children: _leaveTypes\.asMap\(\)\.entries/,
-  `_buildLeaveTypes() {
+code = code.replace(/_buildLeaveTypes\(\) \{[\s\S]*?body: _leaveTypes\.isEmpty[\s\S]*?: Column\(children: _leaveTypes\.asMap\(\)\.entries/, `_buildLeaveTypes() {
     final filtered = _selectedOfficeFilter == 'all'
         ? _leaveTypes
         : _leaveTypes.where((l) => l['office_id'] == null || l['office_id']?.toString() == _selectedOfficeFilter).toList();
@@ -243,12 +207,8 @@ code = code.replace(
       onAdd: _addLeaveType,
       body: filtered.isEmpty
           ? _emptyRow('No leave types matching filter. Tap Add →')
-          : Column(children: filtered.asMap().entries`
-);
-
-code = code.replace(
-  /Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*const SizedBox\(height: 2\),\s*Text\('\$quota days\/year/,
-  `Row(
+          : Column(children: filtered.asMap().entries`);
+code = code.replace(/Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*const SizedBox\(height: 2\),\s*Text\('\$quota days\/year/, `Row(
               children: [
                 Flexible(
                   child: Text(name,
@@ -261,13 +221,9 @@ code = code.replace(
               ],
             ),
             const SizedBox(height: 2),
-            Text('$quota days/year`
-);
-
+            Text('$quota days/year`);
 // 8. Update _buildSalaryComponents and _compTile
-code = code.replace(
-  /Widget _buildSalaryComponents\(\) \{[\s\S]*?body: _salaryComps\.isEmpty[\s\S]*?: Column\(children: \[/,
-  `Widget _buildSalaryComponents() {
+code = code.replace(/Widget _buildSalaryComponents\(\) \{[\s\S]*?body: _salaryComps\.isEmpty[\s\S]*?: Column\(children: \[/, `Widget _buildSalaryComponents() {
     final filtered = _selectedOfficeFilter == 'all'
         ? _salaryComps
         : _salaryComps.where((c) => c['office_id'] == null || c['office_id']?.toString() == _selectedOfficeFilter).toList();
@@ -281,12 +237,8 @@ code = code.replace(
       onAdd: _addSalaryComponent,
       body: filtered.isEmpty
           ? _emptyRow('No salary components matching filter. Tap Add →')
-          : Column(children: [`
-);
-
-code = code.replace(
-  /Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 13, color: _navy\)\),\s*if \(type != 'Fixed'/,
-  `Row(
+          : Column(children: [`);
+code = code.replace(/Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 13, color: _navy\)\),\s*if \(type != 'Fixed'/, `Row(
               children: [
                 Flexible(
                   child: Text(name,
@@ -298,13 +250,9 @@ code = code.replace(
                 _officeBadge(c['office_id']),
               ],
             ),
-            if (type != 'Fixed'`
-);
-
+            if (type != 'Fixed'`);
 // 9. Update _buildPayStructures and _psTile
-code = code.replace(
-  /Widget _buildPayStructures\(\) \{[\s\S]*?body: _payStructures\.isEmpty[\s\S]*?: Column\(children: _payStructures\.asMap\(\)\.entries/,
-  `Widget _buildPayStructures() {
+code = code.replace(/Widget _buildPayStructures\(\) \{[\s\S]*?body: _payStructures\.isEmpty[\s\S]*?: Column\(children: _payStructures\.asMap\(\)\.entries/, `Widget _buildPayStructures() {
     final filtered = _selectedOfficeFilter == 'all'
         ? _payStructures
         : _payStructures.where((p) => p['office_id'] == null || p['office_id']?.toString() == _selectedOfficeFilter).toList();
@@ -316,12 +264,8 @@ code = code.replace(
       onAdd: _addPayStructure,
       body: filtered.isEmpty
           ? _emptyRow('No pay structures matching filter. Tap Add →')
-          : Column(children: filtered.asMap().entries`
-);
-
-code = code.replace(
-  /Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*if \(desc\.isNotEmpty\)/,
-  `Row(
+          : Column(children: filtered.asMap().entries`);
+code = code.replace(/Text\(name,\s*style: const TextStyle\(\s*fontWeight: FontWeight\.w600,\s*fontSize: 14, color: _navy\)\),\s*if \(desc\.isNotEmpty\)/, `Row(
               children: [
                 Flexible(
                   child: Text(name,
@@ -333,13 +277,9 @@ code = code.replace(
                 _officeBadge(p['office_id']),
               ],
             ),
-            if (desc.isNotEmpty)`
-);
-
+            if (desc.isNotEmpty)`);
 // 10. Update _addDesignation and _editDesignation
-code = code.replace(
-  /Future<void> _addDesignation\(\) async \{[\s\S]*?if \(ok == true\) _loadAll\(\);\s*\}/,
-  `Future<void> _addDesignation() async {
+code = code.replace(/Future<void> _addDesignation\(\) async \{[\s\S]*?if \(ok == true\) _loadAll\(\);\s*\}/, `Future<void> _addDesignation() async {
     final ctrl = TextEditingController();
     String? selectedOfficeId = _selectedOfficeFilter == 'all' ? null : _selectedOfficeFilter;
     final ok = await showDialog<bool>(
@@ -381,12 +321,8 @@ code = code.replace(
       ),
     );
     if (ok == true) _loadAll();
-  }`
-);
-
-code = code.replace(
-  /Future<void> _editDesignation\(Map<String, dynamic> d\) async \{[\s\S]*?if \(ok == true\) _loadAll\(\);\s*\}/,
-  `Future<void> _editDesignation(Map<String, dynamic> d) async {
+  }`);
+code = code.replace(/Future<void> _editDesignation\(Map<String, dynamic> d\) async \{[\s\S]*?if \(ok == true\) _loadAll\(\);\s*\}/, `Future<void> _editDesignation(Map<String, dynamic> d) async {
     final ctrl = TextEditingController(text: d['name']?.toString() ?? '');
     String? selectedOfficeId = d['office_id']?.toString();
     final ok = await showDialog<bool>(
@@ -429,22 +365,14 @@ code = code.replace(
       ),
     );
     if (ok == true) _loadAll();
-  }`
-);
-
+  }`);
 // 11. Update _addShift and _editShift
-code = code.replace(
-  /Future<void> _addShift\(\) async \{[\s\S]*?final selectedOffs = <String>\['Sunday'\];/,
-  `Future<void> _addShift() async {
+code = code.replace(/Future<void> _addShift\(\) async \{[\s\S]*?final selectedOffs = <String>\['Sunday'\];/, `Future<void> _addShift() async {
     final nameCtrl  = TextEditingController();
     final graceCtrl = TextEditingController(text: '15');
     String? selectedOfficeId = _selectedOfficeFilter == 'all' ? null : _selectedOfficeFilter;
-    final selectedOffs = <String>['Sunday'];`
-);
-
-code = code.replace(
-  /TextField\(\s*controller: graceCtrl,[\s\S]*?Icons\.timer_outlined\),\s*\),/,
-  `TextField(
+    final selectedOffs = <String>['Sunday'];`);
+code = code.replace(/TextField\(\s*controller: graceCtrl,[\s\S]*?Icons\.timer_outlined\),\s*\),/, `TextField(
                 controller: graceCtrl,
                 keyboardType: TextInputType.number,
                 style: const TextStyle(fontSize: 13),
@@ -454,33 +382,21 @@ code = code.replace(
               _buildOfficeSelector(
                 selectedOfficeId: selectedOfficeId,
                 onChanged: (v) => setS(() => selectedOfficeId = v),
-              ),`
-);
-
-code = code.replace(
-  /await ApiClient\.post\(ApiEndpoints\.hrmsShifts, \{\s*'name': nameCtrl\.text\.trim\(\),[\s\S]*?'weekly_offs': selectedOffs,\s*\}\);/,
-  `await ApiClient.post(ApiEndpoints.hrmsShifts, {
+              ),`);
+code = code.replace(/await ApiClient\.post\(ApiEndpoints\.hrmsShifts, \{\s*'name': nameCtrl\.text\.trim\(\),[\s\S]*?'weekly_offs': selectedOffs,\s*\}\);/, `await ApiClient.post(ApiEndpoints.hrmsShifts, {
                 'name': nameCtrl.text.trim(),
                 'start_time': '\${startTime!.hour.toString().padLeft(2, '0')}:\${startTime!.minute.toString().padLeft(2, '0')}',
                 'end_time': '\${endTime!.hour.toString().padLeft(2, '0')}:\${endTime!.minute.toString().padLeft(2, '0')}',
                 'grace_period_mins': int.tryParse(graceCtrl.text) ?? 15,
                 'weekly_offs': selectedOffs,
                 'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-              });`
-);
-
-code = code.replace(
-  /Future<void> _editShift\(Map<String, dynamic> s\) async \{[\s\S]*?final selectedOffs = List<String>\.from\(s\['weekly_offs'\] \?\? \['Sunday'\]\);/,
-  `Future<void> _editShift(Map<String, dynamic> s) async {
+              });`);
+code = code.replace(/Future<void> _editShift\(Map<String, dynamic> s\) async \{[\s\S]*?final selectedOffs = List<String>\.from\(s\['weekly_offs'\] \?\? \['Sunday'\]\);/, `Future<void> _editShift(Map<String, dynamic> s) async {
     final nameCtrl  = TextEditingController(text: s['name']?.toString() ?? '');
     final graceCtrl = TextEditingController(text: s['grace_period_mins']?.toString() ?? '15');
     String? selectedOfficeId = s['office_id']?.toString();
-    final selectedOffs = List<String>.from(s['weekly_offs'] ?? ['Sunday']);`
-);
-
-code = code.replace(
-  /await ApiClient\.put\('\$\{ApiEndpoints\.hrmsShifts\}\/\$\{s\['id'\]\}', \{\s*'name': nameCtrl\.text\.trim\(\),[\s\S]*?'weekly_offs': selectedOffs,\s*'is_active': s\['is_active'\] != false,\s*\}\);/,
-  `await ApiClient.put('\${ApiEndpoints.hrmsShifts}/\${s['id']}', {
+    final selectedOffs = List<String>.from(s['weekly_offs'] ?? ['Sunday']);`);
+code = code.replace(/await ApiClient\.put\('\$\{ApiEndpoints\.hrmsShifts\}\/\$\{s\['id'\]\}', \{\s*'name': nameCtrl\.text\.trim\(\),[\s\S]*?'weekly_offs': selectedOffs,\s*'is_active': s\['is_active'\] != false,\s*\}\);/, `await ApiClient.put('\${ApiEndpoints.hrmsShifts}/\${s['id']}', {
                 'name': nameCtrl.text.trim(),
                 'start_time': '\${startTime!.hour.toString().padLeft(2, '0')}:\${startTime!.minute.toString().padLeft(2, '0')}',
                 'end_time': '\${endTime!.hour.toString().padLeft(2, '0')}:\${endTime!.minute.toString().padLeft(2, '0')}',
@@ -488,76 +404,48 @@ code = code.replace(
                 'weekly_offs': selectedOffs,
                 'is_active': s['is_active'] != false,
                 'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-              });`
-);
-
+              });`);
 // 12. Update _addLeaveType and _editLeaveType
-code = code.replace(
-  /Future<void> _addLeaveType\(\) async \{[\s\S]*?bool isPaid = true;/,
-  `Future<void> _addLeaveType() async {
+code = code.replace(/Future<void> _addLeaveType\(\) async \{[\s\S]*?bool isPaid = true;/, `Future<void> _addLeaveType() async {
     final nameCtrl  = TextEditingController();
     final quotaCtrl = TextEditingController(text: '14');
     String? selectedOfficeId = _selectedOfficeFilter == 'all' ? null : _selectedOfficeFilter;
-    bool isPaid = true;`
-);
-
-code = code.replace(
-  /onChanged: \(v\) => setS\(\(\) => isPaid = v\),\s*\),\s*\]\),\s*\]\),/,
-  `onChanged: (v) => setS(() => isPaid = v),
+    bool isPaid = true;`);
+code = code.replace(/onChanged: \(v\) => setS\(\(\) => isPaid = v\),\s*\),\s*\]\),\s*\]\),/, `onChanged: (v) => setS(() => isPaid = v),
               ),
             ]),
             _buildOfficeSelector(
               selectedOfficeId: selectedOfficeId,
               onChanged: (v) => setS(() => selectedOfficeId = v),
             ),
-          ]),`
-);
-
-code = code.replace(
-  /await ApiClient\.post\(ApiEndpoints\.hrmsLeaveTypes, \{\s*'name'\s*: nameCtrl\.text\.trim\(\),\s*'annual_quota': int\.tryParse\(quotaCtrl\.text\) \?\? 14,\s*'is_paid'\s*: isPaid,\s*\}\);/,
-  `await ApiClient.post(ApiEndpoints.hrmsLeaveTypes, {
+          ]),`);
+code = code.replace(/await ApiClient\.post\(ApiEndpoints\.hrmsLeaveTypes, \{\s*'name'\s*: nameCtrl\.text\.trim\(\),\s*'annual_quota': int\.tryParse\(quotaCtrl\.text\) \?\? 14,\s*'is_paid'\s*: isPaid,\s*\}\);/, `await ApiClient.post(ApiEndpoints.hrmsLeaveTypes, {
               'name': nameCtrl.text.trim(),
               'annual_quota': int.tryParse(quotaCtrl.text) ?? 14,
               'is_paid': isPaid,
               'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-            });`
-);
-
-code = code.replace(
-  /Future<void> _editLeaveType\(Map<String, dynamic> l\) async \{[\s\S]*?bool isPaid = l\['is_paid'\] != false;/,
-  `Future<void> _editLeaveType(Map<String, dynamic> l) async {
+            });`);
+code = code.replace(/Future<void> _editLeaveType\(Map<String, dynamic> l\) async \{[\s\S]*?bool isPaid = l\['is_paid'\] != false;/, `Future<void> _editLeaveType(Map<String, dynamic> l) async {
     final nameCtrl  = TextEditingController(text: l['name']?.toString() ?? '');
     final quotaCtrl = TextEditingController(text: l['annual_quota']?.toString() ?? '14');
     String? selectedOfficeId = l['office_id']?.toString();
-    bool isPaid = l['is_paid'] != false;`
-);
-
-code = code.replace(
-  /await ApiClient\.put\('\$\{ApiEndpoints\.hrmsLeaveTypes\}\/\$\{l\['id'\]\}', \{\s*'name'\s*: nameCtrl\.text\.trim\(\),\s*'annual_quota': int\.tryParse\(quotaCtrl\.text\) \?\? 14,\s*'is_paid'\s*: isPaid,\s*'is_active'\s*: l\['is_active'\] != false,\s*\}\);/,
-  `await ApiClient.put('\${ApiEndpoints.hrmsLeaveTypes}/\${l['id']}', {
+    bool isPaid = l['is_paid'] != false;`);
+code = code.replace(/await ApiClient\.put\('\$\{ApiEndpoints\.hrmsLeaveTypes\}\/\$\{l\['id'\]\}', \{\s*'name'\s*: nameCtrl\.text\.trim\(\),\s*'annual_quota': int\.tryParse\(quotaCtrl\.text\) \?\? 14,\s*'is_paid'\s*: isPaid,\s*'is_active'\s*: l\['is_active'\] != false,\s*\}\);/, `await ApiClient.put('\${ApiEndpoints.hrmsLeaveTypes}/\${l['id']}', {
               'name': nameCtrl.text.trim(),
               'annual_quota': int.tryParse(quotaCtrl.text) ?? 14,
               'is_paid': isPaid,
               'is_active': l['is_active'] != false,
               'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-            });`
-);
-
+            });`);
 // 13. Update _addSalaryComponent and _editSalaryComponent
-code = code.replace(
-  /Future<void> _addSalaryComponent\(\) async \{[\s\S]*?bool\s*isTaxable = true;/,
-  `Future<void> _addSalaryComponent() async {
+code = code.replace(/Future<void> _addSalaryComponent\(\) async \{[\s\S]*?bool\s*isTaxable = true;/, `Future<void> _addSalaryComponent() async {
     final nameCtrl    = TextEditingController();
     final formulaCtrl = TextEditingController();
     String? selectedOfficeId = _selectedOfficeFilter == 'all' ? null : _selectedOfficeFilter;
     String nature    = 'Earning';
     String type      = 'Fixed';
-    bool   isTaxable = true;`
-);
-
-code = code.replace(
-  /if \(type != 'Fixed'\) \.\.\.\[[\s\S]*?Icons\.functions\),\s*\),\s*const SizedBox\(height: 8\),\s*Row\(mainAxisAlignment: MainAxisAlignment\.spaceBetween,/,
-  `if (type != 'Fixed') ...[
+    bool   isTaxable = true;`);
+code = code.replace(/if \(type != 'Fixed'\) \.\.\.\[[\s\S]*?Icons\.functions\),\s*\),\s*const SizedBox\(height: 8\),\s*Row\(mainAxisAlignment: MainAxisAlignment\.spaceBetween,/, `if (type != 'Fixed') ...[
               TextField(
                 controller: formulaCtrl,
                 style: const TextStyle(fontSize: 13),
@@ -575,45 +463,25 @@ code = code.replace(
               onChanged: (v) => setS(() => selectedOfficeId = v),
             ),
             const SizedBox(height: 8),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,`
-);
-
-code = code.replace(
-  /await ApiClient\.post\(ApiEndpoints\.hrmsSalaryComponents, payload\);/,
-  `payload['office_id'] = selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null;
-            await ApiClient.post(ApiEndpoints.hrmsSalaryComponents, payload);`
-);
-
-code = code.replace(
-  /Future<void> _editSalaryComponent\(Map<String, dynamic> c\) async \{[\s\S]*?bool\s*isTaxable = c\['is_taxable'\] == true;/,
-  `Future<void> _editSalaryComponent(Map<String, dynamic> c) async {
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,`);
+code = code.replace(/await ApiClient\.post\(ApiEndpoints\.hrmsSalaryComponents, payload\);/, `payload['office_id'] = selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null;
+            await ApiClient.post(ApiEndpoints.hrmsSalaryComponents, payload);`);
+code = code.replace(/Future<void> _editSalaryComponent\(Map<String, dynamic> c\) async \{[\s\S]*?bool\s*isTaxable = c\['is_taxable'\] == true;/, `Future<void> _editSalaryComponent(Map<String, dynamic> c) async {
     final nameCtrl    = TextEditingController(text: c['name']?.toString() ?? '');
     final formulaCtrl = TextEditingController(text: c['formula']?.toString() ?? '');
     String? selectedOfficeId = c['office_id']?.toString();
     String nature    = c['nature']?.toString() ?? 'Earning';
     String type      = c['type']?.toString()   ?? 'Fixed';
-    bool   isTaxable = c['is_taxable'] == true;`
-);
-
-code = code.replace(
-  /await ApiClient\.put\('\$\{ApiEndpoints\.hrmsSalaryComponents\}\/\$\{c\['id'\]\}', payload\);/,
-  `payload['office_id'] = selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null;
-            await ApiClient.put('\${ApiEndpoints.hrmsSalaryComponents}/\${c['id']}', payload);`
-);
-
+    bool   isTaxable = c['is_taxable'] == true;`);
+code = code.replace(/await ApiClient\.put\('\$\{ApiEndpoints\.hrmsSalaryComponents\}\/\$\{c\['id'\]\}', payload\);/, `payload['office_id'] = selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null;
+            await ApiClient.put('\${ApiEndpoints.hrmsSalaryComponents}/\${c['id']}', payload);`);
 // 14. Update _addPayStructure and _editPayStructure
-code = code.replace(
-  /Future<void> _addPayStructure\(\) async \{[\s\S]*?final Set<int> selectedIds = \{\};/,
-  `Future<void> _addPayStructure() async {
+code = code.replace(/Future<void> _addPayStructure\(\) async \{[\s\S]*?final Set<int> selectedIds = \{\};/, `Future<void> _addPayStructure() async {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
     String? selectedOfficeId = _selectedOfficeFilter == 'all' ? null : _selectedOfficeFilter;
-    final Set<int> selectedIds = {};`
-);
-
-code = code.replace(
-  /TextField\(\s*controller: descCtrl,[\s\S]*?Icons\.notes\),\s*\),\s*if \(_salaryComps\.isNotEmpty\) \.\.\.\[/,
-  `TextField(
+    final Set<int> selectedIds = {};`);
+code = code.replace(/TextField\(\s*controller: descCtrl,[\s\S]*?Icons\.notes\),\s*\),\s*if \(_salaryComps\.isNotEmpty\) \.\.\.\[/, `TextField(
               controller: descCtrl,
               style: const TextStyle(fontSize: 13),
               decoration: _fieldDecor(
@@ -623,39 +491,25 @@ code = code.replace(
               selectedOfficeId: selectedOfficeId,
               onChanged: (v) => setS(() => selectedOfficeId = v),
             ),
-            if (_salaryComps.isNotEmpty) ...[`
-);
-
-code = code.replace(
-  /await ApiClient\.post\(ApiEndpoints\.hrmsPayStructures, \{\s*'name'\s*: nameCtrl\.text\.trim\(\),[\s\S]*?'componentIds': selectedIds\.toList\(\),\s*\}\);/,
-  `await ApiClient.post(ApiEndpoints.hrmsPayStructures, {
+            if (_salaryComps.isNotEmpty) ...[`);
+code = code.replace(/await ApiClient\.post\(ApiEndpoints\.hrmsPayStructures, \{\s*'name'\s*: nameCtrl\.text\.trim\(\),[\s\S]*?'componentIds': selectedIds\.toList\(\),\s*\}\);/, `await ApiClient.post(ApiEndpoints.hrmsPayStructures, {
               'name': nameCtrl.text.trim(),
               'description': descCtrl.text.trim(),
               'componentIds': selectedIds.toList(),
               'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-            });`
-);
-
-code = code.replace(
-  /Future<void> _editPayStructure\(Map<String, dynamic> p\) async \{[\s\S]*?final Set<int> selectedIds = rawComps/,
-  `Future<void> _editPayStructure(Map<String, dynamic> p) async {
+            });`);
+code = code.replace(/Future<void> _editPayStructure\(Map<String, dynamic> p\) async \{[\s\S]*?final Set<int> selectedIds = rawComps/, `Future<void> _editPayStructure(Map<String, dynamic> p) async {
     final nameCtrl = TextEditingController(text: p['name']?.toString() ?? '');
     final descCtrl = TextEditingController(text: p['description']?.toString() ?? '');
     String? selectedOfficeId = p['office_id']?.toString();
     final rawComps = (p['hr_salary_components'] as List? ?? p['components'] as List? ?? []);
-    final Set<int> selectedIds = rawComps`
-);
-
-code = code.replace(
-  /await ApiClient\.put\('\$\{ApiEndpoints\.hrmsPayStructures\}\/\$\{p\['id'\]\}', \{\s*'name'\s*: nameCtrl\.text\.trim\(\),[\s\S]*?'componentIds': selectedIds\.toList\(\),\s*'is_active'\s*: p\['is_active'\] != false,\s*\}\);/,
-  `await ApiClient.put('\${ApiEndpoints.hrmsPayStructures}/\${p['id']}', {
+    final Set<int> selectedIds = rawComps`);
+code = code.replace(/await ApiClient\.put\('\$\{ApiEndpoints\.hrmsPayStructures\}\/\$\{p\['id'\]\}', \{\s*'name'\s*: nameCtrl\.text\.trim\(\),[\s\S]*?'componentIds': selectedIds\.toList\(\),\s*'is_active'\s*: p\['is_active'\] != false,\s*\}\);/, `await ApiClient.put('\${ApiEndpoints.hrmsPayStructures}/\${p['id']}', {
               'name': nameCtrl.text.trim(),
               'description': descCtrl.text.trim(),
               'componentIds': selectedIds.toList(),
               'is_active': p['is_active'] != false,
               'office_id': selectedOfficeId != null ? int.tryParse(selectedOfficeId!) : null,
-            });`
-);
-
+            });`);
 fs.writeFileSync(file, code, 'utf8');
 console.log('Successfully patched hrms_masters_screen.dart!');

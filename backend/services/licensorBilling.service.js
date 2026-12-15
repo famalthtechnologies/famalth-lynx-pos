@@ -25,7 +25,7 @@ const DEFAULT_CONFIG = {
     paymentTerms: 'Payment due within 15 days of invoice date. All payments subject to standard SaaS license terms.',
 };
 function getStoragePath() {
-    const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+    const rootDir = require('../utils/runtimeDataRoot')();
     const dirPath = path_1.default.join(rootDir, 'backend', 'data');
     if (!fs_1.default.existsSync(dirPath)) {
         try {

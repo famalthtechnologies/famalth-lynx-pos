@@ -8,7 +8,7 @@ exports.getSyncState = getSyncState;
 exports.updateSyncState = updateSyncState;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('./runtimeDataRoot')();
 const SYNC_FILE = path_1.default.join(rootDir, "sync_status.json");
 const DEFAULT_STATE = {
     folder_created: false,

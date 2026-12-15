@@ -4,7 +4,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ControlPlaneController = void 0;
-const currency_1 = require("../../utils/currency");
+const billingMode_1 = require("../../services/billingMode");
+const verificationController_1 = require("../../modules/verificationController");
+const masterSync_service_1 = require("../../services/masterSync.service");
+const outletCountry_1 = require("../../utils/outletCountry");
+const crypto_1 = require("crypto");
+const tenantBillingCurrency_1 = require("../../services/tenantBillingCurrency");
 const sequelize_1 = require("sequelize");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const propertyDb_1 = __importDefault(require("../../db/propertyDb"));
@@ -15,7 +20,7 @@ const subscriptionInvoicePdf_service_1 = require("../../services/subscriptionInv
 const licensorBilling_service_1 = __importDefault(require("../../services/licensorBilling.service"));
 const controlPlaneNotification_service_1 = __importDefault(require("../../services/controlPlaneNotification.service"));
 const { invalidateLicenseCache } = require('../public/licenseManager');
-const masterSync_service_1 = require("../../services/masterSync.service");
+const masterSync_service_2 = require("../../services/masterSync.service");
 const { MasterTenant, MasterOutlet, MasterLicense, MasterReseller, MasterRelationshipManager, MasterStaffUser, SupportTicket, MasterInvoice, MasterAnnouncement, } = (0, master_1.default)(propertyDb_1.default);
 class ControlPlaneController {
     /**
@@ -24,7 +29,7 @@ class ControlPlaneController {
     static async getFleetOverview(req, res) {
         try {
             // Trigger background sync non-blocking so the telemetry API responds instantly
-            (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default).catch((syncErr) => {
+            (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default).catch((syncErr) => {
                 console.warn('[CONTROL_PLANE] Background database sync notice:', syncErr.message);
             });
             const isResellerRole = req.masterStaff?.role === 'RESELLER_ADMIN' || req.masterStaff?.role === 'RESELLER';
@@ -82,7 +87,7 @@ class ControlPlaneController {
             const currentMonth = today.getMonth();
             for (const lic of allLicenses) {
                 const subtotal = Number(lic.subscription_amount || 4999.00);
-                const taxRate = Number(lic.tax_percentage || 18.00);
+                const taxRate = Number(lic.tax_percentage ?? 0);
                 const total = subtotal + (subtotal * (taxRate / 100));
                 totalRevenue += total;
                 if (lic.payment_status === 'PENDING') {
@@ -169,7 +174,7 @@ class ControlPlaneController {
      */
     static async getAllTenants(req, res) {
         try {
-            (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default).catch(() => { });
+            (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default).catch(() => { });
             const { search, status, reseller_id, rm_id } = req.query;
             const whereClause = {};
             if (status)
@@ -215,7 +220,8 @@ class ControlPlaneController {
                 ],
                 order: [['created_at', 'DESC']],
             });
-            // Auto-generate invoice if within 10 days of renewal and enrich tenants
+            const displayCurrencies = new Map();
+            const clientBilling = await (0, billingMode_1.billingReleased)();
             const enrichedTenants = [];
             for (const t of tenants) {
                 const plain = t.toJSON();
@@ -235,13 +241,13 @@ class ControlPlaneController {
                         warningLevel = 'WARNING_AMBER';
                     }
                     // Auto-generate invoice if within 10 days of renewal
-                    if (daysLeft <= 10) {
+                    if (clientBilling && daysLeft <= 10) {
                         const vDate = new Date(activeLicense.valid_till);
                         const invoiceNumber = `INV-${plain.client_code}-${vDate.getFullYear()}${(vDate.getMonth() + 1).toString().padStart(2, '0')}`;
                         const existingInv = await MasterInvoice.findOne({ where: { invoice_number: invoiceNumber } });
                         if (!existingInv) {
                             const subtotal = Number(activeLicense.subscription_amount || 4999.00);
-                            const taxRate = Number(activeLicense.tax_percentage || 18.00);
+                            const taxRate = Number(activeLicense.tax_percentage ?? 0);
                             const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
                             const totalAmount = Number((subtotal + taxAmount).toFixed(2));
                             await MasterInvoice.create({
@@ -260,7 +266,7 @@ class ControlPlaneController {
                     }
                 }
                 const subtotal = Number(activeLicense?.subscription_amount || 4999.00);
-                const taxRate = Number(activeLicense?.tax_percentage || 18.00);
+                const taxRate = Number(activeLicense?.tax_percentage ?? 0);
                 const taxAmount = Number((subtotal * (taxRate / 100)).toFixed(2));
                 const totalAmount = Number((subtotal + taxAmount).toFixed(2));
                 const gracePeriodDays = Number(activeLicense?.grace_period_days || activeLicense?.warning_zone_days || 15);
@@ -279,15 +285,24 @@ class ControlPlaneController {
                 const maxPing = Math.max(0, ...outletPings);
                 const lastActivity = maxPing > 0 ? new Date(maxPing).toISOString() : (plain.updated_at || plain.created_at || null);
                 const meta = plain.custom_metadata || {};
-                const currency = meta.currency || (meta.country === 'USA' ? 'USD' : 'INR');
-                const taxName = meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
-                const country = meta.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'International');
+                const { source: currency, currency: displayCurrency, country } = (0, tenantBillingCurrency_1.tenantBillingCurrency)(plain);
+                const currencyKey = `${currency}:${displayCurrency}`;
+                if (!displayCurrencies.has(currencyKey))
+                    displayCurrencies.set(currencyKey, (0, tenantBillingCurrency_1.getTenantBillingAmounts)(plain));
+                const formatter = await displayCurrencies.get(currencyKey)?.catch(() => null);
+                const taxName = meta.tax_name || (0, tenantBillingCurrency_1.subscriptionTaxLabel)(country);
+                const displayBilling = formatter ? {
+                    currency: displayCurrency,
+                    subtotal: formatter.format(subtotal),
+                    total: formatter.format(totalAmount),
+                } : { currency: displayCurrency, subtotal: null, total: null };
                 const realStorageBytes = meta.storage_used_bytes || plain.storage_used_bytes || null;
                 const realBandwidthBytes = meta.bandwidth_used_bytes || plain.bandwidth_used_bytes || null;
                 enrichedTenants.push({
                     ...plain,
                     currency,
                     tax_name: taxName,
+                    displayBilling,
                     country,
                     software_start_date: softwareStartDate,
                     license_end_date: licenseEndDate,
@@ -477,7 +492,7 @@ class ControlPlaneController {
                     warning_zone_days: warning_zone_days || grace_period_days || 15,
                     grace_period_days: grace_period_days || warning_zone_days || 15,
                     subscription_amount: subscription_amount || 4999.00,
-                    tax_percentage: tax_percentage || 18.00,
+                    tax_percentage: tax_percentage ?? 0,
                     next_payment_date: autoDueDate,
                     payment_status: payment_status || 'PAID',
                     status: 'ACTIVE',
@@ -530,7 +545,7 @@ class ControlPlaneController {
             // Update latest invoice due_date and billing_period_end
             if (targetValidTill) {
                 const latestInv = await MasterInvoice.findOne({
-                    where: { tenant_id: tenantId },
+                    where: { tenant_id: tenantId, status: { [sequelize_1.Op.ne]: 'PAID' } },
                     order: [['created_at', 'DESC']],
                 });
                 if (latestInv) {
@@ -671,45 +686,133 @@ class ControlPlaneController {
     static async approvePaymentAndExtend(req, res) {
         try {
             const tenantId = String(req.params.tenantId);
-            const { amount, extend_days = 365 } = req.body;
-            const license = await MasterLicense.findOne({ where: { tenant_id: tenantId } });
-            if (!license) {
-                return res.status(404).json({ success: false, message: 'License record not found.' });
+            const days = Number(req.body.extend_days ?? 365);
+            const requestedAmount = req.body.amount == null ? null : Number(req.body.amount);
+            if (!Number.isSafeInteger(days) || days < 1 || days > 36500 ||
+                (requestedAmount !== null && (!Number.isFinite(requestedAmount) || requestedAmount < 0 || requestedAmount >= 1e10))) {
+                return res.status(400).json({ success: false, message: 'Enter valid renewal days and an amount.' });
             }
-            const curDate = license.valid_till ? new Date(license.valid_till) : new Date();
-            const baseTime = curDate.getTime() > Date.now() ? curDate.getTime() : Date.now();
-            license.valid_till = new Date(baseTime + extend_days * 86400000);
-            license.next_payment_date = license.valid_till;
-            license.payment_status = 'PAID';
-            license.last_payment_date = new Date();
-            license.status = 'ACTIVE';
-            await license.save();
-            // Mark any open invoices as PAID
-            await MasterInvoice.update({ status: 'PAID', paid_at: new Date() }, { where: { tenant_id: tenantId, status: { [sequelize_1.Op.ne]: 'PAID' } } });
-            // Invalidate license cache so client software immediately sees renewed license
+            const result = await propertyDb_1.default.transaction(async (transaction) => {
+                const tenant = await ControlPlaneController.findBillingTenant(req, tenantId, transaction);
+                if (!tenant)
+                    return null;
+                const license = await MasterLicense.findOne({ where: { tenant_id: tenantId }, transaction, lock: transaction.LOCK.UPDATE });
+                if (!license)
+                    return null;
+                const paidAt = new Date();
+                const startDate = new Date(Math.max(new Date(license.valid_till).getTime(), paidAt.getTime()));
+                const endDate = new Date(startDate.getTime() + days * 86400000);
+                const subtotal = Number((requestedAmount ?? Number(license.subscription_amount || 0)).toFixed(2));
+                const taxRate = Number(license.tax_percentage ?? 0);
+                const taxAmount = Number((subtotal * taxRate / 100).toFixed(2));
+                const invoice = await MasterInvoice.create({
+                    tenant_id: tenantId,
+                    invoice_number: `INV-${(0, crypto_1.randomUUID)().toUpperCase()}`,
+                    billing_period_start: startDate,
+                    billing_period_end: endDate,
+                    due_date: paidAt,
+                    subtotal,
+                    tax_rate: taxRate,
+                    tax_amount: taxAmount,
+                    total_amount: Number((subtotal + taxAmount).toFixed(2)),
+                    status: 'PAID',
+                    paid_at: paidAt,
+                }, { transaction });
+                await propertyDb_1.default.query("SELECT set_config('famalth.renewal_invoice_id', :invoiceId, true)", {
+                    replacements: { invoiceId: invoice.id }, transaction,
+                });
+                license.valid_till = endDate;
+                license.next_payment_date = endDate;
+                license.payment_status = 'PAID';
+                license.last_payment_date = paidAt;
+                license.status = 'ACTIVE';
+                await license.save({ transaction });
+                const billing = await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant);
+                const pdf = await ControlPlaneController.renderInvoicePdf(tenant, license, invoice, {}, undefined, billing);
+                invoice.pdf_data = pdf.toString('base64');
+                await invoice.save({ transaction });
+                return { tenant, license, invoice, pdf, subtotal, billing };
+            });
+            if (!result)
+                return res.status(404).json({ success: false, message: 'Client or license record not found.' });
+            const { tenant, license, invoice, pdf, subtotal, billing } = result;
             invalidateLicenseCache();
             (0, socketHub_service_1.broadcastQuotaUpdated)(tenantId, license);
-            // Notify client of payment receipt & license extension
-            const tenant = await MasterTenant.findByPk(tenantId).catch(() => null);
-            const currencyCode = tenant?.custom_metadata?.currency;
-            Promise.resolve(tenant).then(async (t) => {
-                if (t) {
-                    const latestInv = await MasterInvoice.findOne({
-                        where: { tenant_id: tenantId },
-                        order: [['created_at', 'DESC']],
-                    });
-                    controlPlaneNotification_service_1.default.notifyPaymentReceivedAndLicenseExtended(t, license, amount || license.subscription_amount, extend_days, license.valid_till, latestInv).catch((e) => console.error('[ASYNC NOTIFY APPROVE PAYMENT ERROR]', e.message));
-                }
-            }).catch((e) => console.error('[FIND TENANT ERROR]', e.message));
+            controlPlaneNotification_service_1.default.notifyPaymentReceivedAndLicenseExtended(tenant, license, subtotal, days, license.valid_till, invoice, pdf, billing).catch((error) => console.error('Renewal notification failed:', error.message));
+            if (tenant.reseller_id) {
+                propertyDb_1.default.query(`
+          SELECT s.email FROM master_staff_users s JOIN master_resellers r ON r.id = s.reseller_id
+          WHERE r.id = :id AND r.is_active AND r.kyc_status = 'APPROVED'
+            AND s.is_active AND s.role = 'RESELLER_ADMIN'`, { replacements: { id: tenant.reseller_id }, type: sequelize_1.QueryTypes.SELECT }).then(recipients => Promise.all(recipients.map(({ email }) => (0, emailService_1.sendEmail)(email, 'Famalth client payment recorded', '<p>A subscription payment was recorded for one of your assigned clients. Sign in to the Partner Console for details.</p>')))).catch(() => console.warn('Partner client payment email failed.'));
+            }
             return res.json({
                 success: true,
-                message: `Payment of ${(0, currency_1.currencyFromSettings)({ base_currency_code: currencyCode }).format(amount || license.subscription_amount)} approved. License auto-extended to ${new Date(license.valid_till).toLocaleDateString()}.`,
+                message: `Payment of ${billing.format(subtotal)} approved. License auto-extended to ${license.valid_till}.`,
                 data: license,
             });
         }
         catch (err) {
             console.error('approvePaymentAndExtend error:', err);
             return res.status(500).json({ success: false, message: err.message });
+        }
+    }
+    static async findBillingTenant(req, tenantId, transaction) {
+        const staff = req.masterStaff;
+        const where = staff?.role === 'SUPER_ADMIN' && !staff.reseller_id
+            ? { id: tenantId }
+            : { id: tenantId, reseller_id: staff?.reseller_id || null };
+        if (!staff || (staff.role !== 'SUPER_ADMIN' && (staff.role !== 'RESELLER_ADMIN' || !staff.reseller_id))) {
+            return Promise.resolve(null);
+        }
+        if (staff.role === 'RESELLER_ADMIN') {
+            const [active] = await propertyDb_1.default.query(`
+        SELECT s.id FROM master_staff_users s
+        JOIN master_resellers r ON r.id = s.reseller_id
+        WHERE s.id = :staffId AND s.reseller_id = :resellerId AND s.is_active
+          AND s.role = 'RESELLER_ADMIN' AND r.is_active AND r.kyc_status = 'APPROVED'`, { replacements: { staffId: staff.staff_id, resellerId: staff.reseller_id },
+                type: sequelize_1.QueryTypes.SELECT, transaction });
+            if (!active)
+                return null;
+        }
+        return MasterTenant.findOne({ where, transaction, lock: transaction?.LOCK.UPDATE });
+    }
+    static async getRenewalHistory(req, res) {
+        try {
+            const tenant = await ControlPlaneController.findBillingTenant(req, String(req.params.tenantId));
+            if (!tenant)
+                return res.status(404).json({ success: false, message: 'Client record not found.' });
+            const [renewals, invoices] = await Promise.all([
+                propertyDb_1.default.query(`
+          SELECT id, previous_expiry, renewed_until, days_added, renewed_at, invoice_id
+          FROM master_license_renewals WHERE tenant_id = :id ORDER BY renewed_at DESC, id DESC`, { replacements: { id: tenant.id }, type: sequelize_1.QueryTypes.SELECT }),
+                MasterInvoice.findAll({
+                    where: { tenant_id: tenant.id },
+                    attributes: ['id', 'invoice_number', 'billing_period_start', 'billing_period_end', 'status', 'paid_at', 'created_at'],
+                    order: [['created_at', 'DESC'], ['id', 'DESC']],
+                }),
+            ]);
+            return res.json({ success: true, data: { renewals, invoices } });
+        }
+        catch (error) {
+            console.error('getRenewalHistory error:', error);
+            return res.status(500).json({ success: false, message: 'Could not load renewal history.' });
+        }
+    }
+    static async reprintRenewalInvoice(req, res) {
+        try {
+            const tenant = await ControlPlaneController.findBillingTenant(req, String(req.params.tenantId));
+            if (!tenant)
+                return res.status(404).json({ success: false, message: 'Client record not found.' });
+            const invoice = await MasterInvoice.findOne({ where: { id: String(req.params.invoiceId), tenant_id: tenant.id } });
+            if (!invoice)
+                return res.status(404).json({ success: false, message: 'Invoice not found.' });
+            const license = await MasterLicense.findOne({ where: { tenant_id: tenant.id } });
+            const pdf = await ControlPlaneController.renderInvoicePdf(tenant, license || {}, invoice);
+            return res.set('Cache-Control', 'no-store').type('application/pdf').send(pdf);
+        }
+        catch (error) {
+            console.error('reprintRenewalInvoice error:', error);
+            return res.status(500).json({ success: false, message: 'Could not load the invoice PDF.' });
         }
     }
     /**
@@ -742,53 +845,8 @@ class ControlPlaneController {
                 return res.status(404).json({ success: false, message: 'Client record not found.' });
             }
             const activeLicense = (tenant.licenses || [])[0] || {};
-            const meta = tenant.custom_metadata || {};
-            const queryCurrency = req.query.currency ? String(req.query.currency).toUpperCase() : null;
-            const currency = queryCurrency || meta.currency || (meta.country === 'USA' ? 'USD' : 'INR');
-            const queryTaxName = req.query.tax_name ? String(req.query.tax_name) : null;
-            const taxName = queryTaxName || meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
-            const queryCountry = req.query.country ? String(req.query.country) : null;
-            const country = queryCountry || meta.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'International');
-            const subtotal = Number(invoice ? invoice.subtotal : (activeLicense.subscription_amount || 4999.00));
-            const taxRate = Number(invoice ? invoice.tax_rate : (activeLicense.tax_percentage || (currency === 'USD' ? 8.25 : 18.00)));
-            const taxAmount = Number(invoice ? invoice.tax_amount : (subtotal * (taxRate / 100)));
-            const totalAmount = Number(invoice ? invoice.total_amount : (subtotal + taxAmount));
-            const invoiceNumber = invoice ? invoice.invoice_number : `INV-${tenant.client_code}-${Date.now().toString(36).toUpperCase()}`;
-            const licensorConfig = licensorBilling_service_1.default.getConfig();
-            const pdfBuffer = await (0, subscriptionInvoicePdf_service_1.generateSubscriptionInvoicePdf)({
-                invoiceNumber,
-                issueDate: invoice ? invoice.billing_period_start : (activeLicense.valid_from || new Date()),
-                dueDate: invoice ? invoice.due_date : (activeLicense.next_payment_date || activeLicense.valid_till || new Date()),
-                paymentStatus: (invoice?.status === 'PAID' || activeLicense.payment_status === 'PAID') ? 'PAID' : 'PENDING',
-                paidAt: invoice?.paid_at,
-                licensor: licensorConfig,
-                tenant: {
-                    clientCode: tenant.client_code,
-                    legalName: tenant.legal_name,
-                    tradeName: tenant.trade_name,
-                    contactEmail: tenant.contact_email,
-                    contactPhone: tenant.contact_phone,
-                    taxIdentifier: tenant.tax_identifier,
-                    country,
-                },
-                license: {
-                    tierName: activeLicense.tier_name || 'PROFESSIONAL',
-                    maxTerminals: activeLicense.max_terminals || 3,
-                    maxOutlets: activeLicense.max_outlets || 1,
-                    validFrom: activeLicense.valid_from || new Date(),
-                    validTill: activeLicense.valid_till || new Date(Date.now() + 365 * 86400000),
-                    gracePeriodDays: activeLicense.grace_period_days || 15,
-                },
-                pricing: {
-                    subtotal,
-                    taxRate,
-                    taxAmount,
-                    totalAmount,
-                    currency,
-                    taxName,
-                    country,
-                },
-            });
+            const invoiceNumber = invoice?.invoice_number || `INV-${tenant.client_code}-${Date.now().toString(36).toUpperCase()}`;
+            const pdfBuffer = await ControlPlaneController.renderInvoicePdf(tenant, activeLicense, invoice, req.query, invoiceNumber);
             res.setHeader('Content-Type', 'application/pdf');
             res.setHeader('Content-Disposition', `attachment; filename="${invoiceNumber}.pdf"`);
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -800,6 +858,53 @@ class ControlPlaneController {
             console.error('downloadInvoicePdf error:', err);
             return res.status(500).json({ success: false, message: err.message });
         }
+    }
+    static async renderInvoicePdf(tenant, activeLicense, invoice, query = {}, number, billingAmounts) {
+        if (typeof invoice?.pdf_data === 'string' && invoice.pdf_data.startsWith('JVBERi0')) {
+            return Buffer.from(invoice.pdf_data, 'base64');
+        }
+        const meta = tenant.custom_metadata || {};
+        const billing = billingAmounts ?? await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant);
+        const { currency, country } = billing;
+        const queryTaxName = query.tax_name ? String(query.tax_name) : null;
+        const taxName = queryTaxName || meta.tax_name || (0, tenantBillingCurrency_1.subscriptionTaxLabel)(country);
+        const subtotal = Number(invoice ? invoice.subtotal : (activeLicense.subscription_amount || 4999.00));
+        const taxRate = Number(invoice ? invoice.tax_rate : (activeLicense.tax_percentage ?? 0));
+        const taxAmount = Number(invoice ? invoice.tax_amount : (subtotal * (taxRate / 100)));
+        const totalAmount = Number(invoice ? invoice.total_amount : (subtotal + taxAmount));
+        const invoiceNumber = number || invoice?.invoice_number || `INV-${tenant.client_code}-${Date.now().toString(36).toUpperCase()}`;
+        const licensorConfig = licensorBilling_service_1.default.getConfig();
+        return (0, subscriptionInvoicePdf_service_1.generateSubscriptionInvoicePdf)({
+            invoiceNumber,
+            issueDate: invoice ? invoice.billing_period_start : (activeLicense.valid_from || new Date()),
+            dueDate: invoice ? invoice.due_date : (activeLicense.next_payment_date || activeLicense.valid_till || new Date()),
+            paymentStatus: (invoice ? invoice.status === 'PAID' : activeLicense.payment_status === 'PAID') ? 'PAID' : 'PENDING',
+            paidAt: invoice?.paid_at,
+            licensor: licensorConfig,
+            tenant: {
+                clientCode: tenant.client_code,
+                legalName: tenant.legal_name,
+                tradeName: tenant.trade_name,
+                contactEmail: tenant.contact_email,
+                contactPhone: tenant.contact_phone,
+                taxIdentifier: tenant.tax_identifier,
+                country,
+            },
+            license: {
+                tierName: activeLicense.tier_name || 'PROFESSIONAL',
+                maxTerminals: activeLicense.max_terminals || 3,
+                maxOutlets: activeLicense.max_outlets || 1,
+                validFrom: invoice?.billing_period_start || activeLicense.valid_from || new Date(),
+                validTill: invoice?.billing_period_end || activeLicense.valid_till || new Date(Date.now() + 365 * 86400000),
+                gracePeriodDays: activeLicense.grace_period_days || 15,
+            },
+            pricing: {
+                ...billing.pricing(subtotal, taxAmount, totalAmount),
+                taxRate,
+                taxName,
+                country,
+            },
+        });
     }
     /**
      * 5e. Export Renewals File (CSV) for This Month, Next Month, or All
@@ -868,12 +973,13 @@ class ControlPlaneController {
                 const plain = t.toJSON ? t.toJSON() : t;
                 const lic = (plain.licenses || [])[0] || {};
                 const meta = plain.custom_metadata || {};
-                const currency = meta.currency || (meta.country === 'USA' ? 'USD' : 'INR');
-                const taxName = meta.tax_name || (currency === 'USD' ? 'Sales Tax' : currency === 'INR' ? 'GST' : 'VAT');
-                const country = meta.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'Global');
-                const subtotal = Number(lic.subscription_amount || 4999.00);
-                const taxRate = Number(lic.tax_percentage || 18.00);
-                const total = (subtotal * (1 + taxRate / 100)).toFixed(2);
+                const billing = await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(plain);
+                const { currency, country } = billing;
+                const taxName = meta.tax_name || (0, tenantBillingCurrency_1.subscriptionTaxLabel)(country);
+                const sourceSubtotal = Number(lic.subscription_amount ?? 4999);
+                const taxRate = Number(lic.tax_percentage ?? 0);
+                const tax = sourceSubtotal * taxRate / 100;
+                const { subtotal, totalAmount: total } = billing.pricing(sourceSubtotal, tax, sourceSubtotal + tax);
                 const rmName = plain.relationship_manager?.full_name || plain.relationship_manager?.name || 'Unassigned';
                 rows.push([
                     escapeCsv(plain.client_code),
@@ -893,7 +999,7 @@ class ControlPlaneController {
                     escapeCsv(subtotal.toFixed(2)),
                     escapeCsv(taxName),
                     escapeCsv(taxRate.toFixed(2)),
-                    escapeCsv(total),
+                    escapeCsv(total.toFixed(2)),
                     escapeCsv(lic.payment_status || 'PAID'),
                     escapeCsv(rmName)
                 ].join(','));
@@ -990,53 +1096,79 @@ class ControlPlaneController {
      */
     static async registerDynamicProperty(req, res) {
         try {
-            const { property_name, legal_name, outlet_name, contact_email, contact_phone, tax_id, machine_id, local_ip, outlet_type, pin, } = req.body;
+            const { property_name, legal_name, outlet_name, contact_email, contact_phone, tax_id, machine_id, local_ip, outlet_type, pin, referral_code, country: countryInput, } = req.body;
             if (!property_name || !contact_email) {
                 return res.status(400).json({
                     success: false,
                     message: 'Property Name and Contact Email are mandatory for registration.',
                 });
             }
-            // Find default RM
-            const defaultRm = await MasterRelationshipManager.findOne({ where: { is_active: true } });
-            const clientCode = `CLI-${Date.now().toString(36).toUpperCase()}`;
-            const outletCode = `OUT-${Date.now().toString(36).toUpperCase()}`;
-            // Create Tenant
-            const tenant = await MasterTenant.create({
-                client_code: clientCode,
-                legal_name: legal_name || property_name,
-                trade_name: property_name,
-                tax_identifier: tax_id || '',
-                contact_email,
-                contact_phone: contact_phone || '',
-                rm_id: defaultRm?.id || null,
-                status: 'ACTIVE',
-                pin_hash: pin || null,
-                custom_metadata: { machine_id, registered_via: 'DYNAMIC_POS_HANDSHAKE' },
+            const country = (0, outletCountry_1.normalizeOutletCountry)(countryInput);
+            if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
+                return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
+            }
+            if (referral_code != null && (typeof referral_code !== 'string' || referral_code.trim().length > 50)) {
+                return res.status(400).json({ success: false, message: 'Invalid reseller referral code.' });
+            }
+            const referralCode = typeof referral_code === 'string' ? referral_code.trim().toUpperCase() : '';
+            if (referralCode && !(0, verificationController_1.hasVerifiedSetupEmail)(contact_email, req.body.setup_token)) {
+                return res.status(403).json({ success: false, message: 'Verify the outlet owner email before using a partner referral code.' });
+            }
+            const registered = await propertyDb_1.default.transaction(async (transaction) => {
+                const resellerId = referralCode ? await (0, masterSync_service_1.findReferralReseller)(propertyDb_1.default, referralCode, transaction) : null;
+                if (referralCode && !resellerId)
+                    return null;
+                // Find default RM
+                const defaultRm = await MasterRelationshipManager.findOne({ where: { is_active: true }, transaction });
+                const clientCode = `CLI-${Date.now().toString(36).toUpperCase()}`;
+                const outletCode = `OUT-${Date.now().toString(36).toUpperCase()}`;
+                // Create Tenant
+                const tenant = await MasterTenant.create({
+                    client_code: clientCode,
+                    legal_name: legal_name || property_name,
+                    trade_name: property_name,
+                    tax_identifier: tax_id || '',
+                    contact_email,
+                    contact_phone: contact_phone || '',
+                    rm_id: defaultRm?.id || null,
+                    reseller_id: resellerId,
+                    status: 'ACTIVE',
+                    pin_hash: pin || null,
+                    custom_metadata: { machine_id, country, registered_via: 'DYNAMIC_POS_HANDSHAKE' },
+                }, { transaction });
+                // Create Outlet
+                const outlet = await MasterOutlet.create({
+                    tenant_id: tenant.id,
+                    outlet_code: outletCode,
+                    outlet_name: outlet_name || `${property_name} Main`,
+                    outlet_type: outlet_type || 'RETAIL',
+                    country,
+                    hardware_machine_id: machine_id || '',
+                    ip_address: local_ip || '',
+                    is_active: true,
+                    last_ping_at: new Date(),
+                }, { transaction });
+                // Create 30-Day Evaluation License
+                const license = await MasterLicense.create({
+                    tax_percentage: country === 'India' ? 18 : 0,
+                    tenant_id: tenant.id,
+                    license_key: `LIC-${clientCode}-${outletCode.substring(4)}`,
+                    tier_name: 'PROFESSIONAL',
+                    max_outlets: 1,
+                    max_terminals: 3,
+                    valid_from: new Date(),
+                    valid_till: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30-day evaluation
+                    warning_zone_days: 15,
+                    status: 'ACTIVE',
+                }, { transaction });
+                return { tenant, outlet, license, defaultRm };
             });
-            // Create Outlet
-            const outlet = await MasterOutlet.create({
-                tenant_id: tenant.id,
-                outlet_code: outletCode,
-                outlet_name: outlet_name || `${property_name} Main`,
-                outlet_type: outlet_type || 'RETAIL',
-                hardware_machine_id: machine_id || '',
-                ip_address: local_ip || '',
-                is_active: true,
-                last_ping_at: new Date(),
-            });
-            // Create 30-Day Evaluation License
-            const license = await MasterLicense.create({
-                tenant_id: tenant.id,
-                license_key: `LIC-${clientCode}-${outletCode.substring(4)}`,
-                tier_name: 'PROFESSIONAL',
-                max_outlets: 1,
-                max_terminals: 3,
-                valid_from: new Date(),
-                valid_till: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30-day evaluation
-                warning_zone_days: 15,
-                status: 'ACTIVE',
-            });
+            if (!registered) {
+                return res.status(422).json({ success: false, message: 'This reseller referral code is unavailable.' });
+            }
+            const { tenant, outlet, license, defaultRm } = registered;
+            if (referralCode)
+                (0, verificationController_1.clearVerifiedSetupEmail)(contact_email, req.body.setup_token);
             return res.status(201).json({
                 success: true,
                 message: 'Property registered successfully in Central Master Plane.',
@@ -1045,6 +1177,7 @@ class ControlPlaneController {
                     client_code: tenant.client_code,
                     outlet_id: outlet.id,
                     outlet_code: outlet.outlet_code,
+                    country,
                     license_key: license.license_key,
                     valid_till: license.valid_till,
                     relationship_manager: defaultRm,
@@ -1344,6 +1477,10 @@ class ControlPlaneController {
                     rmCode: tenant.relationship_manager.rm_code,
                 };
             }
+            const showBilling = await (0, billingMode_1.billingReleased)();
+            const billing = showBilling && subtotal > 0 ? await (0, tenantBillingCurrency_1.getTenantBillingAmounts)(tenant) : null;
+            const display = billing?.pricing(subtotal, totalAmount - subtotal, totalAmount);
+            res.set('Cache-Control', 'private, no-store');
             const finalOutletCode = resolvedOutletCode || matchedOutlet?.outlet_code || (tenant.outlets && tenant.outlets[0]?.outlet_code) || tenant.client_code;
             return res.json({
                 success: true,
@@ -1363,13 +1500,18 @@ class ControlPlaneController {
                     softwareStartDate: activeLicense?.valid_from || tenant.created_at,
                     validTill: activeLicense?.valid_till || null,
                     gracePeriodDays: activeLicense?.grace_period_days || 0,
-                    nextPaymentDate: activeLicense?.next_payment_date || activeLicense?.valid_till,
-                    subscriptionAmount: subtotal,
-                    taxPercentage: taxRate,
-                    totalPaymentAmount: totalAmount,
-                    paymentStatus,
-                    isPendingPayment,
-                    invoiceDownloadUrl: `/api/v1/control-plane/invoices/download/${tenant.id}`,
+                    billingReleased: showBilling,
+                    ...(showBilling ? {
+                        nextPaymentDate: activeLicense?.next_payment_date || activeLicense?.valid_till,
+                        subscriptionAmount: display?.subtotal ?? subtotal,
+                        billingCurrency: billing?.currency,
+                        billingTaxLabel: (0, tenantBillingCurrency_1.subscriptionTaxLabel)(billing?.country || ''),
+                        taxPercentage: taxRate,
+                        totalPaymentAmount: display?.totalAmount ?? totalAmount,
+                        paymentStatus,
+                        isPendingPayment,
+                        invoiceDownloadUrl: `/api/v1/control-plane/invoices/download/${tenant.id}`,
+                    } : {}),
                     maxTerminals: activeLicense?.max_terminals || 1,
                     maxOutlets: activeLicense?.max_outlets || 1,
                     relationshipManager: rmData,
@@ -1387,7 +1529,7 @@ class ControlPlaneController {
     static async getAllOutlets(req, res) {
         try {
             try {
-                await (0, masterSync_service_1.ensureMasterDatabaseSync)(propertyDb_1.default);
+                await (0, masterSync_service_2.ensureMasterDatabaseSync)(propertyDb_1.default);
             }
             catch (_) { }
             const outlets = await MasterOutlet.findAll({

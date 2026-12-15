@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../models/inventory/tax_group_model.dart';
+import 'local_tax_screen.dart';
 
 class TaxGroupSetupScreen extends StatefulWidget {
   const TaxGroupSetupScreen({super.key});
@@ -19,11 +20,6 @@ class _TaxGroupSetupScreenState extends State<TaxGroupSetupScreen> {
       'country': 'India',
       'label': 'India (GST 0%, 5%, 12%, 18%, 28% + IGST 5%, 12%, 18%, 28%)',
       'icon': '🇮🇳'
-    },
-    {
-      'country': 'USA',
-      'label': 'USA (Zero 0%, Standard Sales Tax 6.25%, Retail 7.25%, Combined 8.25%)',
-      'icon': '🇺🇸'
     },
     {
       'country': 'Kenya',
@@ -44,16 +40,6 @@ class _TaxGroupSetupScreenState extends State<TaxGroupSetupScreen> {
       'country': 'Brazil',
       'label': 'Brazil (Isento 0%, ICMS 18%, ICMS+PIS+COFINS 27.25%)',
       'icon': '🇧🇷'
-    },
-    {
-      'country': 'EU',
-      'label': 'European Union (EU Zero 0%, Reduced 10%, Standard VAT 21%)',
-      'icon': '🇪🇺'
-    },
-    {
-      'country': 'Default',
-      'label': 'Standard Generic (0%, 10%, 15%, 18%)',
-      'icon': '🌐'
     },
   ];
 
@@ -185,7 +171,7 @@ class _TaxGroupSetupScreenState extends State<TaxGroupSetupScreen> {
                 children: [
                   Icon(Icons.public, color: Colors.blue),
                   SizedBox(width: 8),
-                  Text('Auto-Configure Country Taxes', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  Text('Load Tax Group Templates', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 ],
               ),
               content: SizedBox(
@@ -195,7 +181,7 @@ class _TaxGroupSetupScreenState extends State<TaxGroupSetupScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Automatically configure pre-built standard tax structures and sub-components for your outlet based on regional regulations:',
+                      'Review the rates and product categories that apply to your outlet before using a template.',
                       style: TextStyle(color: Colors.black87, fontSize: 13),
                     ),
                     const SizedBox(height: 16),
@@ -517,6 +503,13 @@ class _TaxGroupSetupScreenState extends State<TaxGroupSetupScreen> {
       appBar: AppBar(
         title: const Text('Tax Groups & Components Master'),
         actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => const LocalTaxScreen(),
+            )),
+            icon: const Icon(Icons.rule),
+            label: const Text('Local Rules and Reports'),
+          ),
           TextButton.icon(
             icon: const Icon(Icons.public, color: Colors.blueAccent),
             label: const Text('Auto-Populate Taxes', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold)),

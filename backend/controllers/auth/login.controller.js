@@ -4,11 +4,14 @@ const bcrypt = require("bcryptjs");
 const { Op } = require('sequelize');
 const jwt = require('../../utils/jwt.util');
 const audit = require('../../services/audit.service');
+const { contextStorage } = require('../../utils/context');
 const { verifyLicenseOnline } = require('../public/licenseManager');
 const { touchClient } = require("../../modules/sheetService");
-const { internalCheckOutlet } = require("../public/outlet.controller");
+const { restoreLocalStateAfterLogin } = require("../../modules/clientSetup");
 const { sendOtpEmail } = require('../../modules/emailService');
 const { resolveBusinessModule } = require('../../utils/moduleHelper');
+const { registeredSwitchEmail, sendOutletSwitchOtp, switchIdentity, verifyOutletSwitchOtp } = require('../../services/outletSwitchOtp.service');
+const LINKED_ADMIN_NO_PASSWORD = '!linked-admin-login-only';
 const DEFAULT_ROLE_PERMISSIONS = {
     ADMIN: ['*'],
     STORE: [
@@ -192,6 +195,7 @@ exports.login = async (req, res, next) => {
         const resolvedMaxDiscount = (user.max_discount_percent !== null && user.max_discount_percent !== undefined)
             ? parseFloat(user.max_discount_percent)
             : (ROLE_MAX_DISCOUNTS[user.role] || 10.0);
+        restoreLocalStateAfterLogin(currentOutlet);
         res.json({
             success: true,
             license_status: licenseState,
@@ -406,7 +410,7 @@ exports.verifySupplierOtp = async (req, res) => {
         return res.status(500).json({ success: false, message: 'Internal server error during OTP verification.' });
     }
 };
-exports.switchOutlet = async (req, res) => {
+async function handleOutletSwitch(req, res, requestOtp) {
     try {
         const db = req.propertyDb;
         const currentOutletId = req.user?.outlet_id;
@@ -429,129 +433,166 @@ exports.switchOutlet = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Target outlet not found or inactive' });
         }
         const currentOutlet = allOutlets.find(o => o.id === Number(currentOutletId));
-        const isLinked = allOutlets.length > 1 &&
-            (Number(targetOutlet.id) === Number(currentOutletId) ||
-                Number(targetOutlet.parent_outlet_id) === Number(currentOutletId) ||
-                Number(currentOutlet?.parent_outlet_id) === Number(targetOutlet.id) ||
-                (currentOutlet?.parent_outlet_id && Number(currentOutlet.parent_outlet_id) === Number(targetOutlet.parent_outlet_id)) ||
-                currentOutlet?.is_master ||
-                targetOutlet.is_master);
-        if (!isLinked) {
-            return res.status(403).json({ success: false, message: 'Direct login is only allowed for linked outlets' });
+        const sourceId = Number(currentOutletId);
+        const targetId = Number(targetOutlet.id);
+        const rootId = Number(currentOutlet?.parent_outlet_id || sourceId);
+        if (!currentOutlet || (targetId !== sourceId && targetId !== rootId &&
+            Number(targetOutlet.parent_outlet_id) !== rootId)) {
+            return res.status(403).json({ success: false, message: 'Direct login is only allowed for linked outlets.' });
         }
-        // Fetch full details of the currently authenticated user
         const currentUser = await db.models.users.findOne({
-            where: { id: req.user.user_id || req.user.id },
-            bypassOutletFilter: true
+            where: { id: req.user.user_id || req.user.id, outlet_id: sourceId, is_active: true }
         });
-        let targetUser = null;
-        if (currentUser?.username) {
-            targetUser = await db.models.users.findOne({
-                where: {
-                    username: currentUser.username,
-                    outlet_id: targetOutlet.id,
-                    is_active: true
-                },
-                bypassOutletFilter: true
+        if (!currentUser?.username) {
+            return res.status(403).json({ success: false, message: 'An active staff account is required.' });
+        }
+        const targetContext = new Map(contextStorage.getStore());
+        targetContext.set('outlet_id', targetId);
+        targetContext.set('authenticated_outlet_id', targetId);
+        targetContext.set('outlet_code', targetOutlet.outlet_code);
+        return await contextStorage.run(targetContext, async () => {
+            const sameOutlet = targetId === sourceId;
+            const isParentAdmin = currentUser.role === 'ADMIN' && Number(targetOutlet.parent_outlet_id) === sourceId;
+            const originOutletId = Number(req.user.linked_admin_outlet_id);
+            const originUserId = Number(req.user.linked_admin_user_id);
+            const returningToParent = targetId === originOutletId && originUserId > 0;
+            const where = { outlet_id: targetId, username: currentUser.username };
+            let targetUser = sameOutlet ? currentUser : await db.models.users.findOne({
+                where: returningToParent ? { id: originUserId, outlet_id: targetId, role: 'ADMIN' } : where
             });
-        }
-        if (!targetUser) {
-            targetUser = await db.models.users.findOne({
-                where: {
-                    outlet_id: targetOutlet.id,
-                    is_active: true
-                },
-                order: [['role', 'ASC']],
-                bypassOutletFilter: true
-            });
-        }
-        if (!targetUser && currentUser) {
-            targetUser = await db.models.users.create({
-                outlet_id: targetOutlet.id,
-                username: currentUser.username,
-                password_hash: currentUser.password_hash,
-                full_name: currentUser.full_name,
-                mobile: currentUser.mobile,
-                role: currentUser.role,
-                is_active: true
-            }, { bypassOutletFilter: true });
-        }
-        if (!targetUser) {
-            return res.status(400).json({ success: false, message: 'No active user account found in target outlet' });
-        }
-        let permissions = [];
-        if (targetUser.role === 'ADMIN') {
-            permissions = ['*'];
-        }
-        else {
-            const perms = await db.models.user_permissions.findAll({
-                where: { user_id: targetUser.id },
-                bypassOutletFilter: true
-            });
-            permissions = perms.map(p => p.perm_key);
-            if (permissions.length === 0) {
-                const defaultPerms = DEFAULT_ROLE_PERMISSIONS[targetUser.role] || [];
-                if (defaultPerms.length > 0) {
-                    try {
-                        await db.models.user_permissions.bulkCreate(defaultPerms.map(p => ({ user_id: targetUser.id, perm_key: p })), { bypassOutletFilter: true });
+            const matches = () => Boolean(targetUser?.is_active && currentUser.password_hash &&
+                currentUser.password_hash !== LINKED_ADMIN_NO_PASSWORD &&
+                currentUser.password_hash === targetUser.password_hash && currentUser.role === targetUser.role);
+            const requiresOtp = !sameOutlet && Number(targetOutlet.parent_outlet_id) > 0;
+            if (requiresOtp) {
+                if (!matches() && (!isParentAdmin || originUserId)) {
+                    return res.status(403).json({ success: false, message: 'Sign in with your credentials for this linked outlet.' });
+                }
+                const email = registeredSwitchEmail(targetOutlet.contact_email);
+                if (!email) {
+                    return res.status(422).json({ success: false, message: 'The child outlet needs a registered email before direct sign-in.' });
+                }
+                const identity = switchIdentity(sourceId, currentUser.id, targetId, req.headers?.authorization || String(req.query?.token || ''));
+                if (requestOtp) {
+                    const result = await sendOutletSwitchOtp(db, identity, email);
+                    if (result === 'COOLDOWN') {
+                        return res.status(429).json({ success: false, message: 'Wait one minute before requesting another code.' });
                     }
-                    catch (_) { }
-                    permissions = defaultPerms;
+                    if (result !== 'SENT') {
+                        return res.status(503).json({ success: false, message: 'The verification email could not be sent. Try again later.' });
+                    }
+                    return res.json({ success: true, requires_otp: true });
+                }
+                if (!await verifyOutletSwitchOtp(db, identity, email, req.body.otp)) {
+                    return res.status(403).json({ success: false, code: 'OUTLET_SWITCH_OTP_REQUIRED',
+                        message: 'Enter a valid, unused code from the child outlet’s registered email.' });
                 }
             }
-        }
-        const token = jwt.sign({
-            user_id: targetUser.id,
-            username: targetUser.username,
-            outlet_id: targetOutlet.id,
-            role: targetUser.role,
-            outlet_code: targetOutlet.outlet_code,
-            permissions
-        });
-        try {
-            await audit.log({
-                req,
-                module: 'AUTH',
-                action: 'DIRECT_SWITCH_OUTLET',
-                table: 'users',
-                recordId: targetUser.id,
-                newData: { username: targetUser.username, from_outlet: currentOutletId, to_outlet: targetOutlet.id },
-                outlet_id: targetOutlet.id,
-                user_id: targetUser.id
-            });
-        }
-        catch (auditErr) {
-            console.warn('[SWITCH OUTLET AUDIT WARN]', auditErr.message);
-        }
-        const property = await db.models.property_info.findOne({
-            where: { outlet_id: targetOutlet.id },
-            attributes: ['property_name'],
-            bypassOutletFilter: true
-        });
-        return res.json({
-            success: true,
-            message: `Direct login to ${targetOutlet.outlet_name} successful`,
-            token,
-            user: {
-                username: targetUser.username,
-                name: targetUser.full_name,
-                role: targetUser.role,
-                mobile: targetUser.mobile,
-                max_discount_percent: targetUser.max_discount_percent || 10.0,
-                outlet_id: targetOutlet.id,
-                outlet_code: targetOutlet.outlet_code,
-                property_name: property?.property_name || targetOutlet.outlet_name,
-                outlet_type: targetOutlet.outlet_type || '',
-                business_module: resolveBusinessModule(targetOutlet.business_module, targetOutlet.outlet_type),
-                permissions
+            else if (requestOtp) {
+                return res.json({ success: true, requires_otp: false });
             }
+            let linkedAdmin = sameOutlet && originUserId > 0
+                ? { linked_admin_outlet_id: originOutletId, linked_admin_user_id: originUserId } : {};
+            if (!matches() && isParentAdmin && !originUserId) {
+                [targetUser] = await db.models.users.findOrCreate({
+                    where: { outlet_id: targetId, username: `linked-admin-${targetId}-${sourceId}-${currentUser.id}` },
+                    defaults: {
+                        password_hash: LINKED_ADMIN_NO_PASSWORD,
+                        full_name: currentUser.full_name,
+                        role: 'ADMIN',
+                        show_in_quick_login: false,
+                        is_active: true
+                    }
+                });
+                if (targetUser?.role !== 'ADMIN' || targetUser.password_hash !== LINKED_ADMIN_NO_PASSWORD || targetUser.pin_code) {
+                    return res.status(403).json({ success: false, message: 'The linked outlet administrator account requires review.' });
+                }
+                linkedAdmin = { linked_admin_outlet_id: sourceId, linked_admin_user_id: currentUser.id };
+            }
+            if (!targetUser?.is_active || (!sameOutlet && !returningToParent &&
+                !linkedAdmin.linked_admin_user_id && !matches())) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Sign in with your credentials for this linked outlet. Direct login requires a matching active account.'
+                });
+            }
+            let permissions = [];
+            if (targetUser.role === 'ADMIN') {
+                permissions = ['*'];
+            }
+            else {
+                const perms = await db.models.user_permissions.findAll({
+                    where: { user_id: targetUser.id },
+                    bypassOutletFilter: true
+                });
+                permissions = perms.map(p => p.perm_key);
+                if (permissions.length === 0) {
+                    const defaultPerms = DEFAULT_ROLE_PERMISSIONS[targetUser.role] || [];
+                    if (defaultPerms.length > 0) {
+                        try {
+                            await db.models.user_permissions.bulkCreate(defaultPerms.map(p => ({ user_id: targetUser.id, perm_key: p })), { bypassOutletFilter: true });
+                        }
+                        catch (_) { }
+                        permissions = defaultPerms;
+                    }
+                }
+            }
+            const token = jwt.sign({
+                user_id: targetUser.id,
+                username: targetUser.username,
+                outlet_id: targetOutlet.id,
+                role: targetUser.role,
+                outlet_code: targetOutlet.outlet_code,
+                permissions,
+                ...linkedAdmin
+            });
+            try {
+                await audit.log({
+                    req,
+                    module: 'AUTH',
+                    action: 'DIRECT_SWITCH_OUTLET',
+                    table: 'users',
+                    recordId: targetUser.id,
+                    newData: { username: targetUser.username, from_outlet: currentOutletId, to_outlet: targetOutlet.id },
+                    outlet_id: targetOutlet.id,
+                    user_id: targetUser.id
+                });
+            }
+            catch (auditErr) {
+                console.warn('[SWITCH OUTLET AUDIT WARN]', auditErr.message);
+            }
+            const property = await db.models.property_info.findOne({
+                where: { outlet_id: targetOutlet.id },
+                attributes: ['property_name'],
+                bypassOutletFilter: true
+            });
+            return res.json({
+                success: true,
+                message: `Direct login to ${targetOutlet.outlet_name} successful`,
+                token,
+                user: {
+                    username: targetUser.username,
+                    name: targetUser.full_name,
+                    role: targetUser.role,
+                    mobile: targetUser.mobile,
+                    max_discount_percent: targetUser.max_discount_percent || 10.0,
+                    outlet_id: targetOutlet.id,
+                    outlet_code: targetOutlet.outlet_code,
+                    property_name: property?.property_name || targetOutlet.outlet_name,
+                    outlet_type: targetOutlet.outlet_type || '',
+                    business_module: resolveBusinessModule(targetOutlet.business_module, targetOutlet.outlet_type),
+                    permissions
+                }
+            });
         });
     }
     catch (error) {
         console.error('[SWITCH OUTLET ERROR]', error);
-        return res.status(500).json({ success: false, message: 'Failed to complete direct outlet login: ' + error.message });
+        return res.status(500).json({ success: false, message: 'Failed to complete direct outlet login.' });
     }
-};
+}
+exports.switchOutlet = (req, res) => handleOutletSwitch(req, res, false);
+exports.requestOutletSwitchOtp = (req, res) => handleOutletSwitch(req, res, true);
 exports.pinLogin = async (req, res) => {
     try {
         const { pin, outlet_code, username, role } = req.body;
@@ -755,6 +796,7 @@ exports.pinLogin = async (req, res) => {
             where: { outlet_id: currentOutlet.id },
             attributes: ['property_name']
         });
+        restoreLocalStateAfterLogin(currentOutlet);
         return res.json({
             success: true,
             license_status: licenseState,
@@ -890,6 +932,7 @@ exports.loginWithQrToken = async (req, res) => {
             where: { outlet_id: currentOutlet.id },
             attributes: ['property_name', 'logo_path']
         }).catch(() => null);
+        restoreLocalStateAfterLogin(currentOutlet);
         return res.json({
             success: true,
             message: `Welcome, ${user.full_name || user.username}!`,

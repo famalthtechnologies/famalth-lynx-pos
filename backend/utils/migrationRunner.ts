@@ -1,40 +1,48 @@
 import migrations from './migrations';
 
-export async function runMigrations(db: any): Promise<void> {
-    await db.query(`
-    CREATE TABLE IF NOT EXISTS schema_version (
-      version INT PRIMARY KEY,
-      applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+export async function runMigrations(db: any, { strict = false } = {}): Promise<void> {
+    // Keep the lock on one checked-out connection. Migrations still manage their own SQL transactions.
+    await db.transaction(async lockTransaction => {
+        await db.query('SELECT pg_advisory_xact_lock(78451239)', { transaction: lockTransaction });
+        await db.query(`
+        CREATE TABLE IF NOT EXISTS schema_version (
+          version INT PRIMARY KEY,
+          applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
 
-    const [rows]: any = await db.query(
-        "SELECT MAX(version) as version FROM schema_version"
-    );
+        const [rows]: any = await db.query(
+            "SELECT MAX(version) as version FROM schema_version"
+        );
 
-    let currentVersion = rows[0]?.version || 0;
+        let currentVersion = rows[0]?.version || 0;
 
-    for (const migration of migrations) {
-        if (migration.version > currentVersion) {
-            console.log("Running migration:", migration.version);
+        for (const migration of migrations) {
+            if (migration.version > currentVersion) {
+                console.log("Running migration:", migration.version);
+                const stopOnFailure = strict || migration.version >= 146;
 
-            try {
-                await migration.up(db);
-            } catch (migErr: any) {
-                console.warn(`⚠️ Migration ${migration.version} notice:`, migErr.message);
-                await db.query("ROLLBACK;").catch(() => {});
+                try {
+                    await migration.up(db);
+                } catch (migErr: any) {
+                    if (stopOnFailure) throw new Error(`Migration ${migration.version}: ${migErr.message}`);
+                    console.warn(`⚠️ Migration ${migration.version} notice:`, migErr.message);
+                    await db.query("ROLLBACK;").catch(() => {});
+                }
+
+                try {
+                    await db.query(
+                        "INSERT INTO schema_version(version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+                        { bind: [migration.version] }
+                    );
+                } catch (error) {
+                    if (stopOnFailure) throw error;
+                }
+
+                currentVersion = migration.version;
             }
-
-            try {
-                await db.query(
-                    "INSERT INTO schema_version(version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
-                    { bind: [migration.version] }
-                );
-            } catch (_) {}
-
-            currentVersion = migration.version;
         }
-    }
+    });
 }
 
 (runMigrations as any).default = runMigrations;

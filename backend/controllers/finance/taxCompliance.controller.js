@@ -38,7 +38,7 @@ async function ensureTaxComplianceTables(propertyDb) {
                 return_period VARCHAR(20) NOT NULL,
                 financial_year VARCHAR(20),
                 filing_mode VARCHAR(30) DEFAULT 'DIRECT_GSP_API',
-                status VARCHAR(30) DEFAULT 'FILED',
+                status VARCHAR(30) DEFAULT 'PENDING',
                 ack_number VARCHAR(100),
                 filing_response JSONB,
                 taxable_turnover NUMERIC(14,2) DEFAULT 0.00,
@@ -325,10 +325,10 @@ exports.getGstSummary = async (req, res) => {
         if (!taxConfig || Array.isArray(taxConfig) || typeof taxConfig !== 'object') {
             taxConfig = {
                 outlet_id: Number(req.user?.outlet_id || 1),
-                gstin: '27AABCR1234A1Z5',
-                legal_name: 'RetailSale Supermarket Enterprises',
-                trade_name: 'RetailSale Store',
-                pan_number: 'AABCR1234A',
+                gstin: null,
+                legal_name: null,
+                trade_name: null,
+                pan_number: null,
                 gsp_provider: 'SANDBOX',
                 is_sandbox: true
             };
@@ -343,11 +343,7 @@ exports.getGstSummary = async (req, res) => {
                 to_date: endStr,
                 fp: fp
             },
-            config: taxConfig || {
-                gstin: '27AABCR1234A1Z5',
-                legal_name: 'RetailSale Supermarket Enterprises',
-                gsp_provider: 'SANDBOX'
-            },
+            config: taxConfig,
             summary: {
                 total_outward_taxable: Number(totalOutwardTaxable.toFixed(2)),
                 total_outward_cgst: Number(totalOutwardCgst.toFixed(2)),
@@ -407,14 +403,20 @@ exports.getGstSummary = async (req, res) => {
 };
 /**
  * GET /api/accounting/tax/gstr1-export
- * Generates official GSTN Offline Tool Schema v1.4+ JSON file
+ * Generates a GSTR-1 draft for review before submission.
  */
 exports.exportGstr1Json = async (req, res) => {
     try {
         await ensureTaxComplianceTables(req.propertyDb);
-        const { outlet_id: queryOutletId, from_date, to_date, gstin: inputGstin } = req.query;
+        const { outlet_id: queryOutletId, from_date, to_date } = req.query;
         const scope = await resolveOutletScope(req, queryOutletId);
         const outletTz = req.outletTimeZone || 'Asia/Kolkata';
+        const [config] = await req.propertyDb.query('SELECT gstin FROM tax_compliance_configs WHERE outlet_id = :outletId ORDER BY updated_at DESC, id DESC LIMIT 1', { replacements: { outletId: scope.outlet_id }, type: 'SELECT' });
+        const gstin = String(config?.gstin || '').trim().toUpperCase();
+        if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin) ||
+            gstin === '27AABCR1234A1Z5') {
+            return res.status(422).json({ success: false, error: 'Save the outlet’s registered GSTIN before exporting the GSTR-1 draft.' });
+        }
         let startStr = from_date;
         let endStr = to_date;
         if (!startStr || !endStr) {
@@ -423,6 +425,9 @@ exports.exportGstr1Json = async (req, res) => {
             endStr = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
         }
         const { startDate, endDate } = getOutletDateBounds(startStr, endStr, outletTz);
+        if (!startDate || !endDate || startDate > endDate || String(startStr).slice(0, 7) !== String(endStr).slice(0, 7)) {
+            return res.status(422).json({ success: false, error: 'Choose dates within one GSTR-1 reporting month.' });
+        }
         const sales = await req.propertyDb.models.sales_headers.findAll({
             where: {
                 status: { [sequelize_1.Op.in]: ['COMPLETED', 'RETURNED'] },
@@ -436,7 +441,6 @@ exports.exportGstr1Json = async (req, res) => {
         });
         const dObj = new Date(startStr);
         const fp = `${String(dObj.getMonth() + 1).padStart(2, '0')}${dObj.getFullYear()}`;
-        const gstin = String(inputGstin || '27AABCR1234A1Z5').toUpperCase();
         const b2bMap = {};
         const b2csMap = {};
         const hsnMap = {};
@@ -445,10 +449,18 @@ exports.exportGstr1Json = async (req, res) => {
             return sn.startsWith('APPT-') || sn.startsWith('TOKEN-') || sn.startsWith('DRAFT-') || sn.startsWith('HOLD-');
         };
         const outwardTaxSales = sales.filter((s) => !isExcludedSale(s.sale_no));
+        const missingInvoiceDetails = outwardTaxSales.some((sale) => !sale.sale_no || !sale.sale_date || Number.isNaN(new Date(sale.sale_date).getTime()));
+        if (missingInvoiceDetails) {
+            return res.status(422).json({ success: false, error: 'The draft contains invoices with missing numbers or dates. Correct those invoices before exporting.' });
+        }
+        const missingHsn = outwardTaxSales.some((sale) => (sale.items || []).some((item) => !String(item.hsn_sac_code || '').trim()));
+        if (missingHsn) {
+            return res.status(422).json({ success: false, error: 'The draft contains invoice lines without recorded HSN or SAC codes. Review the invoice data before exporting.' });
+        }
         outwardTaxSales.forEach((s) => {
             const custGstin = String(s.customer_gstin || '').trim().toUpperCase();
-            const invNo = s.sale_no || `INV-${s.id}`;
-            const invDate = s.sale_date ? new Date(s.sale_date).toLocaleDateString('en-GB') : '01/01/2026';
+            const invNo = s.sale_no;
+            const invDate = new Date(s.sale_date).toLocaleDateString('en-GB', { timeZone: outletTz });
             const netAmt = Number(s.net_amount || 0);
             const taxable = Number(s.taxable_amount || 0);
             const rate = Number(s.tax_percent || 0);
@@ -502,7 +514,7 @@ exports.exportGstr1Json = async (req, res) => {
                 b2csMap[rateKey].samt += sgst;
             }
             (s.items || []).forEach((item) => {
-                const code = String(item.hsn_sac_code || '9983').trim();
+                const code = String(item.hsn_sac_code).trim();
                 if (!hsnMap[code]) {
                     hsnMap[code] = {
                         num: Object.keys(hsnMap).length + 1,
@@ -530,7 +542,6 @@ exports.exportGstr1Json = async (req, res) => {
                 }
             });
         });
-        // Official GSTN Offline Schema structure
         const gstr1JsonPayload = {
             gstin: gstin,
             fp: fp,
@@ -546,16 +557,16 @@ exports.exportGstr1Json = async (req, res) => {
                     {
                         doc_num: 1,
                         doc_typ: 'Invoices for outward supply',
-                        docs: [
+                        docs: outwardTaxSales.length ? [
                             {
                                 num: 1,
-                                from: outwardTaxSales.length > 0 ? (outwardTaxSales[0].sale_no || '1') : '1',
-                                to: outwardTaxSales.length > 0 ? (outwardTaxSales[outwardTaxSales.length - 1].sale_no || String(outwardTaxSales.length)) : '1',
+                                from: outwardTaxSales[0].sale_no,
+                                to: outwardTaxSales[outwardTaxSales.length - 1].sale_no,
                                 totnum: outwardTaxSales.length,
                                 canc: 0,
                                 net_issue: outwardTaxSales.length
                             }
-                        ]
+                        ] : []
                     }
                 ]
             }
@@ -569,48 +580,12 @@ exports.exportGstr1Json = async (req, res) => {
         res.status(500).json({ success: false, error: error.message });
     }
 };
-/**
- * POST /api/accounting/tax/gsp-file-gstr1
- * Direct 1-Click Push via GSP / ASP API
- */
-exports.fileGstr1ViaGsp = async (req, res) => {
-    try {
-        await ensureTaxComplianceTables(req.propertyDb);
-        const { outlet_id, return_period, gstin, provider, otp } = req.body;
-        const currentUserId = req.user?.id || 1;
-        // In a live scenario, this calls Masters India / ClearTax / Sandbox GST API
-        // E.g., POST https://api.sandbox.co.in/gsp/returns/gstr1/save
-        const simulatedAckNo = `GSTN-ACK-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        // Log filing into database
-        await req.propertyDb.query(`INSERT INTO tax_filing_logs 
-            (outlet_id, filing_type, return_period, filing_mode, status, ack_number, filing_response, created_by)
-            VALUES (:outlet_id, 'GSTR1', :return_period, 'DIRECT_GSP_API', 'FILED', :ack_number, :filing_response, :created_by)`, {
-            replacements: {
-                outlet_id: Number(outlet_id || 1),
-                return_period: return_period || 'CURRENT',
-                ack_number: simulatedAckNo,
-                filing_response: JSON.stringify({
-                    provider: provider || 'SANDBOX_GSP',
-                    gstin: gstin || '27AABCR1234A1Z5',
-                    timestamp: new Date().toISOString(),
-                    status_code: '200_OK',
-                    message: 'GSTR-1 Invoices uploaded and filed successfully with GST Portal.'
-                }),
-                created_by: currentUserId
-            }
-        });
-        res.json({
-            success: true,
-            message: 'GSTR-1 successfully uploaded and submitted to GST Network via GSP API.',
-            ack_number: simulatedAckNo,
-            filing_date: new Date().toISOString(),
-            status: 'FILED'
-        });
-    }
-    catch (error) {
-        console.error('fileGstr1ViaGsp error:', error);
-        res.status(500).json({ success: false, error: error.message });
-    }
+// Keep the endpoint available to older clients without asserting a filing.
+exports.fileGstr1ViaGsp = async (_req, res) => {
+    return res.status(503).json({
+        success: false,
+        error: 'Direct GST filing is unavailable. Export the draft for review and submit it through an authorized filing service.'
+    });
 };
 /**
  * GET /api/accounting/tax/itr-summary
@@ -1026,10 +1001,10 @@ exports.getTaxConfig = async (req, res) => {
             success: true,
             data: {
                 outlet_id: outletId,
-                gstin: '27AABCR1234A1Z5',
-                legal_name: 'RetailSale Supermarket Enterprises',
-                trade_name: 'RetailSale Store',
-                pan_number: 'AABCR1234A',
+                gstin: null,
+                legal_name: null,
+                trade_name: null,
+                pan_number: null,
                 gsp_provider: 'SANDBOX',
                 is_sandbox: true
             }

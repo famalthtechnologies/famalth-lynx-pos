@@ -15,6 +15,17 @@ class TaxBreakdown {
     required this.taxAmount,
   });
 
+  factory TaxBreakdown.salesTax(double rate, double taxableAmount, {double? amount}) {
+    return TaxBreakdown(
+      code: 'SALES_TAX',
+      label: 'Sales Tax ($rate%)',
+      taxType: 'SALES_TAX',
+      rate: rate,
+      taxableAmount: taxableAmount,
+      taxAmount: amount ?? taxableAmount * rate / 100,
+    );
+  }
+
   factory TaxBreakdown.fromJson(Map<String, dynamic> json) {
     return TaxBreakdown(
       code: json['code'] ?? '',

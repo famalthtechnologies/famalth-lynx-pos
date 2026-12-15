@@ -11,7 +11,7 @@ const driveService_1 = require("./driveService");
 const decryptConfig_1 = __importDefault(require("../utils/decryptConfig"));
 const backupJob_1 = require("../jobs/backupJob");
 const restore_1 = require("./restore");
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const CLIENT_FILE = path_1.default.join(rootDir, "client.json");
 async function touchClient(outletCode) {
     if (!outletCode) {

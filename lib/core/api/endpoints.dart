@@ -53,6 +53,7 @@ class ApiEndpoints {
   static const downloadBackupBase = '/api/backup/download';
   static const createFambakBackup = '/api/backup/create-fambak';
   static const inspectBackup = '/api/backup/inspect-backup';
+  static const outletDriveBackup = '/api/backup/outlet-drive-backup';
   static const restoreFambak = '/api/backup/restore-fambak';
   static const cloudBackups = '/api/backup/cloud-backups';
   static const restoreCloudBackup = '/api/backup/restore-cloud-backup';

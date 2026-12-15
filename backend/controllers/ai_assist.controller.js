@@ -2,41 +2,11 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const aiService = require('../services/ai.service');
 async function resolveOutletIdAsync(req) {
-    const bodyOutletId = Number(req?.body?.outletId ?? req?.body?.outlet_id);
-    if (!isNaN(bodyOutletId) && bodyOutletId > 0) {
-        return bodyOutletId;
+    const outletId = Number(req.user?.outlet_id);
+    if (!Number.isSafeInteger(outletId) || outletId <= 0) {
+        throw new Error('An authenticated outlet is required.');
     }
-    const headerOutletId = Number(req?.headers?.['x-outlet-id'] ?? req?.headers?.['outlet_id'] ?? req?.headers?.['outlet-id']);
-    if (!isNaN(headerOutletId) && headerOutletId > 0) {
-        return headerOutletId;
-    }
-    const queryOutletId = Number(req?.query?.outlet_id ?? req?.query?.outletId);
-    if (!isNaN(queryOutletId) && queryOutletId > 0) {
-        return queryOutletId;
-    }
-    const rawCode = req?.body?.outletCode ?? req?.body?.outlet_code ??
-        req?.headers?.['x-outlet-code'] ?? req?.headers?.['outlet_code'] ??
-        req?.query?.outlet_code;
-    if (rawCode && req?.propertyDb) {
-        try {
-            const cleanCode = String(rawCode).trim();
-            const outRes = await req.propertyDb.query(`
-                SELECT id FROM outlets WHERE outlet_code = :cleanCode OR outlet_name ILIKE :cleanCode LIMIT 1
-            `, {
-                replacements: { cleanCode },
-                type: req.propertyDb.QueryTypes.SELECT
-            });
-            if (outRes && outRes.length > 0 && outRes[0].id) {
-                return Number(outRes[0].id);
-            }
-        }
-        catch (_) { }
-    }
-    const userOutletId = Number(req?.user?.outlet_id ?? req?.user?.outletId ?? req?.user?.property_id ?? req?.user?.propertyId);
-    if (!isNaN(userOutletId) && userOutletId > 0) {
-        return userOutletId;
-    }
-    return 1;
+    return outletId;
 }
 async function loadOutletAiConfig(propertyDb, outletId) {
     try {

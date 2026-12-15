@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { sendToGoogleScript } from "./driveService";
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const CONFIG_ENC_PATH = path.join(rootDir, "config.enc");
 const CLIENT_JSON_PATH = path.join(rootDir, "client.json");
 

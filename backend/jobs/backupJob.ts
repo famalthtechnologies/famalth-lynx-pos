@@ -8,8 +8,7 @@ const { retry } = require('../utils/retry');
 const { getBackupStatus, updateSyncSuccess } = require('../utils/backupTracker');
 
 // Define strict backup and log directories
-const isCompiled = typeof (process as any).pkg !== 'undefined';
-const baseDir = isCompiled ? path.dirname(process.execPath) : path.join(__dirname, '..');
+const baseDir = require('../utils/runtimeDataRoot')(path.join(__dirname, '..'));
 const BACKUP_DIR = path.join(baseDir, 'backups');
 const LOG_FILE = path.join(baseDir, 'backup-log.txt');
 const activeBackupJobs = new Set<string>();

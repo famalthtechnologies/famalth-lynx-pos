@@ -1,16 +1,42 @@
-import { sendOtpEmail } from "./emailService";
+import { randomBytes, randomInt } from "crypto";
+import { sendEmail } from "./emailService";
 
-const setupOtpStore = new Map<string, { otp: string; expiresAt: number; lastSentAt: number }>();
+const setupOtpStore = new Map<string, { otp: string; expiresAt: number; lastSentAt: number; attempts: number }>();
+
+const verifiedSetupEmails = new Map<string, { token: string; expiresAt: number }>();
+
+export function hasVerifiedSetupEmail(email: unknown, token: unknown): boolean {
+    if (typeof email !== 'string' || typeof token !== 'string') return false;
+    const key = email.trim().toLowerCase();
+    const verified = verifiedSetupEmails.get(key);
+    if (!verified) return false;
+    if (verified.expiresAt <= Date.now()) {
+        verifiedSetupEmails.delete(key);
+        return false;
+    }
+    return verified.token === token;
+}
+
+export function clearVerifiedSetupEmail(email: string, token: string) {
+    if (hasVerifiedSetupEmail(email, token)) verifiedSetupEmails.delete(email.trim().toLowerCase());
+}
 
 export const requestSetupOtp = async (req: any, res: any) => {
     const { email } = req.body;
 
     try {
-        if (!email || !email.includes("@")) {
+        if (typeof email !== "string" || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
             return res.status(400).json({ success: false, message: "Valid email is required." });
         }
 
         const emailKey = email.toLowerCase().trim();
+        const now = Date.now();
+        for (const [key, record] of setupOtpStore) {
+            if (record.expiresAt <= now) setupOtpStore.delete(key);
+        }
+        for (const [key, record] of verifiedSetupEmails) {
+            if (record.expiresAt <= now) verifiedSetupEmails.delete(key);
+        }
 
         const existingRecord = setupOtpStore.get(emailKey);
         if (existingRecord) {
@@ -21,15 +47,21 @@ export const requestSetupOtp = async (req: any, res: any) => {
             }
         }
 
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+        const otpCode = String(randomInt(0, 1_000_000)).padStart(6, "0");
 
         setupOtpStore.set(emailKey, {
             otp: otpCode,
             expiresAt: Date.now() + 600000,
-            lastSentAt: Date.now()
+            lastSentAt: Date.now(),
+            attempts: 0
         });
 
-        await sendOtpEmail(emailKey, otpCode, "Outlet Setup Verification");
+        const sent = await sendEmail(emailKey, 'Famalth Lynx outlet verification',
+            `<p>Your outlet verification code is <strong>${otpCode}</strong>. It expires in 10 minutes.</p>`);
+        if (!sent) {
+            setupOtpStore.delete(emailKey);
+            return res.status(502).json({ success: false, message: 'Could not send verification email.' });
+        }
 
         res.json({ success: true, message: "Verification code sent to your email." });
 
@@ -63,13 +95,19 @@ export const verifySetupOtp = async (req: any, res: any) => {
         }
 
         const trimmedOtp = otp.toString().trim();
+        if (storedRecord.attempts >= 5) {
+            return res.status(429).json({ success: false, message: 'Too many attempts. Request a new code.' });
+        }
         if (storedRecord.otp !== trimmedOtp) {
+            storedRecord.attempts++;
             return res.status(401).json({ success: false, message: "Invalid verification code." });
         }
 
         setupOtpStore.delete(emailKey);
 
-        res.json({ success: true, message: "Email verified successfully." });
+        const setup_token = randomBytes(32).toString('hex');
+        verifiedSetupEmails.set(emailKey, { token: setup_token, expiresAt: Date.now() + 30 * 60_000 });
+        res.json({ success: true, message: "Email verified successfully.", setup_token });
 
     } catch (error: any) {
         console.error(`[SETUP_VERIFY] Verify Error: ${error.message}`);
@@ -79,6 +117,8 @@ export const verifySetupOtp = async (req: any, res: any) => {
 
 module.exports = {
     requestSetupOtp,
-    verifySetupOtp
+    verifySetupOtp,
+    hasVerifiedSetupEmail,
+    clearVerifiedSetupEmail
 };
 export default module.exports;

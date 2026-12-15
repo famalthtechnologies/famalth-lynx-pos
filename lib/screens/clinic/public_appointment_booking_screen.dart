@@ -245,18 +245,25 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
   }
 
   Future<void> _fetchPatientHistory() async {
-    String q = '';
-    if (_patientProfile != null) {
-      q = (_patientProfile!['phone'] ?? _patientProfile!['email'] ?? '').toString().trim();
-      _historyLookupCtrl.text = q;
-    } else {
-      q = _historyLookupCtrl.text.trim();
+    if (_patientProfile == null) {
+      if (mounted) {
+        setState(() {
+          _patientHistory = [];
+          _patientSubscriptions = [];
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please verify your email or sign in to view your medical records.'),
+          ),
+        );
+      }
+      return;
     }
 
+    final q = (_patientProfile!['phone'] ?? _patientProfile!['email'] ?? '').toString().trim();
+    _historyLookupCtrl.text = q;
+
     if (q.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter your registered email or phone to view history')),
-      );
       return;
     }
 
@@ -1376,35 +1383,48 @@ class _PublicAppointmentBookingScreenState extends State<PublicAppointmentBookin
                         ),
                       ),
                     ] else ...[
-                      // Not logged in: lookup via phone / email
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _historyLookupCtrl,
-                              decoration: InputDecoration(
-                                labelText: 'Registered Mobile Phone or Email',
-                                prefixIcon: const Icon(Icons.phone_android_rounded, size: 20),
-                                hintText: 'Enter your phone or email to view your records',
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                isDense: true,
+                      // Require email verification / sign-in before exposing medical records
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_outline_rounded, color: primaryTeal, size: 24),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Email Verification Required',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: darkSlate),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'For your privacy, please sign in or verify your email with OTP to view your appointments, prescriptions, and therapy packages.',
+                                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                                  ),
+                                ],
                               ),
-                              onSubmitted: (_) => _fetchPatientHistory(),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          ElevatedButton.icon(
-                            onPressed: _fetchPatientHistory,
-                            icon: const Icon(Icons.search, size: 16),
-                            label: const Text('View My Records'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryTeal,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            const SizedBox(width: 12),
+                            ElevatedButton.icon(
+                              onPressed: () => _openRegistrationModal(),
+                              icon: const Icon(Icons.verified_user_outlined, size: 16),
+                              label: const Text('Verify Email / Sign In'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: primaryTeal,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ],

@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('./runtimeDataRoot')();
 const STATUS_FILE = path.join(rootDir, 'backup_status.json');
 
 export interface BackupStatusRecord {

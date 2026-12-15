@@ -1,3 +1,4 @@
+import { normalizeOutletCountry } from './outletCountry';
 import fs from 'fs';
 import path from 'path';
 import initMasterModels from '../models/master';
@@ -19,7 +20,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
   }
 
   isSyncInProgress = true;
-  const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+  const rootDir = require('./runtimeDataRoot')();
   
   const candidateClientPaths = [
     path.join(rootDir, 'client.json'),
@@ -56,6 +57,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
           for (const item of clients) {
             const clientCode = item.outlet_code || (item.client_id ? `CLIENT-${item.client_id.substring(0, 8)}` : null);
             if (!clientCode) continue;
+            const country = normalizeOutletCountry(item.country);
 
             const [tenant] = await MasterTenant.findOrCreate({
               where: { client_code: clientCode },
@@ -64,7 +66,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
                 client_code: clientCode,
                 legal_name: item.property_name || 'Retail Client',
                 trade_name: item.property_name || 'Retail Client',
-                contact_email: item.contact_email || 'admin@client.com',
+                contact_email: item.contact_email || '',
                 contact_phone: String(item.contact_phone || ''),
                 tax_identifier: item.tax_id || '',
                 status: item.status || 'ACTIVE',
@@ -74,6 +76,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
                   folderId: item.folderId || '',
                   machine_id: item.machine_id || '',
                   db_name: item.db_name || 'POSINVRETAIL',
+                  ...(country ? { country } : {}),
                 },
               },
             });
@@ -88,6 +91,7 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
                 outlet_code: outletCode,
                 outlet_name: item.property_name || 'Main Outlet',
                 outlet_type: 'RETAIL',
+                country,
                 hardware_machine_id: item.machine_id || '',
                 is_active: item.status === 'ACTIVE',
                 is_kill_switched: item.status === 'SUSPENDED' || item.status === 'DEACTIVATED',
@@ -148,78 +152,8 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
         dbOutlets = rows || [];
       }
 
-      for (const o of dbOutlets) {
-        const rawOutlet = o.toJSON ? o.toJSON() : o;
-        const code = rawOutlet.outlet_code;
-        if (!code) continue;
-
-        let masterOutlet = await MasterOutlet.findOne({
-          where: { outlet_code: code },
-          include: [{ model: MasterTenant, as: 'tenant' }]
-        });
-
-        let tenant = (masterOutlet as any)?.tenant;
-
-        if (!tenant) {
-          tenant = await MasterTenant.findOne({ where: { client_code: code } });
-          if (!tenant) {
-            tenant = await MasterTenant.create({
-              client_code: code,
-              legal_name: rawOutlet.outlet_name || `Store ${code}`,
-              trade_name: rawOutlet.outlet_name || `Store ${code}`,
-              contact_email: rawOutlet.contact_email || `admin_${code.toLowerCase()}@retailpos.local`,
-              contact_phone: String(rawOutlet.contact_phone || ''),
-              tax_identifier: rawOutlet.tax_id || '',
-              status: rawOutlet.is_active ? 'ACTIVE' : 'SUSPENDED',
-              pin_hash: rawOutlet.recovery_pin_hash || null,
-              rm_id: null,
-              custom_metadata: {
-                registered_via: 'LOCAL_DATABASE_SYNC',
-                synced_at: new Date().toISOString()
-              }
-            });
-          }
-        }
-
-        const tenantId = (tenant as any)?.id || (tenant as any)?.get?.('id');
-
-        if (!masterOutlet) {
-          masterOutlet = await MasterOutlet.create({
-            tenant_id: tenantId,
-            outlet_code: code,
-            outlet_name: rawOutlet.outlet_name || `${rawOutlet.outlet_code} Main`,
-            outlet_type: rawOutlet.outlet_type || 'RETAIL',
-            is_active: rawOutlet.is_active !== false,
-            is_kill_switched: false,
-            last_ping_at: new Date()
-          });
-        }
-
-        const isCloud = isCloudEnvironment();
-        const activeLic = await MasterLicense.findOne({ where: { tenant_id: tenantId } });
-        if (!activeLic) {
-          const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
-          await MasterLicense.create({
-            tenant_id: tenantId,
-            license_key: `LIC-${code}-${Date.now().toString(36).toUpperCase()}`,
-            tier_name: isCloud ? 'CLOUD_PENDING_ACTIVATION' : 'ENTERPRISE_UNLIMITED',
-            max_outlets: 10,
-            max_terminals: 20,
-            valid_from: isCloud ? yesterday : new Date(),
-            valid_till: isCloud ? yesterday : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-            warning_zone_days: isCloud ? 0 : 15,
-            grace_period_days: isCloud ? 0 : 15,
-            subscription_amount: 4999.00,
-            tax_percentage: 18.00,
-            payment_status: isCloud ? 'UNPAID' : 'PAID',
-            is_perpetual: false,
-            status: isCloud ? 'EXPIRED' : 'ACTIVE'
-          });
-        }
-
-        try {
-          invalidateLicenseCache(code);
-        } catch (_) {}
+      for (const outlet of dbOutlets) {
+        await syncDatabaseOutletToMaster({ MasterTenant, MasterOutlet, MasterLicense }, outlet);
       }
 
       console.log(`✅ [MASTER_SYNC] Verified/synced ${dbOutlets.length} database outlets into Master Enterprise Control Plane.`);
@@ -233,6 +167,104 @@ export async function syncClientsJsonToMaster(db: any, force: boolean = false) {
   } finally {
     isSyncInProgress = false;
   }
+}
+
+type OutletSyncModels = Pick<ReturnType<typeof initMasterModels>, 'MasterTenant' | 'MasterOutlet' | 'MasterLicense'>;
+
+export async function syncDatabaseOutletToMaster(
+  { MasterTenant, MasterOutlet, MasterLicense }: OutletSyncModels,
+  o: any,
+) {
+  const rawOutlet = o.toJSON ? o.toJSON() : o;
+  const code = rawOutlet.outlet_code;
+  if (!code) return;
+  const country = normalizeOutletCountry(rawOutlet.country);
+
+  let masterOutlet = await MasterOutlet.findOne({
+    where: { outlet_code: code },
+    include: [{ model: MasterTenant, as: 'tenant' }]
+  });
+
+  let tenant = (masterOutlet as any)?.tenant;
+
+  if (!tenant) {
+    tenant = await MasterTenant.findOne({ where: { client_code: code } });
+    if (!tenant) {
+      tenant = await MasterTenant.create({
+        client_code: code,
+        legal_name: rawOutlet.outlet_name || `Store ${code}`,
+        trade_name: rawOutlet.outlet_name || `Store ${code}`,
+        contact_email: rawOutlet.contact_email || '',
+        contact_phone: String(rawOutlet.contact_phone || ''),
+        tax_identifier: rawOutlet.tax_id || '',
+        status: rawOutlet.is_active ? 'ACTIVE' : 'SUSPENDED',
+        pin_hash: rawOutlet.recovery_pin_hash || null,
+        rm_id: null,
+        custom_metadata: {
+          registered_via: 'LOCAL_DATABASE_SYNC',
+          ...(country ? { country } : {}),
+          synced_at: new Date().toISOString()
+        }
+      });
+    }
+  }
+
+  const registeredEmail = rawOutlet.contact_email?.trim();
+  const savedEmail = (tenant.contact_email || '').trim().toLowerCase();
+  if (tenant.client_code === code && registeredEmail &&
+      !registeredEmail.toLowerCase().endsWith('.local') &&
+      (!savedEmail || savedEmail.endsWith('.local') || savedEmail === 'admin@client.com')) {
+    await tenant.update({ contact_email: registeredEmail });
+  }
+
+  if (country && !tenant.custom_metadata?.country) {
+    await tenant.update({ custom_metadata: { ...tenant.custom_metadata, country } });
+  }
+
+  const tenantId = (tenant as any)?.id || (tenant as any)?.get?.('id');
+
+  if (!masterOutlet) {
+    masterOutlet = await MasterOutlet.create({
+      tenant_id: tenantId,
+      outlet_code: code,
+      outlet_name: rawOutlet.outlet_name || `${rawOutlet.outlet_code} Main`,
+      outlet_type: rawOutlet.outlet_type || 'RETAIL',
+      country,
+      is_active: rawOutlet.is_active !== false,
+      is_kill_switched: false,
+      last_ping_at: new Date()
+    });
+  }
+
+  if (country && masterOutlet.country !== country) {
+    await masterOutlet.update({ country });
+  }
+
+  const isCloud = isCloudEnvironment();
+  const activeLic = await MasterLicense.findOne({ where: { tenant_id: tenantId } });
+  if (!activeLic) {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    await MasterLicense.create({
+      tenant_id: tenantId,
+      license_key: `LIC-${code}-${Date.now().toString(36).toUpperCase()}`,
+      tier_name: isCloud ? 'CLOUD_PENDING_ACTIVATION' : 'ENTERPRISE_UNLIMITED',
+      max_outlets: 10,
+      max_terminals: 20,
+      valid_from: isCloud ? yesterday : new Date(),
+      valid_till: isCloud ? yesterday : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+      warning_zone_days: isCloud ? 0 : 15,
+      grace_period_days: isCloud ? 0 : 15,
+      subscription_amount: 4999.00,
+      tax_percentage: 18.00,
+      payment_status: isCloud ? 'UNPAID' : 'PAID',
+      is_perpetual: false,
+      status: isCloud ? 'EXPIRED' : 'ACTIVE'
+    });
+  }
+
+  try {
+    invalidateLicenseCache(code);
+  } catch (_) {}
 }
 
 export const ensureMasterDatabaseSync = syncClientsJsonToMaster;

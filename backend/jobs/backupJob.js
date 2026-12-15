@@ -13,8 +13,7 @@ const { uploadBackupViaScript, cleanOldBackups } = require('../modules/driveServ
 const { retry } = require('../utils/retry');
 const { getBackupStatus, updateSyncSuccess } = require('../utils/backupTracker');
 // Define strict backup and log directories
-const isCompiled = typeof process.pkg !== 'undefined';
-const baseDir = isCompiled ? path_1.default.dirname(process.execPath) : path_1.default.join(__dirname, '..');
+const baseDir = require('../utils/runtimeDataRoot')(path_1.default.join(__dirname, '..'));
 const BACKUP_DIR = path_1.default.join(baseDir, 'backups');
 const LOG_FILE = path_1.default.join(baseDir, 'backup-log.txt');
 const activeBackupJobs = new Set();
@@ -122,6 +121,7 @@ function cleanOldLocalBackups(dir, outletCode) {
         byDay.get(dayKey).push(f);
     }
     for (const [dayKey, dayFiles] of byDay.entries()) {
+        // dayFiles is already sorted newest-first
         const maxKeepForDay = dayKey === todayKey ? 12 : 1;
         if (dayFiles.length > maxKeepForDay) {
             const toDelete = dayFiles.slice(maxKeepForDay);
@@ -169,7 +169,7 @@ async function isOutletCloudBackupEnabled(activeDb, outletCode, outletId) {
     }
     catch (_) { }
     const localStatus = getBackupStatus(outletCode);
-    return (localStatus === null || localStatus === void 0 ? void 0 : localStatus.isCloudEnabled) === true;
+    return localStatus?.isCloudEnabled === true;
 }
 async function startBackupJob(client, config) {
     const outletCode = client && client.outlet_code ? client.outlet_code : "unknown";
@@ -180,7 +180,7 @@ async function startBackupJob(client, config) {
     const { withDistributedLock } = require('../utils/distributedLock');
     const propertyDb = require('../db/models');
     activeBackupJobs.add(outletCode);
-    const staggerMinute = getStaggeredMinute(outletCode, client === null || client === void 0 ? void 0 : client.staggerMinute);
+    const staggerMinute = getStaggeredMinute(outletCode, client?.staggerMinute);
     const cronExpr = `${staggerMinute} * * * *`;
     logMessage(`Backup scheduler initialized for [${outletCode}]. Running cron: ${cronExpr}`);
     node_cron_1.default.schedule(cronExpr, async () => {
@@ -188,7 +188,7 @@ async function startBackupJob(client, config) {
             try {
                 const { TenantBackupService } = require('../services/tenantBackup.service');
                 const activeDb = propertyDb.sequelize || propertyDb;
-                const isCloudEnabled = await isOutletCloudBackupEnabled(activeDb, outletCode, client === null || client === void 0 ? void 0 : client.outlet_id);
+                const isCloudEnabled = await isOutletCloudBackupEnabled(activeDb, outletCode, client?.outlet_id);
                 if (!isCloudEnabled) {
                     logMessage(`Skipping auto-backup for outlet [${outletCode}]: cloud/auto backup is disabled.`);
                     return;
@@ -200,7 +200,7 @@ async function startBackupJob(client, config) {
                 logMessage(`Hourly backup job started for outlet [${outletCode}]. Securing into proprietary .fambak archive...`);
                 const fambakResult = await retry(() => TenantBackupService.createFambakBackup(activeDb, {
                     scope: 'OUTLET',
-                    outletId: client === null || client === void 0 ? void 0 : client.outlet_id,
+                    outletId: client?.outlet_id,
                     outletCode: outletCode,
                     saveToDrive: true
                 }));

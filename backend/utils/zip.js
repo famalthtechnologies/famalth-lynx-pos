@@ -10,8 +10,7 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const ALGORITHM = "aes-256-cbc";
 const SECRET = process.env.BACKUP_SECRET || "my_super_secret_key";
-const isCompiled = typeof process.pkg !== "undefined";
-const baseDir = isCompiled ? path_1.default.dirname(process.execPath) : path_1.default.join(__dirname, "..");
+const baseDir = require('./runtimeDataRoot')(path_1.default.join(__dirname, ".."));
 function getKey() {
     return crypto_1.default.createHash("sha256").update(SECRET).digest();
 }

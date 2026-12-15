@@ -1,8 +1,14 @@
 import bcrypt from "bcryptjs";
-import { sendOtpEmail, sendUsernameRecoveryEmail } from "./emailService";
+import { randomInt } from 'node:crypto';
+import { sendEmail, sendUsernameRecoveryEmail } from "./emailService";
+import { findRecoveryOutlet } from '../controllers/public/recoveryDirectory';
 
 // Key format: "outletCode_username" -> Value: { otp: "123456", expiresAt: 123456789 }
-const resetOtpStore = new Map<string, { otp: string; expiresAt: number; issuedAt: number }>();
+const resetOtpStore = new Map<string, { otp: string; email: string; expiresAt: number; issuedAt: number; attempts: number }>();
+
+async function recoveryEmail(db: any, code: string) {
+    return String((await findRecoveryOutlet(db, code))?.client?.contact_email || '').trim().toLowerCase();
+}
 
 // Helper to mask email (e.g., admin@hotel.com -> a***n@hotel.com)
 function maskEmail(email: string): string {
@@ -36,7 +42,8 @@ export const requestPasswordResetOtp = async (req: any, res: any) => {
             return res.status(404).json({ success: false, message: "Invalid or inactive Outlet Code." });
         }
 
-        if (!outlet.contact_email) {
+        const email = await recoveryEmail(req.propertyDb, outlet.outlet_code);
+        if (!email) {
             return res.status(400).json({
                 success: false,
                 message: "No registered email found for this outlet. Cannot perform OTP recovery."
@@ -68,23 +75,24 @@ export const requestPasswordResetOtp = async (req: any, res: any) => {
         }
 
         // 4. Generate 6-digit OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+        const otpCode = String(randomInt(100000, 1000000));
 
         // 5. Store OTP in memory (Valid for 10 minutes)
         resetOtpStore.set(storeKey, {
             otp: otpCode,
+            email, attempts: 0,
             expiresAt: Date.now() + 600000, // 10 mins
             issuedAt: Date.now()
         });
 
         // 6. Send Email using the emailService
-        await sendOtpEmail(
-            outlet.contact_email,
-            otpCode,
-            `Password Reset Request for ${username}`
-        );
+        if (await sendEmail(email, 'Famalth Lynx password reset code',
+            '<p>Your password reset code is <strong>' + otpCode + '</strong>. It expires in ten minutes.</p>') !== true) {
+            resetOtpStore.delete(storeKey);
+            throw new Error('Unable to send the code to the registered email.');
+        }
 
-        const maskedEmail = maskEmail(outlet.contact_email);
+        const maskedEmail = maskEmail(email);
 
         res.json({
             success: true,
@@ -140,6 +148,7 @@ export const resetPasswordWithOtp = async (req: any, res: any) => {
 
         // 3. Validate OTP Match
         if (storedRecord.otp !== otp.toString().trim()) {
+            if (++storedRecord.attempts >= 5) resetOtpStore.delete(storeKey);
             return res.status(401).json({
                 success: false,
                 message: "Invalid OTP code."
@@ -148,11 +157,16 @@ export const resetPasswordWithOtp = async (req: any, res: any) => {
 
         // 4. Find the user in the database
         const outlet = await req.propertyDb.models.outlets.findOne({
-            where: { outlet_code: outletCode }
+            where: { outlet_code: outletCode, is_active: true }
         });
+        if (!outlet || await recoveryEmail(req.propertyDb, outlet.outlet_code) !== storedRecord.email ||
+            resetOtpStore.get(storeKey) !== storedRecord) {
+            return res.status(403).json({ success: false, message: 'Request a new password reset code.' });
+        }
+        resetOtpStore.delete(storeKey);
 
         const user = await req.propertyDb.models.users.findOne({
-            where: { username: username, outlet_id: outlet.id }
+            where: { username: username, outlet_id: outlet.id, is_active: true }
         });
 
         if (!user) {
@@ -165,9 +179,6 @@ export const resetPasswordWithOtp = async (req: any, res: any) => {
         await user.update({
             password_hash: newHash
         });
-
-        // 6. Clear the OTP so it cannot be reused
-        resetOtpStore.delete(storeKey);
 
         console.log(`[PWD_RECOVERY] Password successfully reset for ${username} at ${outletCode}`);
 
@@ -208,14 +219,15 @@ export const recoverUsername = async (req: any, res: any) => {
             });
         }
 
-        if (!outlet.contact_email) {
+        const registeredEmail = await recoveryEmail(req.propertyDb, outlet.outlet_code);
+        if (!registeredEmail) {
             return res.status(400).json({
                 success: false,
                 message: "No registered email is saved for this outlet."
             });
         }
 
-        if (outlet.contact_email.toLowerCase() !== email.toLowerCase().trim()) {
+        if (registeredEmail !== email.toLowerCase().trim()) {
             return res.status(404).json({
                 success: false,
                 message: "Entered email is wrong. Please enter the current registered email for this outlet."
@@ -242,9 +254,9 @@ export const recoverUsername = async (req: any, res: any) => {
         const usernameArray = users.map(u => u.username);
 
         // 4. Send the email
-        await sendUsernameRecoveryEmail(outlet.contact_email, usernameArray, outlet.outlet_name);
+        await sendUsernameRecoveryEmail(registeredEmail, usernameArray, outlet.outlet_name);
 
-        const maskedEmail = maskEmail(outlet.contact_email);
+        const maskedEmail = maskEmail(registeredEmail);
 
         res.json({
             success: true,

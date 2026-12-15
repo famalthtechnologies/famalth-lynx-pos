@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.maintenanceService = void 0;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const STATE_FILE = path_1.default.join(rootDir, 'maintenance_state.json');
 class MaintenanceService {
     static instance;

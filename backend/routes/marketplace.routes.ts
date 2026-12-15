@@ -30,11 +30,11 @@ router.get('/vendors', async (req: any, res: Response) => {
                         COALESCE(p.email, o.contact_email, '') as email,
                         COALESCE(p.gst_no, o.tax_id, '') as gstin,
                         COALESCE(o.outlet_type, 'DISTRIBUTOR') as outlet_type,
-                        COALESCE(o.is_distributor, true) as is_distributor
+                        COALESCE(o.is_distributor, false) as is_distributor
                     FROM outlets o
                     LEFT JOIN property_info p ON (p.outlet_id = o.id OR p.id = o.id)
                     WHERE o.is_active = true
-                      AND COALESCE(o.is_distributor, true) = true
+                      AND o.is_distributor = true
                 `;
                 if (currentOutletId) {
                     outletSql += ` AND o.id != ${Number(currentOutletId)}`;
@@ -131,15 +131,28 @@ router.get('/vendors', async (req: any, res: Response) => {
 // Toggles whether an outlet on the platform is registered as a public distributor
 router.post('/distributor-status', async (req: any, res: Response) => {
     try {
-        const outletId = req.user?.outlet_id || req.body?.outlet_id;
+        let outletId: any = req.user?.outlet_id || req.outlet?.id || req.body?.outlet_id || req.headers['x-outlet-id'];
         const { is_distributor } = req.body;
-        if (!outletId) {
+        const db = req.propertyDb || require('../db/models');
+        if (db) {
+            await db.query('ALTER TABLE outlets ADD COLUMN IF NOT EXISTS is_distributor BOOLEAN DEFAULT FALSE').catch(() => {});
+        }
+        if (typeof outletId === 'string' && outletId.trim().toUpperCase().startsWith('OUTLET') && db) {
+            const [rows] = await db.query(
+                'SELECT id FROM outlets WHERE UPPER(outlet_code) = UPPER(:code) LIMIT 1',
+                { replacements: { code: outletId.trim() } }
+            );
+            if (Array.isArray(rows) && rows.length > 0) {
+                outletId = rows[0].id;
+            }
+        }
+        const numericOutletId = parseInt(String(outletId || ''), 10);
+        if (!numericOutletId || isNaN(numericOutletId)) {
             return res.status(400).json({ success: false, message: 'Outlet ID is required' });
         }
-        const db = req.propertyDb || require('../db/models');
         await db.query(
             'UPDATE outlets SET is_distributor = :is_distributor WHERE id = :outletId',
-            { replacements: { is_distributor: Boolean(is_distributor), outletId } }
+            { replacements: { is_distributor: Boolean(is_distributor), outletId: numericOutletId } }
         );
         return res.json({ success: true, message: 'Distributor status updated successfully' });
     } catch (err: any) {

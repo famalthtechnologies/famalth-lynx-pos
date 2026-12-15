@@ -1,57 +1,12 @@
 import express from 'express';
 import BackupManagementController from '../controllers/backup/backupManagement.controller';
+import { enrollLocalOutletBackupKey } from '../controllers/public/backupKeyRecovery';
 
 const rawAuth = require('../middlewares/auth.middleware');
 const authMiddleware = rawAuth.authMiddleware || rawAuth.default || rawAuth;
 
 const rawOutlet = require('../middlewares/outlet.middleware');
 const outletMiddleware = rawOutlet.outletMiddleware || rawOutlet.default || rawOutlet;
-
-const rawJwt = require('../utils/jwt.util');
-const jwtUtil = rawJwt.default || rawJwt;
-
-/**
- * Flexible download authentication middleware:
- * - Checks Bearer Authorization header
- * - Checks ?token= query parameter (for direct browser downloads)
- * - Allows local loopback (127.0.0.1, ::1, localhost) on local POS terminals
- */
-const downloadAuthMiddleware = async (req: express.Request, res: express.Response, next: express.NextFunction): Promise<any> => {
-  try {
-    const token = req.headers.authorization?.split(' ')[1] || (req.query?.token as string);
-    if (token) {
-      try {
-        const data: any = jwtUtil.verify(token);
-        req.user = { ...data, id: data.user_id || data.id };
-        (req as any).outlet_id = data.outlet_id;
-        (req as any).outlet_code = data.outlet_code;
-        return next();
-      } catch (err: any) {
-        // Token was provided but failed verification; continue to loopback check
-      }
-    }
-
-    const ip = req.ip || req.socket?.remoteAddress || '';
-    const isLoopback =
-      ip.includes('127.0.0.1') ||
-      ip === '::1' ||
-      ip.includes('localhost') ||
-      req.hostname === 'localhost' ||
-      req.hostname === '127.0.0.1';
-
-    if (isLoopback) {
-      req.user = { role: 'SUPER_ADMIN', permissions: ['*'] };
-      return next();
-    }
-
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication token required to download backup. Please login or pass ?token= parameter.'
-    });
-  } catch (err: any) {
-    return res.status(401).json({ success: false, message: 'Authentication failed' });
-  }
-};
 
 const router = express.Router();
 
@@ -61,11 +16,11 @@ router.get('/storage-stats', authMiddleware, outletMiddleware, BackupManagementC
 // 1b. Enterprise console complete & outlet-wise storage analytics
 router.get('/enterprise-storage', authMiddleware, BackupManagementController.getEnterpriseStorageStats);
 
-// 2. Take tenant-isolated backup (Downloadable .posbak)
+// 2. Compatibility endpoint for creating a single-outlet .fambak.
 router.post('/tenant-backup', authMiddleware, outletMiddleware, BackupManagementController.createTenantBackup);
 
 // 3. Direct download backup file
-router.get('/download/:filename', downloadAuthMiddleware, BackupManagementController.downloadBackup);
+router.get('/download/:filename', authMiddleware, BackupManagementController.downloadBackup);
 
 // 4. Restore / migrate tenant backup
 router.post('/restore-tenant-backup', authMiddleware, outletMiddleware, BackupManagementController.restoreTenantBackup);
@@ -78,12 +33,16 @@ router.post('/system-backup', authMiddleware, BackupManagementController.createS
 
 // 7. Enterprise restore full system backup (Super Admin)
 router.post('/restore-system-backup', authMiddleware, BackupManagementController.restoreSystemBackup);
+router.post('/outlets/:outletId/export', authMiddleware, BackupManagementController.exportCompleteOutlet);
+router.post('/outlets/:outletId/restore', authMiddleware, BackupManagementController.restoreCompleteOutlet);
 
 // 8. Granular .fambak archive backup (All Outlets or Scoped Outlet)
 router.post('/create-fambak', authMiddleware, outletMiddleware, BackupManagementController.createFambakBackup);
+router.post('/outlet-key', authMiddleware, outletMiddleware, enrollLocalOutletBackupKey);
 
 // 9. Pre-inspect backup manifest
 router.post('/inspect-backup', authMiddleware, outletMiddleware, BackupManagementController.inspectBackupManifest);
+router.post('/outlet-drive-backup', authMiddleware, outletMiddleware, BackupManagementController.downloadOutletDriveBackup);
 
 // 10. Restore .fambak archive (Selective Outlet Restore or Full Enterprise)
 router.post('/restore-fambak', authMiddleware, outletMiddleware, BackupManagementController.restoreFambakBackup);

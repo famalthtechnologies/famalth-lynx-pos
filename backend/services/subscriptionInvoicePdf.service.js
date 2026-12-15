@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SubscriptionInvoicePdfService = void 0;
 exports.generateSubscriptionInvoicePdf = generateSubscriptionInvoicePdf;
+const tenantBillingCurrency_1 = require("./tenantBillingCurrency");
 const pdfkit_1 = __importDefault(require("pdfkit"));
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
@@ -26,8 +27,9 @@ function resolveCurrencySymbol(currency, explicitSym) {
         case 'AED':
             return 'AED ';
         case 'INR':
-        default:
             return '₹';
+        default:
+            return c + ' ';
     }
 }
 /**
@@ -77,8 +79,8 @@ function generateSubscriptionInvoicePdf(data) {
             }
             const currency = (data.pricing.currency || 'INR').toUpperCase();
             const sym = resolveCurrencySymbol(currency, data.pricing.currencySymbol);
-            const taxName = (data.pricing.taxName || (currency === 'INR' ? 'GST' : currency === 'USD' ? 'Sales Tax' : 'VAT')).trim();
-            const country = (data.pricing.country || data.tenant.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'International')).trim();
+            const country = (data.pricing.country || data.tenant.country || 'International').trim();
+            const taxName = (data.pricing.taxName || (0, tenantBillingCurrency_1.subscriptionTaxLabel)(country)).trim();
             const leftX = 54;
             const contentW = 487; // 595.28 - 108 = 487.28 printable width
             const rightX = 285;
@@ -201,7 +203,7 @@ function generateSubscriptionInvoicePdf(data) {
             doc.fillColor('#3C4043').fontSize(8.5).font(fontRegular).text(`Subtotal in ${currency}`, rightX, sumY);
             doc.fillColor('#202124').fontSize(8.5).font(fontRegular).text(`${sym}${subtotal.toFixed(2)}`, rightX, sumY, { align: 'right', width: rightW });
             sumY += 14;
-            const isIndiaGST = taxName.toUpperCase() === 'GST' && (country.toLowerCase().includes('india') || currency === 'INR');
+            const isIndiaGST = taxName.toUpperCase() === 'GST' && /^(india|in|ind)$/i.test(country);
             if (isIndiaGST) {
                 const halfRate = (taxRate / 2).toFixed(1);
                 const halfAmount = (taxAmount / 2).toFixed(2);

@@ -2263,7 +2263,6 @@ exports.getOpeningBalances = async (req: any, res: any) => {
 
 exports.getExpenseReport = async (req, res) => {
     try {
-        console.log("--- getExpenseReport Hit ---");
         const [info] = await req.propertyDb.query("SELECT current_database(), current_schema(), current_user");
         console.log("Database Info from HTTP Server:", info[0]);
         console.log("req.user:", req.user);
@@ -2284,8 +2283,6 @@ exports.getExpenseReport = async (req, res) => {
             where['$category.category_name$'] = { [Op.iLike]: `%${req.query.category}%` };
         }
 
-        console.log("getExpenseReport query where:", where);
-
         const data = await req.propertyDb.models.expenses.findAll({
             where,
             include: [
@@ -2294,11 +2291,8 @@ exports.getExpenseReport = async (req, res) => {
                 { model: req.propertyDb.models.expense_categories, as: 'category', required: false },
                 { model: req.propertyDb.models.supplier_master, as: 'vendor', required: false }
             ],
-            order: [['payment_date', 'DESC'], ['created_at', 'DESC']],
-            logging: (sql) => console.log("SQL QUERY:", sql)
+            order: [['payment_date', 'DESC'], ['created_at', 'DESC']]
         });
-
-        console.log("getExpenseReport query returned count:", data.length);
 
         const expenseIds = data.map(e => String(e.id));
         const ledgerEntries = expenseIds.length > 0 ? await req.propertyDb.models.cash_ledger.findAll({

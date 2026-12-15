@@ -10,7 +10,7 @@ exports.createTaxGroup = createTaxGroup;
 exports.updateTaxGroup = updateTaxGroup;
 exports.deleteTaxGroup = deleteTaxGroup;
 function getDefaultTaxGroupsForCountry(country) {
-    const norm = (country || 'INDIA').toString().trim().toUpperCase();
+    const norm = (country || '').trim().toUpperCase();
     if (norm.includes('INDIA') || norm === 'IN' || norm === 'IND') {
         return [
             {
@@ -88,44 +88,6 @@ function getDefaultTaxGroupsForCountry(country) {
                 is_tax_inclusive: false,
                 components: [
                     { component_code: 'IGST_28', component_name: 'IGST', rate: 28.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            }
-        ];
-    }
-    if (norm.includes('USA') || norm.includes('UNITED STATES') || norm === 'US') {
-        return [
-            {
-                group_name: 'USA Zero / Exempt (0%)',
-                group_code: 'USA_EXEMPT',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'EXEMPT_0', component_name: 'Exempt', rate: 0.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            },
-            {
-                group_name: 'USA Standard Sales Tax (6.25%)',
-                group_code: 'USA_SALES_6.25',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'STATE_TAX_6.25', component_name: 'State Sales Tax', rate: 6.25, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            },
-            {
-                group_name: 'USA Retail Sales Tax (7.25%)',
-                group_code: 'USA_SALES_7.25',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'STATE_TAX_6', component_name: 'State Sales Tax', rate: 6.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' },
-                    { component_code: 'LOCAL_TAX_1.25', component_name: 'Local County Tax', rate: 1.25, calculation_order: 2, calculation_type: 'FLAT_PERCENT' }
-                ]
-            },
-            {
-                group_name: 'USA Combined Sales Tax (8.25%)',
-                group_code: 'USA_SALES_8.25',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'STATE_TAX_6.25', component_name: 'State Sales Tax', rate: 6.25, calculation_order: 1, calculation_type: 'FLAT_PERCENT' },
-                    { component_code: 'CITY_TAX_2', component_name: 'City Sales Tax', rate: 2.0, calculation_order: 2, calculation_type: 'FLAT_PERCENT' }
                 ]
             }
         ];
@@ -253,69 +215,7 @@ function getDefaultTaxGroupsForCountry(country) {
             }
         ];
     }
-    if (norm.includes('EU') || norm.includes('EUROPE')) {
-        return [
-            {
-                group_name: 'EU Zero-Rated (0%)',
-                group_code: 'EU_VAT_0',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'EU_ZERO_0', component_name: 'Zero Rate VAT', rate: 0.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            },
-            {
-                group_name: 'EU Reduced VAT (10%)',
-                group_code: 'EU_VAT_10',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'EU_RED_10', component_name: 'Reduced VAT', rate: 10.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            },
-            {
-                group_name: 'EU Standard VAT (21%)',
-                group_code: 'EU_VAT_21',
-                is_tax_inclusive: false,
-                components: [
-                    { component_code: 'EU_STD_21', component_name: 'Standard VAT', rate: 21.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-                ]
-            }
-        ];
-    }
-    // Default fallback for any other country
-    return [
-        {
-            group_name: 'Zero Tax (0%)',
-            group_code: 'TAX_0',
-            is_tax_inclusive: false,
-            components: [
-                { component_code: 'ZERO_0', component_name: 'Zero Tax', rate: 0.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-            ]
-        },
-        {
-            group_name: 'Standard Tax (10%)',
-            group_code: 'TAX_10',
-            is_tax_inclusive: false,
-            components: [
-                { component_code: 'TAX_10', component_name: 'Standard Tax', rate: 10.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-            ]
-        },
-        {
-            group_name: 'Standard Tax (15%)',
-            group_code: 'TAX_15',
-            is_tax_inclusive: false,
-            components: [
-                { component_code: 'TAX_15', component_name: 'Standard Tax', rate: 15.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-            ]
-        },
-        {
-            group_name: 'Standard Tax (18%)',
-            group_code: 'TAX_18',
-            is_tax_inclusive: false,
-            components: [
-                { component_code: 'TAX_18', component_name: 'Standard Tax (18%)', rate: 18.0, calculation_order: 1, calculation_type: 'FLAT_PERCENT' }
-            ]
-        }
-    ];
+    return [];
 }
 async function resolveOutletId(req, inputOutletId) {
     let outletId = Number(inputOutletId ||
@@ -366,7 +266,7 @@ async function resolveBillingCountry(req, outletId, queryCountry) {
         }
     }
     catch (_) { }
-    return 'India';
+    return '';
 }
 async function autoSeedTaxGroupsInternal(req, outletId, country) {
     const seedDefs = getDefaultTaxGroupsForCountry(country);
@@ -415,7 +315,7 @@ async function autoSeedTaxGroupsInternal(req, outletId, country) {
 async function getTaxGroups(req, res) {
     try {
         const outlet_id = await resolveOutletId(req, req.query.outlet_id);
-        let groups = await req.propertyDb.models.tax_groups.findAll({
+        const groups = await req.propertyDb.models.tax_groups.findAll({
             where: { outlet_id, is_active: true },
             include: [
                 {
@@ -425,23 +325,6 @@ async function getTaxGroups(req, res) {
             ],
             order: [['id', 'ASC']]
         });
-        // Auto-seed for this outlet if no tax groups exist yet!
-        if (!groups || groups.length === 0) {
-            const country = await resolveBillingCountry(req, outlet_id, req.query.country);
-            console.log(`[taxGroup] Auto-seeding default tax groups for outlet ${outlet_id} (Country: ${country})...`);
-            await autoSeedTaxGroupsInternal(req, outlet_id, country);
-            // Re-query newly created groups
-            groups = await req.propertyDb.models.tax_groups.findAll({
-                where: { outlet_id, is_active: true },
-                include: [
-                    {
-                        model: req.propertyDb.models.tax_group_components,
-                        as: 'components'
-                    }
-                ],
-                order: [['id', 'ASC']]
-            });
-        }
         return res.json({ success: true, data: groups });
     }
     catch (err) {
@@ -453,6 +336,9 @@ async function seedDefaultTaxGroups(req, res) {
     try {
         const outlet_id = await resolveOutletId(req, req.body.outlet_id || req.query.outlet_id);
         const country = req.body.country || req.query.country || (await resolveBillingCountry(req, outlet_id));
+        if (typeof country !== 'string' || getDefaultTaxGroupsForCountry(country).length === 0) {
+            return res.status(422).json({ success: false, message: 'Create tax groups using the rates that apply to your outlet and products.' });
+        }
         const overwrite = !!req.body.overwrite;
         let preservedLinkedCount = 0;
         if (overwrite) {

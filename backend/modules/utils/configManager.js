@@ -7,7 +7,7 @@ exports.loadSecureConfig = loadSecureConfig;
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('../../utils/runtimeDataRoot')();
 // This must match EXACTLY what you used in the encrypter
 const SECRET_PASSPHRASE = 'my-enterprise-inventory-secret-2026';
 const SECRET_KEY = crypto_1.default.scryptSync(SECRET_PASSPHRASE, 'salt', 32);

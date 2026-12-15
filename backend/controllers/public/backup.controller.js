@@ -2,12 +2,11 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const { getBackupStatus, toggleCloudBackup, updateSyncSuccess, isCloudEnvironment } = require("../../utils/backupTracker");
 const { processBackup } = require("../../modules/backupService");
-const { restoreFromEncBuffer } = require("../../modules/restore");
 const { uploadBackupViaScript, cleanOldBackups, createClientFolder } = require("../../modules/driveService");
 const loadConfig = require("../../utils/decryptConfig");
 const fs = require("fs");
 const path = require("path");
-const rootDir = process.pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../../utils/runtimeDataRoot')();
 const CLIENT_FILE = path.join(rootDir, "client.json");
 const BACKUP_DIR = path.join(rootDir, 'backups');
 exports.getBackupStatusAlert = async (req, res) => {
@@ -124,95 +123,6 @@ exports.createLocalEncBackup = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: err.message || "Failed to create .fambak backup archive."
-        });
-    }
-};
-exports.restoreFromLocalEnc = async (req, res) => {
-    try {
-        const { isCloudEnvironment } = require("../../utils/backupTracker");
-        const isCloud = isCloudEnvironment();
-        let body = req.body || {};
-        if ((!body || Object.keys(body).length === 0) && req.rawBody) {
-            try {
-                body = JSON.parse(req.rawBody.toString('utf8'));
-            }
-            catch (_) { }
-        }
-        const filename = String(body.filename || "").trim();
-        const base64 = String(body.base64 || "").trim();
-        if (filename.toLowerCase().endsWith(".enc")) {
-            return res.status(400).json({
-                success: false,
-                message: "Legacy .enc backup files have been retired. Please use secured .fambak archive files."
-            });
-        }
-        if (!filename.toLowerCase().endsWith(".fambak") && !filename.toLowerCase().endsWith(".posbak")) {
-            return res.status(400).json({
-                success: false,
-                message: "Only proprietary .fambak secured backup archives are allowed."
-            });
-        }
-        if (!base64) {
-            return res.status(400).json({
-                success: false,
-                message: "Backup payload is required."
-            });
-        }
-        const lowerName = filename.toLowerCase();
-        // STRICT CLOUD ENFORCEMENT: Legacy .enc is forbidden on cloud
-        if (isCloud && lowerName.endsWith(".enc")) {
-            return res.status(403).json({
-                success: false,
-                message: "Legacy .enc backup files are strictly disabled on cloud servers. Only secured .fambak archives are allowed."
-            });
-        }
-        const encBuffer = Buffer.from(base64, "base64");
-        if (!encBuffer.length) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid backup payload."
-            });
-        }
-        if (lowerName.endsWith(".fambak") || lowerName.endsWith(".posbak")) {
-            const { TenantBackupService } = require('../../services/tenantBackup.service');
-            const propertyDb = require('../../db/models');
-            const activeDb = req.propertyDb || propertyDb.sequelize || propertyDb;
-            const outletCode = String(req.user?.outlet_code || req.outlet_code || body.outlet_code || "").trim();
-            const restoreResult = await TenantBackupService.restoreFambakBackup(activeDb, encBuffer, {
-                scope: (isCloud || outletCode) ? 'OUTLET' : 'ALL',
-                selectedOutletCode: outletCode || undefined,
-                targetOutletCode: outletCode || undefined,
-                overwriteExisting: true
-            });
-            return res.status(200).json({
-                success: true,
-                message: `Secured .fambak archive restored successfully from ${filename} (${restoreResult.totalRecordsRestored} records restored across ${restoreResult.tablesRestored.length} tables).`,
-                outlet_code: restoreResult.restoredOutletCode || outletCode,
-                details: restoreResult
-            });
-        }
-        // Offline legacy fallback only (if not in cloud)
-        await restoreFromEncBuffer(encBuffer);
-        let primaryOutletCode = "";
-        try {
-            const propertyDb = require('../../db/models');
-            const [outlets] = await (propertyDb.sequelize || propertyDb).query("SELECT outlet_code FROM outlets ORDER BY id ASC LIMIT 1;").catch(() => []);
-            if (outlets && outlets[0] && outlets[0].outlet_code) {
-                primaryOutletCode = outlets[0].outlet_code;
-            }
-        }
-        catch (_) { }
-        return res.status(200).json({
-            success: true,
-            message: "Backup restored successfully from legacy .enc file.",
-            outlet_code: primaryOutletCode
-        });
-    }
-    catch (err) {
-        console.error("Restore backup error:", err);
-        return res.status(500).json({
-            success: false,
-            message: err.message || "Failed to restore backup archive."
         });
     }
 };

@@ -6,6 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.cleanDatabaseSchema = cleanDatabaseSchema;
 exports.executeSqlFileViaNode = executeSqlFileViaNode;
 exports.executeDatabaseRestore = executeDatabaseRestore;
+exports.downloadVerifiedOutletBackup = downloadVerifiedOutletBackup;
+exports.restoreLatestOutletBackup = restoreLatestOutletBackup;
 exports.autoRestoreLatest = autoRestoreLatest;
 exports.restoreFromEncBuffer = restoreFromEncBuffer;
 const fs_1 = __importDefault(require("fs"));
@@ -19,8 +21,7 @@ const pgBinaries_1 = require("../utils/pgBinaries");
 const migrationRunner_1 = __importDefault(require("../utils/migrationRunner"));
 const postRestoreHealing_1 = require("../utils/postRestoreHealing");
 const propertyDb = require("../db/models");
-const isCompiled = typeof process.pkg !== 'undefined';
-const baseDir = isCompiled ? path_1.default.dirname(process.execPath) : path_1.default.join(__dirname, '..');
+const baseDir = require('../utils/runtimeDataRoot')(path_1.default.join(__dirname, '..'));
 function getDbClientConfig(db_name, db_user, db_pass, host, port) {
     const config = (0, decryptConfig_1.default)();
     const dbUrl = process.env.DATABASE_URL || config.DATABASE_URL;
@@ -181,6 +182,81 @@ async function executeDatabaseRestore(sqlFilePath, db_name, db_user, db_pass, ho
     catch (migErr) {
         console.warn("⚠️ Notice during post-restore migration check:", migErr.message);
     }
+}
+async function downloadFambak(folderId) {
+    if (!/^[\w-]+$/.test(folderId)) {
+        throw new Error('The verified outlet has no valid Google Drive backup folder.');
+    }
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+        try {
+            const signal = AbortSignal.timeout(45_000);
+            const { google } = require('googleapis');
+            const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
+            const drive = google.drive({ version: 'v3', auth });
+            let pageToken;
+            do {
+                const { data } = await drive.files.list({
+                    q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
+                    orderBy: 'createdTime desc',
+                    fields: 'nextPageToken,files(id,name)', pageToken,
+                    supportsAllDrives: true, includeItemsFromAllDrives: true
+                }, { signal });
+                const file = data.files?.find((entry) => entry.id && /\.fambak$/i.test(entry.name || ''));
+                if (file) {
+                    const download = await drive.files.get({ fileId: file.id, alt: 'media', supportsAllDrives: true }, { responseType: 'arraybuffer', signal });
+                    if (download.data?.byteLength)
+                        return Buffer.from(download.data);
+                    break;
+                }
+                pageToken = data.nextPageToken;
+            } while (pageToken);
+        }
+        catch {
+            console.warn('[RESTORE] Direct Drive download failed. Trying the configured backup service.');
+        }
+    }
+    let result;
+    try {
+        result = await (0, driveService_1.sendToGoogleScript)({ action: 'download_latest_backup', folderId, format: 'fambak' });
+    }
+    catch (error) {
+        const message = String(error?.message || '');
+        if (/timed out|no \.fambak backup/i.test(message))
+            throw error;
+        if (/no encrypted backup files|backup_\*\.enc/i.test(message)) {
+            throw new Error('The deployed Google backup script only supports legacy backups. Update the Apps Script web app deployment to enable .fambak downloads.');
+        }
+        throw new Error('Google Drive could not read the outlet backup. Check the deployed script’s access to the verified outlet folder, or upload a downloaded .fambak file.', { cause: error });
+    }
+    if (/\.enc$/i.test(result?.filename || '')) {
+        throw new Error('The deployed Google backup script returned a legacy .enc file. Update the Apps Script web app deployment to enable .fambak downloads.');
+    }
+    const bytes = typeof result?.base64 === 'string' && /\.fambak$/i.test(result.filename || '')
+        ? Buffer.from(result.base64, 'base64') : null;
+    if (bytes?.length)
+        return bytes;
+    throw new Error('Google Drive returned an empty or invalid .fambak download. Download the file from Drive and upload it from Restore Backup.');
+}
+async function downloadVerifiedOutletBackup(folderId, outletCode) {
+    const buffer = await downloadFambak(folderId);
+    const { TenantBackupService } = require('../services/tenantBackup.service');
+    const manifest = await TenantBackupService.inspectBackupManifest(buffer);
+    if (manifest.scope !== 'OUTLET' || manifest.outlets.length !== 1 ||
+        manifest.outlets[0].code.toUpperCase() !== outletCode.toUpperCase()) {
+        throw new Error('The latest backup does not belong to the verified outlet.');
+    }
+    return buffer;
+}
+async function restoreLatestOutletBackup(folderId, outletCode) {
+    const buffer = await downloadVerifiedOutletBackup(folderId, outletCode);
+    const { TenantBackupService } = require('../services/tenantBackup.service');
+    await TenantBackupService.restoreFambakBackup(propertyDb.sequelize || propertyDb, buffer, {
+        scope: 'OUTLET',
+        selectedOutletCode: outletCode,
+        targetOutletCode: outletCode,
+        overwriteExisting: false,
+        requireActiveUser: true
+    });
 }
 async function autoRestoreLatest(folderId, outletCode) {
     const config = (0, decryptConfig_1.default)();

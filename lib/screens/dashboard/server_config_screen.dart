@@ -1019,6 +1019,16 @@ class _ServerConfigScreenState extends State<ServerConfigScreen>
               prefixIcon: Icon(Icons.link_rounded),
             ),
           ),
+          if (!kIsWeb && Platform.isWindows)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(() {
+                  _urlCtrl.text = 'http://127.0.0.1:3000';
+                }),
+                child: const Text('Use Local Server on this PC'),
+              ),
+            ),
           const SizedBox(height: 18),
 
           // Outlet Code Field (Optional)
@@ -1067,7 +1077,9 @@ class _ServerConfigScreenState extends State<ServerConfigScreen>
                   : Text(
                       _outletCodeCtrl.text.trim().isNotEmpty
                           ? "Verify & Connect Outlet"
-                          : "Save & Register New Store",
+                          : widget.nextScreen is SplashScreen
+                              ? "Save & Continue"
+                              : "Save & Register New Store",
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,

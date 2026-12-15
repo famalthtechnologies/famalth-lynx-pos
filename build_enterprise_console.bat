@@ -20,9 +20,6 @@ if not exist "build\enterprise_console\Release" (
 )
 
 xcopy /E /Y /I "build\windows\x64\runner\Release\*" "build\enterprise_console\Release\"
-if exist "server_config.json" (
-    copy /Y "server_config.json" "build\enterprise_console\Release\server_config.json"
-)
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] Failed to copy build files to staging.
     exit /b %ERRORLEVEL%

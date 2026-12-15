@@ -15,7 +15,7 @@ class ServerBootstrapper {
     }
 
     // 2. NETWORK CHECK: Are we the Host or a Client / Cloud connection?
-    if (!AppConfig.isLocalServer) {
+    if (!AppConfig.isLocalServer || AppConfig.isStorePackage) {
       debugPrint("Client/Cloud Mode: Cannot reach server at $serverUrl. Local wake up skipped.");
       return false;
     }

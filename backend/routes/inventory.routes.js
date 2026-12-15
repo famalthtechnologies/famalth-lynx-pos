@@ -34,8 +34,11 @@ const stateCtrl = require('../controllers/system/state.controller');
 const backupController = require('../controllers/public/backup.controller');
 const syncDatabase = require('../modules/sheetService');
 const expiryCtrl = require('../controllers/inventory/expiry.controller');
+const archiveRecovery = require('../controllers/public/archiveRecovery');
 // Public endpoint for recovery flow (no login required).
-router.post('/backup/restore-local-enc', backupController.restoreFromLocalEnc);
+router.post('/backup/restore-archive/request-otp', archiveRecovery.requestArchiveOtp);
+router.post('/backup/restore-archive/verify-otp', archiveRecovery.verifyArchiveOtp);
+router.post('/backup/restore-local-enc', archiveRecovery.restoreAuthorizedArchive);
 router.use(auth, license('INVENTORY'));
 // Expiry Tracker & Batch Ledger
 router.get('/expiry-tracker', expiryCtrl.getExpiryTracker);
@@ -179,6 +182,8 @@ router.post('/stock-transfers/toggle-contact-sharing', stockTransferCtrl.toggleC
 router.post('/stock-transfers/dispatch', stockTransferCtrl.createDispatch);
 router.post('/stock-transfers/:id/receive', stockTransferCtrl.receiveTransfer);
 router.get('/stock-transfers/overall-progress', stockTransferCtrl.getOverallProgress);
+router.get('/stock-transfers/overall-properties', stockTransferCtrl.getOverallPropertiesDashboard);
+router.get('/stock-transfers/overall-outlets', stockTransferCtrl.getOverallPropertiesDashboard);
 router.get('/stock-transfers/outlet-progress', stockTransferCtrl.getIndividualOutletProgress);
 router.get('/stock-transfers/outlet-progress/:outlet_id', stockTransferCtrl.getIndividualOutletProgress);
 router.get('/stock-transfers', stockTransferCtrl.listTransfers);

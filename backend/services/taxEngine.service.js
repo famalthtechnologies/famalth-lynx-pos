@@ -63,7 +63,8 @@ function computeTaxBreakdown({ taxableAmount, taxPercent, taxType, taxMode = 'EX
         return results;
     }
     // 2. Fallback to legacy single-rate resolution by taxType / taxMode
-    const normalizedType = String(taxType || 'GST').toUpperCase();
+    const mode = taxMode.trim().toUpperCase();
+    const normalizedType = String(taxType || (mode === 'US_SALES_TAX' || mode === 'SALES_TAX' ? 'SALES_TAX' : 'GST')).trim().toUpperCase();
     const rate = Number(taxPercent || 0);
     if (rate <= 0)
         return [];
@@ -94,38 +95,16 @@ function computeTaxBreakdown({ taxableAmount, taxPercent, taxType, taxMode = 'EX
             ];
         }
         case 'US_SALES_TAX':
-        case 'COMPOSITE': {
-            // Default 3-tier US state/city/transit split if single composite rate passed
-            const stateRate = Number((rate * 0.7575).toFixed(2));
-            const cityRate = Number((rate * 0.1212).toFixed(2));
-            const transitRate = Number((rate - stateRate - cityRate).toFixed(2));
-            return [
-                {
-                    code: 'STATE_TAX',
-                    label: `STATE SALES TAX (${formatRate(stateRate)}%)`,
-                    tax_type: 'STATE_TAX',
-                    rate: stateRate,
+        case 'SALES_TAX':
+        case 'COMPOSITE':
+            return [{
+                    code: 'SALES_TAX',
+                    label: `Sales Tax (${formatRate(rate)}%)`,
+                    tax_type: 'SALES_TAX',
+                    rate,
                     taxable_amount: Number(taxableAmount.toFixed(2)),
-                    tax_amount: Number(((taxableAmount * stateRate) / 100).toFixed(2))
-                },
-                {
-                    code: 'CITY_TAX',
-                    label: `CITY TAX (${formatRate(cityRate)}%)`,
-                    tax_type: 'CITY_TAX',
-                    rate: cityRate,
-                    taxable_amount: Number(taxableAmount.toFixed(2)),
-                    tax_amount: Number(((taxableAmount * cityRate) / 100).toFixed(2))
-                },
-                {
-                    code: 'TRANSIT_TAX',
-                    label: `MTA TRANSIT TAX (${formatRate(transitRate)}%)`,
-                    tax_type: 'TRANSIT_TAX',
-                    rate: transitRate,
-                    taxable_amount: Number(taxableAmount.toFixed(2)),
-                    tax_amount: Number(((taxableAmount * transitRate) / 100).toFixed(2))
-                }
-            ];
-        }
+                    tax_amount: Number(taxAmount.toFixed(2)),
+                }];
         case 'VAT':
         case 'VAT_ONLY':
             return [

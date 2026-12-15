@@ -1,51 +1,37 @@
+"use strict";
 const fs = require('fs');
 const path = 'lib/screens/hrms/hrms_masters_screen.dart';
 let content = fs.readFileSync(path, 'utf8');
-
 // 1. Add geolocator import
 if (!content.includes('package:geolocator/geolocator.dart')) {
-  content = content.replace("import 'package:flutter/material.dart';", "import 'package:flutter/material.dart';\nimport 'package:geolocator/geolocator.dart';");
+    content = content.replace("import 'package:flutter/material.dart';", "import 'package:flutter/material.dart';\nimport 'package:geolocator/geolocator.dart';");
 }
-
 // 2. Add _offices list
 if (!content.includes('List<Map<String, dynamic>> _offices')) {
-  content = content.replace("List<Map<String, dynamic>> _payStructures = [];", "List<Map<String, dynamic>> _payStructures = [];\n  List<Map<String, dynamic>> _offices       = [];");
+    content = content.replace("List<Map<String, dynamic>> _payStructures = [];", "List<Map<String, dynamic>> _payStructures = [];\n  List<Map<String, dynamic>> _offices       = [];");
 }
-
 // 3. In _loadAll, fetch ApiEndpoints.hrmsOffices
 if (!content.includes('ApiClient.get(ApiEndpoints.hrmsOffices)')) {
-  content = content.replace(
-`        ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
+    content = content.replace(`        ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
         ApiClient.get(ApiEndpoints.hrmsPayStructures),
-      ]);`,
-`        ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
+      ]);`, `        ApiClient.get(ApiEndpoints.hrmsSalaryComponents),
         ApiClient.get(ApiEndpoints.hrmsPayStructures),
         ApiClient.get(ApiEndpoints.hrmsOffices),
-      ]);`
-  );
-
-  content = content.replace(
-`        _salaryComps   = _parseList(results[3]);
+      ]);`);
+    content = content.replace(`        _salaryComps   = _parseList(results[3]);
         _payStructures = _parseList(results[4]);
-        _loading = false;`,
-`        _salaryComps   = _parseList(results[3]);
+        _loading = false;`, `        _salaryComps   = _parseList(results[3]);
         _payStructures = _parseList(results[4]);
         _offices       = _parseList(results[5]);
-        _loading = false;`
-  );
+        _loading = false;`);
 }
-
 // 4. In build(), add _buildOffices()
 if (!content.includes('_buildOffices(),')) {
-  content = content.replace(
-`                    children: [
-                      _buildDesignations(),`,
-`                    children: [
+    content = content.replace(`                    children: [
+                      _buildDesignations(),`, `                    children: [
                       _buildOffices(),
-                      _buildDesignations(),`
-  );
+                      _buildDesignations(),`);
 }
-
 // 5. Add _buildOffices, _officeTile, and _showOfficeDialog before // ═══ DESIGNATIONS ════════════════════════════════════
 const officeCode = `  // ═══ OFFICES & GEOFENCING ═══════════════════════════════
   Widget _buildOffices() {
@@ -457,10 +443,8 @@ const officeCode = `  // ═══ OFFICES & GEOFENCING ════════
   }
 
 `;
-
 if (!content.includes('// ═══ OFFICES & GEOFENCING')) {
-  content = content.replace('  // ═══ DESIGNATIONS ════════════════════════════════════', officeCode + '  // ═══ DESIGNATIONS ════════════════════════════════════');
+    content = content.replace('  // ═══ DESIGNATIONS ════════════════════════════════════', officeCode + '  // ═══ DESIGNATIONS ════════════════════════════════════');
 }
-
 fs.writeFileSync(path, content, 'utf8');
 console.log('Successfully patched hrms_masters_screen.dart!');

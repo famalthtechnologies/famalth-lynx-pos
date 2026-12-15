@@ -1,12 +1,10 @@
 "use strict";
 const db = require('../db/models');
-
 async function run() {
-  try {
-    await db.authenticate();
-    console.log("Connected to DB successfully.");
-
-    await db.query(`
+    try {
+        await db.authenticate();
+        console.log("Connected to DB successfully.");
+        await db.query(`
       CREATE TABLE IF NOT EXISTS hr_offices (
         id SERIAL PRIMARY KEY,
         outlet_id INTEGER NOT NULL DEFAULT 1,
@@ -49,20 +47,17 @@ async function run() {
 
       UPDATE hr_employees SET office_id = (SELECT id FROM hr_offices ORDER BY id ASC LIMIT 1) WHERE office_id IS NULL;
     `);
-
-    console.log("Migration 129 applied successfully!");
-
-    const [offices] = await db.query("SELECT * FROM hr_offices;");
-    console.log("Seeded offices:", offices);
-
-    const [empCount] = await db.query("SELECT COUNT(*) as count FROM hr_employees WHERE office_id IS NOT NULL;");
-    console.log("Employees with office_id:", empCount);
-
-  } catch (err) {
-    console.error("Migration failed:", err);
-  } finally {
-    process.exit(0);
-  }
+        console.log("Migration 129 applied successfully!");
+        const [offices] = await db.query("SELECT * FROM hr_offices;");
+        console.log("Seeded offices:", offices);
+        const [empCount] = await db.query("SELECT COUNT(*) as count FROM hr_employees WHERE office_id IS NOT NULL;");
+        console.log("Employees with office_id:", empCount);
+    }
+    catch (err) {
+        console.error("Migration failed:", err);
+    }
+    finally {
+        process.exit(0);
+    }
 }
-
 run();

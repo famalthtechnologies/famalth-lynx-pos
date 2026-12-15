@@ -14,6 +14,12 @@ function requestIdMiddleware(req, res, next) {
     const requestId = incomingId || `req_${Date.now()}_${crypto_1.default.randomBytes(4).toString('hex')}`;
     req.id = requestId;
     res.setHeader('X-Request-ID', requestId);
+    res.once('finish', () => {
+        if (res.statusCode < 500)
+            return;
+        const requestPath = (req.originalUrl || req.url).split('?')[0];
+        console.error(`[REQUEST] [${requestId}] ${req.method} ${requestPath} returned ${res.statusCode}`);
+    });
     next();
 }
 module.exports = { requestIdMiddleware };

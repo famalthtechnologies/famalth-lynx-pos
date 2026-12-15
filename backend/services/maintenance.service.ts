@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const STATE_FILE = path.join(rootDir, 'maintenance_state.json');
 
 export interface MaintenanceStatus {

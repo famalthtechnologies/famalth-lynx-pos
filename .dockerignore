@@ -26,6 +26,7 @@ yarn-error.log
 backend/node_modules/
 backend/dist/
 backend/backups/
+**/backup-keys/
 backend/storage/
 backend/scratch/
 backend/_legacy_js_backup/

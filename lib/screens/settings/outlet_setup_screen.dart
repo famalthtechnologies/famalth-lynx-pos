@@ -1,15 +1,18 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:retailpos/screens/auth/login_screen.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../controllers/public/outlet_controller.dart';
 import '../../controllers/public/recovery_controller.dart';
 import '../../controllers/settings/theme_controller.dart';
 import '../../core/config/app_config.dart';
+import '../../core/config/outlet_registration_countries.dart';
 import '../../core/permissions/module_capability.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/settings/local_preferences.dart';
@@ -33,6 +36,26 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   // Base Fields
   final _outletCode = TextEditingController();
   final _outletName = TextEditingController();
+  static const _otherCountryOption = 'OTHER';
+  static final _countryEntries = [
+    for (final country in outletRegistrationCountries.entries)
+      DropdownMenuEntry(value: country.key, label: country.value),
+    const DropdownMenuEntry(value: _otherCountryOption, label: 'Other'),
+  ];
+  final _partnerReferral = TextEditingController();
+  String? _verifiedSetupToken;
+  final _countrySearch = TextEditingController();
+  final _otherCountry = TextEditingController();
+  String? _selectedCountry;
+
+  String get _registrationCountry {
+    if (_countrySearch.text.trim().isEmpty) return '';
+    if (_selectedCountry != _otherCountryOption) {
+      return outletRegistrationCountries[_selectedCountry] ?? '';
+    }
+    final customCountry = _otherCountry.text.trim();
+    return customCountry.isEmpty ? 'Other' : customCountry;
+  }
   String _outletType = 'RETAIL';
   String _businessModule = 'RETAIL';
   Set<String> _selectedModules = {'RETAIL', 'INVENTORY'};
@@ -57,15 +80,27 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   bool _isRestoringLocalEnc = false;
   bool _obscurePin = true;
   bool _forgotPinMode = false;
+  String? _archiveChallenge;
   String? _restoreEncName;
   List<int>? _restoreEncBytes;
 
   // Link Without Restore State
   bool _restoreDatabaseOnLink = false;
+  bool _acceptedPrivacy = false;
+
+  static const _privacyUrl = 'https://www.famalth.com/legal/privacy-policy';
+  static const _termsUrl = 'https://www.famalth.com/legal/terms-of-use';
+  static const _supportUrl = 'https://www.famalth.com/support';
+
+  Future<void> _openLegalUrl(String url) async {
+    final uri = Uri.parse(url);
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 
   final outletCtrl = OutletController();
   final recoveryCtrl = RecoveryController();
   bool get _isLocalSetupServer => AppConfig.isLocalServer;
+  bool get _supportsSetupRestore => _isLocalSetupServer;
 
   @override
   void initState() {
@@ -77,6 +112,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   void dispose() {
     _outletCode.dispose();
     _outletName.dispose();
+    _partnerReferral.dispose();
+    _countrySearch.dispose();
+    _otherCountry.dispose();
     _contactEmail.dispose();
     _contactPhone.dispose();
     _recoveryPin.dispose();
@@ -103,6 +141,11 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
       _formKey.currentState?.reset();
       _outletName.clear();
+      _selectedCountry = null;
+      _partnerReferral.clear();
+      _verifiedSetupToken = null;
+      _countrySearch.clear();
+      _otherCountry.clear();
       _contactEmail.clear();
       _contactPhone.clear();
       _recoveryPin.clear();
@@ -111,6 +154,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
       _setupOtpCode.clear();
       _isEmailVerified = false;
       _isOtpSentForSetup = false;
+      _archiveChallenge = null;
       _restoreEncName = null;
       _restoreEncBytes = null;
 
@@ -135,9 +179,17 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     setState(() => _isLoading = true);
 
     try {
+      final partnerCode = _partnerReferral.text.trim();
+      final isActivationCode = RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(partnerCode);
       final res = await outletCtrl.createOutlet({
         'outlet_code': _outletCode.text.trim(),
         'outlet_name': _outletName.text.trim(),
+        'country': _registrationCountry,
+        if (partnerCode.isNotEmpty) ...{
+          if (isActivationCode) 'partner_activation_code': partnerCode,
+          if (!isActivationCode) 'referral_code': partnerCode,
+          'setup_token': _verifiedSetupToken,
+        },
         'outlet_type': _outletType,
         'business_module': _businessModule,
         'contact_email': _contactEmail.text.trim(),
@@ -185,6 +237,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         code,
         adminUsername,
         adminPassword,
+        sheetPending: dataMap?['sheet_synced'] == false,
       );
     } catch (e) {
       _showError(e.toString());
@@ -222,29 +275,15 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   Future<void> _completeExistingClientFlow(
     Map<String, dynamic> verification,
   ) async {
-    if (_isLocalSetupServer) {
-      final folderId = verification['folderId']?.toString().trim() ?? '';
-      final rawClientData = verification['clientData'];
-
-      if (_restoreDatabaseOnLink) {
-        if (folderId.isEmpty || rawClientData is! Map) {
-          throw Exception('Verified outlet recovery details are incomplete.');
-        }
-        await recoveryCtrl.executeRecovery(
-          folderId,
-          Map<String, dynamic>.from(rawClientData),
-          skipRestore: false,
-        );
-      } else {
-        // Link workstation only without database restore!
-        if (folderId.isNotEmpty && rawClientData is Map) {
-          await recoveryCtrl.executeRecovery(
-            folderId,
-            Map<String, dynamic>.from(rawClientData),
-            skipRestore: true,
-          );
-        }
+    if (_isLocalSetupServer || (_supportsSetupRestore && _restoreDatabaseOnLink)) {
+      final token = verification['recovery_token']?.toString().trim() ?? '';
+      if (token.isEmpty) {
+        throw Exception('Verify this outlet again before starting recovery.');
       }
+      await recoveryCtrl.executeRecovery(
+        token,
+        skipRestore: !_restoreDatabaseOnLink,
+      );
     }
 
     await _submitExistingClient();
@@ -283,6 +322,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     try {
       final response = await recoveryCtrl.requestOtp(
         outletCode: _outletCode.text.trim(),
+        provisionBackupKey: _isLocalSetupServer && _restoreDatabaseOnLink,
       );
 
       if (!mounted) return;
@@ -418,7 +458,23 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
     setState(() => _isLoading = true);
     try {
-      final msg = await outletCtrl.sendSetupOtp(email);
+      String msg;
+      if (_mode == SetupMode.restoreLocal) {
+        final name = _restoreEncName;
+        final bytes = _restoreEncBytes;
+        if (name == null || bytes == null) {
+          throw Exception('Select a .fambak backup archive first.');
+        }
+        final response = await BackupService.requestArchiveRestoreOtp(email, name, bytes);
+        if (response['success'] != true || response['challenge'] is! String) {
+          throw Exception(response['message'] ?? 'Could not request a restore code.');
+        }
+        if (!mounted || _restoreEncBytes != bytes || _mode != SetupMode.restoreLocal) return;
+        _archiveChallenge = response['challenge'] as String;
+        msg = response['message'].toString();
+      } else {
+        msg = await outletCtrl.sendSetupOtp(email);
+      }
 
       if (!mounted) return;
       setState(() => _isOtpSentForSetup = true);
@@ -451,10 +507,14 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
     setState(() => _isLoading = true);
     try {
-      await outletCtrl.verifySetupOtp(
-        _contactEmail.text.trim(),
-        _setupOtpCode.text.trim(),
-      );
+      if (_mode == SetupMode.restoreLocal) {
+        final challenge = _archiveChallenge;
+        if (challenge == null) throw Exception('Request a restore code first.');
+        await BackupService.verifyArchiveRestoreOtp(challenge, _setupOtpCode.text.trim());
+        if (!mounted || _archiveChallenge != challenge) return;
+      } else {
+        _verifiedSetupToken = await outletCtrl.verifySetupOtp(_contactEmail.text.trim(), _setupOtpCode.text.trim());
+      }
 
       if (!mounted) return;
       setState(() {
@@ -484,6 +544,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
   void _resetEmailVerification() {
     setState(() {
+      _archiveChallenge = null;
       _isEmailVerified = false;
       _isOtpSentForSetup = false;
       _setupOtpCode.clear();
@@ -493,15 +554,15 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   Future<void> _pickRestoreEncFile() async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['fambak', 'posbak'],
+      allowedExtensions: const ['fambak'],
       withData: true,
     );
     if (result == null || result.files.isEmpty) return;
     final file = result.files.first;
     final name = file.name.trim();
     final lowerName = name.toLowerCase();
-    if (!lowerName.endsWith('.fambak') && !lowerName.endsWith('.posbak')) {
-      _showError('Only proprietary .fambak backup archive files are allowed (.enc has been retired).');
+    if (!lowerName.endsWith('.fambak')) {
+      _showError('Select a .fambak backup archive.');
       return;
     }
 
@@ -511,6 +572,8 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
       _showError('Selected backup file is empty or unreadable.');
       return;
     }
+    if (!mounted || _mode != SetupMode.restoreLocal) return;
+    _resetEmailVerification();
     setState(() {
       _restoreEncName = name;
       _restoreEncBytes = bytes;
@@ -526,7 +589,8 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
       return;
     }
 
-    if (!_isEmailVerified) {
+    final challenge = _archiveChallenge;
+    if (!_isEmailVerified || challenge == null) {
       _showError('Security Verification Required: Please enter your admin email and verify OTP before restoring.');
       return;
     }
@@ -536,6 +600,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
       final res = await BackupService.restoreFromLocalEnc(
         fileName: _restoreEncName!,
         bytes: _restoreEncBytes!,
+        challenge: challenge,
       );
       if (!mounted) return;
 
@@ -569,9 +634,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _restoreEncName?.toLowerCase().endsWith('.fambak') == true
-                        ? "Outlet backup (.fambak) restored successfully!"
-                        : "System snapshot (.enc) restored successfully!",
+                    'Outlet backup (.fambak) restored successfully!',
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                   ),
                   const SizedBox(height: 10),
@@ -653,19 +716,22 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                           style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F)),
                         ),
                         const SizedBox(height: 8),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          value: enableCloud,
-                          title: const Text(
-                            "Enable Cloud Backup for this restored outlet now",
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        Material(
+                          color: Colors.transparent,
+                          child: CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: enableCloud,
+                            title: const Text(
+                              "Enable Cloud Backup for this restored outlet now",
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                            onChanged: (val) {
+                              setDialogState(() {
+                                enableCloud = val ?? false;
+                              });
+                            },
                           ),
-                          onChanged: (val) {
-                            setDialogState(() {
-                              enableCloud = val ?? false;
-                            });
-                          },
                         ),
                       ],
                     ),
@@ -709,6 +775,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         ),
       );
     } catch (e) {
+      if (mounted) _resetEmailVerification();
       _showError(e.toString());
     } finally {
       if (mounted) setState(() => _isRestoringLocalEnc = false);
@@ -769,6 +836,10 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
   // ---------------- DESKTOP SPLIT VIEW ----------------
   Widget _buildDesktopLayout(ColorScheme scheme, List<Color> heroColors) {
+    final gradientColors = heroColors.isNotEmpty
+        ? heroColors
+        : [scheme.primary, scheme.primary.withValues(alpha: 0.85), scheme.secondary];
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -788,34 +859,97 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          // Left Hero & Mode Showcase (Matched with Sales Screen Theme)
-          Expanded(
-            flex: 42,
-            child: _buildLeftHeroPanel(scheme, heroColors),
+          Positioned.fill(
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.42,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: gradientColors,
+                  ),
+                ),
+              ),
+            ),
           ),
-          // Divider line
-          Container(
-            width: 1,
-            color: const Color(0xFFE2E8F0),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Left Hero & Mode Showcase (Matched with Sales Screen Theme)
+              Expanded(
+                flex: 42,
+                child: _buildLeftHeroPanel(scheme),
+              ),
+              // Right Form Panel
+              Expanded(
+                flex: 58,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildFormHeader(scheme),
+                        const SizedBox(height: 24),
+                        _buildDynamicFormBody(scheme),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          // Right Form Panel
-          Expanded(
-            flex: 58,
-            child: Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.42,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 22),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _buildFormHeader(scheme),
-                    const SizedBox(height: 24),
-                    _buildDynamicFormBody(scheme),
+                    const Text(
+                      '© Famalth',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFFBFDBFE), fontWeight: FontWeight.w500),
+                    ),
+                    Wrap(
+                      spacing: 14,
+                      children: [
+                        InkWell(
+                          onTap: () => _openLegalUrl(_supportUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Help', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _openLegalUrl(_privacyUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Privacy', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _openLegalUrl(_termsUrl),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Terms', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -861,20 +995,9 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   // ---------------- LEFT HERO PANEL (MATCHED WITH SALES SCREEN) ----------------
-  Widget _buildLeftHeroPanel(ColorScheme scheme, List<Color> heroColors) {
-    final gradientColors = heroColors.isNotEmpty
-        ? heroColors
-        : [scheme.primary, scheme.primary.withValues(alpha: 0.85), scheme.secondary];
-
-    return Container(
+  Widget _buildLeftHeroPanel(ColorScheme scheme) {
+    return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 40),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradientColors,
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -929,7 +1052,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                 ),
             ],
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 18),
           const Text(
             "Setup & Provisioning",
             style: TextStyle(
@@ -939,16 +1062,16 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               letterSpacing: -0.5,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           const Text(
             "Choose a provisioning mode to configure your outlet workstation.",
             style: TextStyle(
               color: Color(0xFFE0E7FF),
-              fontSize: 13,
-              height: 1.4,
+              fontSize: 12.5,
+              height: 1.35,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
           // Interactive Setup Mode Cards
           _buildHeroModeCard(
@@ -975,20 +1098,20 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
             subtitle: "Look up your outlet code via registered email or mobile",
             icon: Icons.search_rounded,
           ),
-          if (_isLocalSetupServer) ...[
+          if (_supportsSetupRestore) ...[
             const SizedBox(height: 10),
             _buildHeroModeCard(
               scheme: scheme,
               mode: SetupMode.restoreLocal,
               title: "Restore Backup / Snapshot",
-              subtitle: "Disaster recovery from .fambak or .enc backup file",
+              subtitle: "Disaster recovery from a .fambak backup",
               icon: Icons.restore_rounded,
             ),
           ],
 
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
 
-          // Enterprise Protection Footer (No Bank reference)
+          // Enterprise Protection Footer
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1025,6 +1148,34 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.auto_awesome_outlined, color: Color(0xFF93C5FD), size: 17),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "One unified OS to run, scale, and protect every outlet.",
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 44),
         ],
       ),
     );
@@ -1194,7 +1345,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         label: "Find ID",
         icon: Icons.search_rounded,
       ),
-      if (_isLocalSetupServer)
+      if (_supportsSetupRestore)
         const _ModeOption(
           mode: SetupMode.restoreLocal,
           label: "Restore",
@@ -1300,8 +1451,8 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         icon = Icons.vpn_key_rounded;
         break;
       case SetupMode.restoreLocal:
-        title = "Restore Backup (.fambak / .enc)";
-        subtitle = "Upload an outlet archive (.fambak) or encrypted snapshot (.enc) to restore local data.";
+        title = "Restore Backup (.fambak)";
+        subtitle = "Select a .fambak outlet archive to restore local data.";
         icon = Icons.settings_backup_restore_rounded;
         break;
     }
@@ -1413,6 +1564,98 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
             Expanded(child: _modernModuleSelector(scheme)),
           ],
         ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DropdownMenuFormField<String>(
+                controller: _countrySearch,
+                enabled: !_isLoading,
+                label: const Text('Country (optional)'),
+                hintText: 'Select country',
+                leadingIcon: const Icon(Icons.public_rounded, size: 19),
+                expandedInsets: EdgeInsets.zero,
+                menuHeight: 320,
+                enableFilter: true,
+                requestFocusOnTap: true,
+                inputDecorationTheme: InputDecorationTheme(
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                  ),
+                ),
+                dropdownMenuEntries: _countryEntries,
+                filterCallback: (entries, search) {
+                  final query = search.trim().toLowerCase();
+                  return entries.where((entry) =>
+                      entry.value == _otherCountryOption ||
+                      entry.label.toLowerCase().contains(query) ||
+                      entry.value.toLowerCase() == query).toList();
+                },
+                onSelected: (value) => setState(() => _selectedCountry = value),
+                validator: (value) {
+                  if (_countrySearch.text.trim().isEmpty) return null;
+                  final label = value == _otherCountryOption
+                      ? 'Other'
+                      : outletRegistrationCountries[value];
+                  if (label == null || _countrySearch.text.trim() != label) {
+                    return 'Select a country or choose Other.';
+                  }
+                  return null;
+                },
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _modernInputField(
+                controller: _partnerReferral,
+                label: 'Partner Referral Code (Opt)',
+                hint: 'Enter or paste partner code',
+                icon: Icons.handshake_outlined,
+                scheme: scheme,
+                required: false,
+                validator: (value) {
+                  final code = value?.trim() ?? '';
+                  return code.isEmpty || RegExp(r'^(?:[A-Za-z0-9-]{1,50}|[a-fA-F0-9]{64})$').hasMatch(code)
+                      ? null
+                      : 'Enter a valid partner referral or activation code.';
+                },
+              ),
+            ),
+          ],
+        ),
+        if (_selectedCountry == _otherCountryOption) ...[
+          const SizedBox(height: 12),
+          _modernInputField(
+            controller: _otherCountry,
+            label: 'Country name (optional)',
+            hint: 'Enter your country or territory',
+            icon: Icons.edit_location_alt_outlined,
+            scheme: scheme,
+            required: false,
+            validator: (value) {
+              final country = value?.trim() ?? '';
+              if (country.length > 100) {
+                return 'Enter a country name of up to 100 characters.';
+              }
+              return null;
+            },
+          ),
+        ],
         if (_businessModule.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -1481,18 +1724,67 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
         const SizedBox(height: 14),
         // Email Verification Card
         _buildEmailVerificationCard(scheme),
-        const SizedBox(height: 28),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Checkbox(
+              value: _acceptedPrivacy,
+              activeColor: scheme.primary,
+              onChanged: (val) => setState(() => _acceptedPrivacy = val ?? false),
+            ),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                  children: [
+                    const TextSpan(text: 'I accept the '),
+                    TextSpan(
+                      text: 'Privacy Policy',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                      ),
+                      recognizer: TapGestureRecognizer()..onTap = () => _openLegalUrl(_privacyUrl),
+                    ),
+                    const TextSpan(text: ' and '),
+                    TextSpan(
+                      text: 'Terms of Use',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                      ),
+                      recognizer: TapGestureRecognizer()..onTap = () => _openLegalUrl(_termsUrl),
+                    ),
+                    const TextSpan(text: '.'),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         _buildActionButton(
           "Complete Setup & Launch Business",
           Icons.rocket_launch_rounded,
           scheme,
-          _isEmailVerified
-              ? _saveNew
-              : () {
-                  _showError(
-                    "Please verify your contact email address before completing registration.",
-                  );
-                },
+          () {
+            if (!_isEmailVerified) {
+              _showError(
+                "Please verify your contact email address before completing registration.",
+              );
+              return;
+            }
+            if (!_acceptedPrivacy) {
+              _showError(
+                "Please accept the Privacy Policy and Terms of Use before completing registration.",
+              );
+              return;
+            }
+            _saveNew();
+          },
         ),
       ],
     );
@@ -1665,7 +1957,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   Widget _buildExistingClientForm(ColorScheme scheme) {
     if (_step == FlowStep.otpVerification) {
       return _buildOtpVerificationSection(
-        (_isLocalSetupServer && _restoreDatabaseOnLink)
+        (_supportsSetupRestore && _restoreDatabaseOnLink)
             ? "Verify & Recover Full Database"
             : "Verify & Link Terminal",
         _verifyOtpAndLink,
@@ -1677,7 +1969,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_isLocalSetupServer) ...[
+        if (_supportsSetupRestore) ...[
           _buildLinkingModeSelector(scheme),
           const SizedBox(height: 12),
         ],
@@ -1713,7 +2005,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
           ),
           const SizedBox(height: 16),
           _buildActionButton(
-            (_isLocalSetupServer && _restoreDatabaseOnLink)
+            (_supportsSetupRestore && _restoreDatabaseOnLink)
                 ? "Verify & Restore System"
                 : "Verify & Link Workstation (No Restore)",
             Icons.sync_rounded,
@@ -1762,72 +2054,82 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   Widget _buildLinkingModeSelector(ColorScheme scheme) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "Linking Mode:",
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-          ),
-          const SizedBox(height: 4),
-          RadioListTile<bool>(
-            value: false,
-            groupValue: _restoreDatabaseOnLink,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: const Color(0xFF059669),
-            title: const Row(
-              children: [
-                Icon(Icons.link_rounded, size: 18, color: Color(0xFF059669)),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "Link Workstation Only (Recommended - No DB Overwrite)",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                  ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "Linking Mode:",
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              const SizedBox(height: 4),
+              RadioListTile<bool>(
+                value: false,
+                groupValue: _restoreDatabaseOnLink,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeColor: const Color(0xFF059669),
+                title: const Row(
+                  children: [
+                    Icon(Icons.link_rounded, size: 18, color: Color(0xFF059669)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Link Workstation Only (Recommended - No DB Overwrite)",
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            subtitle: const Text(
-              "Keeps existing local database untouched. Quickly links terminal to selected outlet without downloading or overwriting database.",
-              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-            ),
-            onChanged: (val) => setState(() => _restoreDatabaseOnLink = val ?? false),
-          ),
-          const Divider(height: 12),
-          RadioListTile<bool>(
-            value: true,
-            groupValue: _restoreDatabaseOnLink,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: const Color(0xFFD97706),
-            title: const Row(
-              children: [
-                Icon(Icons.cloud_download_rounded, size: 18, color: Color(0xFFD97706)),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "Download & Restore Snapshot (Full Cloud Recovery)",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                  ),
+                subtitle: const Text(
+                  "Keeps existing local database untouched. Quickly links terminal to selected outlet without downloading or overwriting database.",
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                 ),
-              ],
-            ),
-            subtitle: const Text(
-              "Downloads the cloud backup snapshot and restores the entire database. Missing columns and tables will be healed automatically.",
-              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-            ),
-            onChanged: (val) => setState(() => _restoreDatabaseOnLink = val ?? true),
+                onChanged: (val) => setState(() => _restoreDatabaseOnLink = val ?? false),
+              ),
+              const Divider(height: 12),
+              RadioListTile<bool>(
+                value: true,
+                groupValue: _restoreDatabaseOnLink,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeColor: const Color(0xFFD97706),
+                title: const Row(
+                  children: [
+                    Icon(Icons.cloud_download_rounded, size: 18, color: Color(0xFFD97706)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Download & Restore Outlet Backup (.fambak)",
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  _isLocalSetupServer
+                      ? "Restores the latest .fambak for this outlet from Google Drive."
+                      : "Restores the latest Famalth cloud snapshot after email verification.",
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+                onChanged: (val) => setState(() {
+                  _restoreDatabaseOnLink = val ?? true;
+                  if (_restoreDatabaseOnLink) _forgotPinMode = true;
+                }),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1903,7 +2205,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
-                  "Select a manual backup file (.fambak or .enc) to restore an individual outlet or the full system directly on this workstation without Google Drive.",
+                  "Select a .fambak backup and verify the outlet’s registered admin email to restore it on this workstation.",
                   style: TextStyle(color: Color(0xFF1E40AF), fontSize: 12.5),
                 ),
               ),
@@ -1954,7 +2256,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                       const SizedBox(height: 2),
                       Text(
                         _restoreEncName != null
-                            ? "${(_restoreEncBytes?.length ?? 0) ~/ 1024} KB · ${_restoreEncName!.toLowerCase().endsWith('.fambak') ? 'Secured Outlet Archive (.fambak)' : 'Backup Archive'} ready to restore"
+                            ? "${(_restoreEncBytes?.length ?? 0) ~/ 1024} KB · Secured outlet archive (.fambak)"
                             : "Supports Famalth proprietary secured outlet archives (.fambak)",
                         style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                       ),
@@ -1978,7 +2280,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
               : (!_isEmailVerified
                   ? "Verify Email OTP to Unlock Restore"
                   : (_restoreEncName != null
-                      ? "Restore Selected Backup (${_restoreEncName!.toLowerCase().endsWith('.fambak') ? '.fambak' : 'Archive'})"
+                      ? "Restore Selected Backup (.fambak)"
                       : "Restore Backup (.fambak)")),
           _isEmailVerified ? Icons.restore_page_rounded : Icons.lock_outline_rounded,
           scheme,
@@ -2145,46 +2447,45 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
     return InkWell(
       onTap: () => _showModuleSelectorModal(scheme),
       borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: "Feature Set & Active Modules *",
+          labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          prefixIcon: const Icon(Icons.widgets_rounded, size: 20, color: Color(0xFF64748B)),
+          filled: true,
+          fillColor: const Color(0xFFF8FAFC),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          ),
         ),
         child: Row(
           children: [
-            const Icon(Icons.widgets_rounded, size: 20, color: Color(0xFF64748B)),
-            const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    "Feature Set & Active Modules *",
-                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    displayTitle,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+              child: Text(
+                displayTitle,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF0F172A)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
-                color: scheme.primary.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
+                color: scheme.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.tune_rounded, size: 14, color: scheme.primary),
+                  Icon(Icons.tune_rounded, size: 13, color: scheme.primary),
                   const SizedBox(width: 4),
                   Text(
                     'Select',
@@ -2336,53 +2637,53 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                         children: [
                           ActionChip(
                             avatar: const Icon(Icons.point_of_sale_outlined, size: 14),
-                            label: const Text('🛒 Retail POS Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Retail POS Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RETAIL'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.shopping_bag_outlined, size: 14),
-                            label: const Text('🛍️ POS + Stock', style: TextStyle(fontSize: 12)),
+                            label: const Text('POS + Stock', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RETAIL_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.restaurant_outlined, size: 14),
-                            label: const Text('🍽️ Restaurant Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Restaurant Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RESTAURANT'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.restaurant_menu_outlined, size: 14),
-                            label: const Text('🍽️ Restaurant + Stock', style: TextStyle(fontSize: 12)),
+                            label: const Text('Restaurant + Stock', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('RESTAURANT_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.local_hospital_outlined, size: 14),
-                            label: const Text('🩺 Clinic / OPD Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Clinic / OPD Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('CLINIC'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.medical_services_outlined, size: 14),
-                            label: const Text('🩺 Clinic + Pharmacy', style: TextStyle(fontSize: 12)),
+                            label: const Text('Clinic + Pharmacy', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('CLINIC_INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.inventory_2_outlined, size: 14),
-                            label: const Text('📦 Inventory Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Inventory Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('INVENTORY'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.account_balance_outlined, size: 14),
-                            label: const Text('📊 Accounts Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('Accounts Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('ACCOUNTING'),
                           ),
                           ActionChip(
                             avatar: const Icon(Icons.badge_outlined, size: 14),
-                            label: const Text('👥 HRMS Only', style: TextStyle(fontSize: 12)),
+                            label: const Text('HRMS Only', style: TextStyle(fontSize: 12)),
                             onPressed: () => applySinglePreset('HRMS'),
                           ),
                           ActionChip(
                             backgroundColor: const Color(0xFFEDE9FE),
                             avatar: const Icon(Icons.all_inclusive, size: 14, color: Color(0xFF7C3AED)),
-                            label: const Text('🌐 All Modules', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
+                            label: const Text('All Modules', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
                             onPressed: () => applySinglePreset('ALL'),
                           ),
                         ],
@@ -2642,7 +2943,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
 
   void _showLinkCompleteDialog() {
     final scheme = Theme.of(context).colorScheme;
-    final didRestore = _isLocalSetupServer && _restoreDatabaseOnLink;
+    final didRestore = _supportsSetupRestore && _restoreDatabaseOnLink;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -2814,7 +3115,7 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
   }
 
   Future<void> _showCredentialsDialog(
-      String outletCode, String username, String password) async {
+      String outletCode, String username, String password, {bool sheetPending = false}) async {
     final scheme = Theme.of(context).colorScheme;
     final String exportText =
         "=== SYSTEM SETUP CREDENTIALS ===\nDate: ${DateTime.now().toString().split('.')[0]}\nBusiness ID: $outletCode\nAdmin Username: $username\nAdmin Password: $password\n================================\nPlease keep this file secure.";
@@ -2862,6 +3163,10 @@ class _OutletSetupScreenState extends State<OutletSetupScreen> {
                         ],
                       ),
                     ),
+                    if (sheetPending) ...[
+                      const SizedBox(height: 12),
+                      const Text('Outlet saved. Google Sheets sync is pending.'),
+                    ],
                     const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.all(14),

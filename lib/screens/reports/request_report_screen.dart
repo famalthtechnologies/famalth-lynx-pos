@@ -44,7 +44,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
       appBar: AppBar(
-        title: const Text('Request Report'),
+        title: const Text('Requisition Report'),
         centerTitle: true,
         actions: [
           ElevatedButton.icon(
@@ -223,7 +223,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                 child: TextField(
                   controller: _searchCtrl,
                   decoration: InputDecoration(
-                    labelText: 'Search Request No',
+                    labelText: 'Search Requisition No',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
                     fillColor: Colors.grey.shade100,
@@ -317,7 +317,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _chip('Total Qty', ctrl.totalQty, Colors.blue),
+          _chip('Total Qty', ctrl.totalQty, Colors.blue, isCurrency: false),
           _chip('Total Amount', ctrl.grandTotal, Colors.green),
         ],
       ),
@@ -363,7 +363,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            "Request #${header.requestNo}",
+                            "Requisition #${header.requestNo}",
                             style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
@@ -554,12 +554,12 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
     );
   }
 
-  Widget _chip(String label, double val, Color color) => Padding(
+  Widget _chip(String label, double val, Color color, {bool isCurrency = true}) => Padding(
         padding: const EdgeInsets.only(right: 12),
         child: Chip(
           backgroundColor: color.withOpacity(.15),
           label: Text(
-            '$label : ${CurrencyService.format(val)}',
+            '$label : ${isCurrency ? CurrencyService.format(val) : val.toStringAsFixed(2)}',
             style: TextStyle(color: color, fontWeight: FontWeight.bold),
           ),
         ),
@@ -612,7 +612,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
       await ctrl.load();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Request approved successfully')),
+        const SnackBar(content: Text('Requisition approved successfully')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -627,7 +627,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
     final reason = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Reject Request'),
+        title: const Text('Reject Requisition'),
         content: TextField(
           controller: reasonCtrl,
           maxLines: 3,
@@ -659,7 +659,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
       await ctrl.load();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Request rejected successfully')),
+        const SnackBar(content: Text('Requisition rejected successfully')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -671,7 +671,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
 
   Future<void> exportToExcel() async {
     final excel = exc.Excel.createExcel();
-    final sheet = excel['Request Report'];
+    final sheet = excel['Requisition Report'];
 
     int row = 0;
     double grandTotal = 0;
@@ -697,7 +697,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
       final headerCell = sheet
           .cell(exc.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row));
 
-      headerCell.value = exc.TextCellValue('Request: ${header.requestNo} | '
+      headerCell.value = exc.TextCellValue('Requisition: ${header.requestNo} | '
           '${DateFormat('dd-MMM-yyyy').format(header.requestDate)} | '
           '${header.department} | ${header.status}');
 
@@ -748,10 +748,10 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
         row++;
       }
 
-      // ===== Request Total =====
+      // ===== Requisition Total =====
       sheet
           .cell(exc.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row))
-          .value = exc.TextCellValue('Request Total');
+          .value = exc.TextCellValue('Requisition Total');
 
       sheet
           .cell(exc.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: row))
@@ -848,7 +848,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                       style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
                     ),
                     pw.Text(
-                      'Total Requests: ${ctrl.list.length}',
+                      'Total Requisitions: ${ctrl.list.length}',
                       style: pw.TextStyle(
                         fontSize: 9,
                         fontWeight: pw.FontWeight.bold,
@@ -874,7 +874,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text(
-                'RetailSale POS — Request Report',
+                'RetailSale POS — Requisition Report',
                 style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
               ),
               pw.Text(
@@ -900,8 +900,8 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
                 children: [
-                  _pdfKpiBlock('Total Stock Requests', ctrl.list.length.toString(), PdfColor.fromHex('#1E40AF')),
-                  _pdfKpiBlock('Grand Total Request Value', currency.format(grandTotal), PdfColor.fromHex('#166534')),
+                  _pdfKpiBlock('Total Stock Requisitions', ctrl.list.length.toString(), PdfColor.fromHex('#1E40AF')),
+                  _pdfKpiBlock('Grand Total Requisition Value', currency.format(grandTotal), PdfColor.fromHex('#166534')),
                 ],
               ),
             ),
@@ -920,7 +920,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
                     pw.Text(
-                      'Request No: ${header.requestNo} | Dept: ${header.department} | Status: ${header.status}',
+                      'Requisition No: ${header.requestNo} | Dept: ${header.department} | Status: ${header.status}',
                       style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColor.fromHex('#1E293B')),
                     ),
                     pw.Text(
@@ -975,7 +975,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                 child: pw.Padding(
                   padding: const pw.EdgeInsets.only(top: 4, bottom: 8),
                   child: pw.Text(
-                    'Request Total: ${currency.format(header.totalAmount)}',
+                    'Requisition Total: ${currency.format(header.totalAmount)}',
                     style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColor.fromHex('#166534')),
                   ),
                 ),
@@ -994,7 +994,7 @@ class _RequestReportScreenState extends State<RequestReportScreen> {
                   borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
                 ),
                 child: pw.Text(
-                  "Grand Total Request: ${currency.format(grandTotal)}",
+                  "Grand Total Requisition: ${currency.format(grandTotal)}",
                   style: pw.TextStyle(
                     fontWeight: pw.FontWeight.bold,
                     color: PdfColors.white,

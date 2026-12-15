@@ -3,6 +3,7 @@ import '../../models/security/app_user_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -91,7 +92,7 @@ class _LoginScreenState extends State<LoginScreen>
     getVersion();
     _checkServerHealth();
 
-    if (widget.initialOutletCode != null && widget.initialOutletCode!.isNotEmpty) {
+    if (AppConfig.outlets.contains(widget.initialOutletCode)) {
       _selectedOutlet = widget.initialOutletCode;
     } else if (AppConfig.outlets.isNotEmpty) {
       _selectedOutlet = AppConfig.outlets.first;
@@ -118,11 +119,8 @@ class _LoginScreenState extends State<LoginScreen>
   Future<void> _initLastSelectedOutlet() async {
     try {
       final lastCode = await LocalPreferences.getLastOutletCode();
-      if (lastCode != null && lastCode.isNotEmpty) {
-        if (!AppConfig.outlets.contains(lastCode)) {
-          AppConfig.outlets.insert(0, lastCode);
-        }
-        if (mounted && (widget.initialOutletCode == null || widget.initialOutletCode!.isEmpty)) {
+      if (lastCode != null && AppConfig.outlets.contains(lastCode)) {
+        if (mounted && !AppConfig.outlets.contains(widget.initialOutletCode)) {
           setState(() {
             _selectedOutlet = lastCode;
           });
@@ -415,11 +413,6 @@ class _LoginScreenState extends State<LoginScreen>
 
       if (result.success) {
         TextInput.finishAutofillContext(shouldSave: true);
-        if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
-          final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
-          await AppConfig.saveConfig(AppConfig.baseUrl, updated);
-        }
-
         if (result.licenseStatus == 'WARNING') {
           await _showExpiryWarningDialog(result.daysRemaining);
         }
@@ -495,11 +488,6 @@ class _LoginScreenState extends State<LoginScreen>
 
       if (result.success) {
         TextInput.finishAutofillContext(shouldSave: true);
-        if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
-          final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
-          await AppConfig.saveConfig(AppConfig.baseUrl, updated);
-        }
-
         if (result.licenseStatus == 'WARNING') {
           await _showExpiryWarningDialog(result.daysRemaining);
         }
@@ -565,11 +553,6 @@ class _LoginScreenState extends State<LoginScreen>
 
       if (result.success) {
         TextInput.finishAutofillContext(shouldSave: true);
-        if (_selectedOutlet != null && !AppConfig.outlets.contains(_selectedOutlet)) {
-          final updated = List<String>.from(AppConfig.outlets)..add(_selectedOutlet!);
-          await AppConfig.saveConfig(AppConfig.baseUrl, updated);
-        }
-
         if (result.licenseStatus == 'WARNING') {
           await _showExpiryWarningDialog(result.daysRemaining);
         }
@@ -792,10 +775,80 @@ class _LoginScreenState extends State<LoginScreen>
                   ],
                 ),
                 const Spacer(),
-                const FamalthWatermark(
-                  showVersion: true,
-                  color: Color(0xFFE0E7FF),
-                  fontSize: 11,
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.shield_outlined, color: Color(0xFF38BDF8), size: 22),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Enterprise Protection Active',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Bcrypt 12 Hashing · Multi-Tenant Isolation',
+                              style: TextStyle(
+                                color: Color(0xFFE0E7FF),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '© Famalth',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFFBFDBFE), fontWeight: FontWeight.w500),
+                    ),
+                    Wrap(
+                      spacing: 14,
+                      children: [
+                        InkWell(
+                          onTap: () => launchUrl(Uri.parse('https://www.famalth.com/support'), mode: LaunchMode.externalApplication),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Help', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => launchUrl(Uri.parse('https://www.famalth.com/legal/privacy-policy'), mode: LaunchMode.externalApplication),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Privacy', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => launchUrl(Uri.parse('https://www.famalth.com/legal/terms-of-use'), mode: LaunchMode.externalApplication),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: Text('Terms', style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
             ),

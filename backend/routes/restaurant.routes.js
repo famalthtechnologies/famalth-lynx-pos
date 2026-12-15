@@ -12,7 +12,7 @@ const emailCtrl = require('../controllers/restaurant/email.controller');
 const kotCtrl = require('../controllers/restaurant/kot.controller');
 const challanCtrl = require('../controllers/restaurant/challan.controller');
 // Require authentication for all restaurant routes
-router.use(auth);
+router.use((req, res, next) => auth(req, res, next, true));
 // Floors
 router.get('/floors', tableCtrl.listFloors);
 router.post('/floors', tableCtrl.createFloor);

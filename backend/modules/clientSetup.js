@@ -4,15 +4,17 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.initClient = initClient;
+exports.restoreLocalStateAfterLogin = restoreLocalStateAfterLogin;
+const outletCountry_1 = require("../utils/outletCountry");
 const os_1 = __importDefault(require("os"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const uuid_1 = require("uuid");
+const node_crypto_1 = require("node:crypto");
 const backupJob_1 = require("../jobs/backupJob");
 const driveService_1 = require("./driveService");
 const updownconfig_1 = require("./updownconfig");
 const syncTracker_1 = require("../utils/syncTracker");
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const CLIENT_FILE = path_1.default.join(rootDir, "client.json");
 const DATA_DIR = path_1.default.dirname(CLIENT_FILE);
 const LOG_FILE = path_1.default.join(rootDir, "init_process.log");
@@ -35,7 +37,7 @@ function logToFile(message, isError = false) {
 }
 // Use a Set to track running backup jobs per outlet to prevent duplicate executions
 const activeBackupJobs = new Set();
-async function initClient(config, outlet) {
+async function initClient(config, outlet, registrationExpiry) {
     if (!fs_1.default.existsSync(DATA_DIR)) {
         fs_1.default.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -73,7 +75,7 @@ async function initClient(config, outlet) {
     let client = clientIndex >= 0 ? clients[clientIndex] : null;
     if (!client) {
         client = {
-            client_id: (0, uuid_1.v4)(),
+            client_id: (0, node_crypto_1.randomUUID)(),
             folderId: null,
             outlet_code: outlet.outlet_code,
             outlet_id: outlet.id,
@@ -82,7 +84,7 @@ async function initClient(config, outlet) {
             db_name: config.db_database,
             created_at: new Date().toISOString(),
             status: "ACTIVE",
-            expiry_date: "",
+            expiry_date: registrationExpiry || "",
             contact_email: outlet.contact_email || "",
             contact_phone: outlet.contact_phone || "",
             tax_id: outlet.tax_id || "",
@@ -92,7 +94,33 @@ async function initClient(config, outlet) {
         clientIndex = clients.length - 1;
         needsSave = true;
     }
+    const country = (0, outletCountry_1.normalizeOutletCountry)(outlet.country);
+    if (country && client.country !== country) {
+        client.country = country;
+        needsSave = true;
+        (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', false);
+    }
+    if (needsSave) {
+        try {
+            const dataStr = JSON.stringify(clients, null, 2);
+            fs_1.default.writeFileSync(CLIENT_FILE, dataStr);
+            const backendClientFile = path_1.default.join(rootDir, "backend", "client.json");
+            if (backendClientFile !== CLIENT_FILE && fs_1.default.existsSync(path_1.default.dirname(backendClientFile))) {
+                try {
+                    fs_1.default.writeFileSync(backendClientFile, dataStr);
+                }
+                catch (_) { }
+            }
+            logToFile(`[INIT] Local configuration updated successfully.`);
+        }
+        catch (err) {
+            logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
+        }
+    }
     // Fetch synchronization state specific to this outlet
+    if (!Object.hasOwn((0, syncTracker_1.getAllSyncStates)(), client.outlet_code)) {
+        (0, syncTracker_1.updateSyncState)(client.outlet_code, 'folder_created', false);
+    }
     const syncState = (0, syncTracker_1.getSyncState)(client.outlet_code);
     // 3. Task: Create Cloud Directory
     if (!syncState.folder_created || !client.folderId) {
@@ -104,7 +132,6 @@ async function initClient(config, outlet) {
                 clients[clientIndex] = client;
                 (0, syncTracker_1.updateSyncState)(client.outlet_code, 'folder_created', true);
                 fs_1.default.writeFileSync(CLIENT_FILE, JSON.stringify(clients, null, 2));
-                needsSave = false;
                 logToFile(`[INIT] Directory allocated. ID: ${client.folderId}`);
             }
         }
@@ -132,8 +159,9 @@ async function initClient(config, outlet) {
     if (!syncState.sheet_synced) {
         try {
             logToFile(`[INIT] Synchronizing ledger for outlet: ${client.outlet_code}`);
-            await (0, driveService_1.upsertClient)(client);
-            (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', true);
+            if (await (0, driveService_1.upsertClient)(client)) {
+                (0, syncTracker_1.updateSyncState)(client.outlet_code, 'sheet_synced', true);
+            }
         }
         catch (err) {
             logToFile(`[INIT] Ledger synchronization failed: ${err.message}`, true);
@@ -149,23 +177,19 @@ async function initClient(config, outlet) {
             logToFile(`[INIT] Configuration upload failed: ${err.message}`, true);
         }
     }
-    if (needsSave) {
-        try {
-            const dataStr = JSON.stringify(clients, null, 2);
-            fs_1.default.writeFileSync(CLIENT_FILE, dataStr);
-            const backendClientFile = path_1.default.join(rootDir, "backend", "client.json");
-            if (backendClientFile !== CLIENT_FILE && fs_1.default.existsSync(path_1.default.dirname(backendClientFile))) {
-                try {
-                    fs_1.default.writeFileSync(backendClientFile, dataStr);
-                }
-                catch (_) { }
-            }
-            logToFile(`[INIT] Local configuration updated successfully.`);
-        }
-        catch (err) {
-            logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
-        }
-    }
     return client;
+}
+// Serialize local recovery so simultaneous POS logins do not create duplicate records.
+let localInitialization = Promise.resolve();
+function restoreLocalStateAfterLogin(outlet) {
+    if (process.platform !== 'win32' || process.env.DATABASE_URL || process.env.DB_HOST ||
+        process.env.IS_CLOUD === 'true' || !outlet?.outlet_code)
+        return;
+    localInitialization = localInitialization.then(async () => {
+        if (fs_1.default.existsSync(CLIENT_FILE) && Object.hasOwn((0, syncTracker_1.getAllSyncStates)(), outlet.outlet_code))
+            return;
+        const loadConfig = require('../utils/decryptConfig');
+        await initClient(loadConfig(), outlet);
+    }).catch((error) => logToFile('Could not restore local outlet state: ' + error.message, true));
 }
 exports.default = { initClient };

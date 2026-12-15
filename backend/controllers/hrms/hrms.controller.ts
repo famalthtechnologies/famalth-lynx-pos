@@ -29,13 +29,7 @@ exports.getSalaryComponents = async (req, res) => {
     const { hr_salary_components } = req.propertyDb.models;
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
     const data = await hr_salary_components.findAll({
-      where: {
-        [Op.or]: [
-          { outlet_id },
-          { outlet_id: 1 },
-          { outlet_id: null }
-        ]
-      },
+      where: { outlet_id },
       order: [['id', 'ASC']]
     });
     const seenComp = new Set<string>();
@@ -86,15 +80,9 @@ exports.getPayStructures = async (req, res) => {
     const { hr_pay_structures, hr_salary_components, hr_offices } = req.propertyDb.models;
     const { office_id } = req.query;
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
-    const where: any = {
-      [Op.or]: [
-        { outlet_id },
-        { outlet_id: 1 },
-        { outlet_id: null }
-      ]
-    };
+    const where: any = { outlet_id };
     if (office_id && office_id !== 'all' && office_id !== '0') {
-      where[Op.and] = [{ office_id: { [Op.or]: [office_id, null] } }];
+      where.office_id = { [Op.or]: [office_id, null] };
     }
     const data = await hr_pay_structures.findAll({
       where,
@@ -155,13 +143,7 @@ exports.getLeaveTypes = async (req, res) => {
     const { hr_leave_types } = req.propertyDb.models;
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
     const data = await hr_leave_types.findAll({
-      where: {
-        [Op.or]: [
-          { outlet_id },
-          { outlet_id: 1 },
-          { outlet_id: null }
-        ]
-      },
+      where: { outlet_id },
       order: [['id', 'ASC']]
     });
     const seenComp = new Set<string>();
@@ -198,13 +180,7 @@ exports.getShifts = async (req, res) => {
     const { hr_shifts } = req.propertyDb.models;
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
     const data = await hr_shifts.findAll({
-      where: {
-        [Op.or]: [
-          { outlet_id },
-          { outlet_id: 1 },
-          { outlet_id: null }
-        ]
-      },
+      where: { outlet_id },
       order: [['id', 'ASC']]
     });
     const seenComp = new Set<string>();
@@ -245,13 +221,7 @@ exports.getDesignations = async (req, res) => {
     const { hr_designations } = req.propertyDb.models;
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
     const data = await hr_designations.findAll({
-      where: {
-        [Op.or]: [
-          { outlet_id },
-          { outlet_id: 1 },
-          { outlet_id: null }
-        ]
-      },
+      where: { outlet_id },
       order: [['id', 'ASC']]
     });
     const seenComp = new Set<string>();
@@ -291,14 +261,7 @@ exports.getDepartments = async (req: any, res: any) => {
     
     const outlet_id = req.user ? req.user.outlet_id : (req.outlet_id || 1);
     const { office_id } = req.query;
-    const where: any = {
-      [Op.or]: [
-        { outlet_id },
-        { outlet_id: 1 },
-        { outlet_id: null },
-        { outlet_id: 0 }
-      ]
-    };
+    const where: any = { outlet_id };
     if (office_id && office_id !== 'all' && office_id !== '0') {
       where.office_id = office_id;
     }

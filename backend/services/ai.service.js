@@ -2006,76 +2006,14 @@ async function processLynxAssist(prompt, history = [], config = {}, propertyDb =
     }
     // 3. Data Analysis & Live Store Context (SELECT ONLY)
     const liveContext = await fetchLiveStoreContext(propertyDb, outletId);
-    const maxRows = Math.min(Math.max(parseInt(config.maxRows) || 100, 1), 1000);
-    const provider = (config.aiProvider || (GEMINI_API_KEY ? 'gemini' : (OPENAI_API_KEY ? 'openai' : null)));
+    const provider = config.aiProvider || (GEMINI_API_KEY ? 'gemini' : (OPENAI_API_KEY ? 'openai' : null));
     const apiKey = config.aiApiKey || (provider === 'gemini' ? GEMINI_API_KEY : OPENAI_API_KEY);
-    let sqlQueryResult = null;
-    let sqlQueryString = null;
-    // Execute dynamic Text-to-SQL if propertyDb is available and LLM key is configured
-    if (propertyDb && apiKey) {
-        try {
-            sqlQueryString = await translateTextToQuery(prompt, { ...config, maxRows });
-            if (sqlQueryString) {
-                // Enforce Strict Read-Only SELECT Safety for Data Analysis
-                if (!sqlQueryString.trim().toLowerCase().startsWith('select')) {
-                    console.warn('[AI SERVICE] Blocked non-SELECT SQL query for safety:', sqlQueryString);
-                    sqlQueryString = null;
-                }
-                else {
-                    // Enforce Multi-Tenant SQL Isolation: replace any hardcoded outlet_id = <num> with outlet_id = :outletId
-                    sqlQueryString = sqlQueryString.replace(/outlet_id\s*=\s*\d+/gi, 'outlet_id = :outletId');
-                    // If query is missing :outletId placeholder, inject WHERE outlet_id = :outletId
-                    if (!sqlQueryString.includes(':outletId')) {
-                        if (sqlQueryString.toLowerCase().includes('where')) {
-                            sqlQueryString = sqlQueryString.replace(/where\s+/i, 'WHERE outlet_id = :outletId AND ');
-                        }
-                        else if (sqlQueryString.toLowerCase().includes('group by')) {
-                            sqlQueryString = sqlQueryString.replace(/group by\s+/i, 'WHERE outlet_id = :outletId GROUP BY ');
-                        }
-                        else if (sqlQueryString.toLowerCase().includes('order by')) {
-                            sqlQueryString = sqlQueryString.replace(/order by\s+/i, 'WHERE outlet_id = :outletId ORDER BY ');
-                        }
-                        else if (sqlQueryString.toLowerCase().includes('limit')) {
-                            sqlQueryString = sqlQueryString.replace(/limit\s+/i, 'WHERE outlet_id = :outletId LIMIT ');
-                        }
-                        else {
-                            sqlQueryString += ' WHERE outlet_id = :outletId';
-                        }
-                    }
-                    const t = await propertyDb.transaction();
-                    try {
-                        await propertyDb.query("SET TRANSACTION READ ONLY", { transaction: t });
-                        const outletTz = await getOutletTimeZone(outletId, propertyDb);
-                        const sanitizedTz = String(outletTz).replace(/['";\\]/g, '');
-                        await propertyDb.query(`SET TIME ZONE '${sanitizedTz}'`, { transaction: t });
-                        const rows = await propertyDb.query(sqlQueryString, {
-                            replacements: { outletId },
-                            type: propertyDb.QueryTypes.SELECT,
-                            transaction: t
-                        });
-                        await t.commit();
-                        sqlQueryResult = rows ? rows.slice(0, maxRows) : [];
-                    }
-                    catch (dbErr) {
-                        await t.rollback();
-                        console.warn('[LYNX ASSIST SQL EXECUTION WARNING]:', dbErr.message);
-                    }
-                }
-            }
-        }
-        catch (sqlErr) {
-            console.warn('[LYNX ASSIST SQL TRANSLATION WARNING]:', sqlErr.message);
-        }
-    }
     if (!apiKey && !config.aiApiKey) {
         return getMockLynxAssist(prompt, liveContext, await (0, currency_1.loadCurrency)(propertyDb, outletId));
     }
     try {
         const fullPrompt = `LIVE DATABASE SNAPSHOT (Outlet ID: ${outletId}):
 ${JSON.stringify(liveContext, null, 2)}
-
-DYNAMIC SQL QUERY EXECUTED: ${sqlQueryString || 'N/A'}
-QUERY EXECUTED DATASET (Top ${maxRows} Rows): ${sqlQueryResult ? JSON.stringify(sqlQueryResult, null, 2) : 'None'}
 
 Conversation History:
 ${JSON.stringify(history.slice(-6))}
@@ -2099,9 +2037,6 @@ User Question / Command: ${prompt}`;
                 else if (parsed.payload && parsed.payload.items && Array.isArray(parsed.payload.items)) {
                     action.items = parsed.payload.items;
                 }
-                else if (sqlQueryResult && Array.isArray(sqlQueryResult)) {
-                    action.items = sqlQueryResult;
-                }
             }
             if (!action.supplierName) {
                 if (parsed.supplierName) {
@@ -2115,7 +2050,7 @@ User Question / Command: ${prompt}`;
         if (action && action.type === 'MCP_TOOL_CALL' && action.tool && propertyDb) {
             try {
                 const mcpService = require('./mcp.service');
-                const toolRes = await mcpService.executeTool(propertyDb, outletId || 1, action.tool, action.arguments || {});
+                const toolRes = await mcpService.executeTool(propertyDb, outletId, action.tool, action.arguments || {});
                 return {
                     reply: toolRes?.message ? `${parsed.reply || ''}\n\n**Result:** ${toolRes.message}\n\`\`\`json\n${JSON.stringify(toolRes, null, 2)}\n\`\`\``.trim() : (parsed.reply || 'Executed ERP tool.'),
                     action: { ...action, toolResult: toolRes },

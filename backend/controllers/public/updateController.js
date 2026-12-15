@@ -2,8 +2,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const { sendToGoogleScript } = require("../../modules/driveService");
 const sysConfig = require('../../utils/configManager');
-const path = require('path');
-const rootDir = process.pkg ? path.dirname(process.execPath) : process.cwd();
 const effectiveConfig = (sysConfig && sysConfig.default) ? sysConfig.default : (sysConfig || {});
 const SHEET_ID = effectiveConfig.sheetId || null;
 async function checkSystemUpdate(req, res) {
@@ -30,8 +28,7 @@ async function checkSystemUpdate(req, res) {
             latest_version: response.latest_version,
             download_url: response.download_url,
             changelog: response.changelog,
-            release_date: response.release_date,
-            install_dir: rootDir
+            release_date: response.release_date
         });
     }
     catch (error) {

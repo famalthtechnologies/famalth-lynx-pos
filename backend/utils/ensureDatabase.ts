@@ -17,11 +17,10 @@ export async function ensureDatabase(): Promise<void> {
     const dbName = config.db_database;
     const host = config.db_host || "127.0.0.1";
 
-    const portsToTry = [
-        Number(config.db_port) || 5432,
-        5432,
-        5433
-    ];
+    const configuredPort = Number(config.db_port) || 5432;
+    const portsToTry = process.env.FAMALTH_BUNDLED_POSTGRES === 'true'
+        ? [configuredPort]
+        : [configuredPort, 5432, 5433];
 
     let connected = false;
     let sequelize: Sequelize | undefined;

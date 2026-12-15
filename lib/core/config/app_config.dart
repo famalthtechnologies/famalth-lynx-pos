@@ -7,13 +7,21 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppConfig {
+  static const defaultCloudUrl = 'https://lynx.famalth.com';
+  static const _storePackage = bool.fromEnvironment('FAMALTH_STORE_PACKAGE');
+  static final bool isStorePackage = _storePackage ||
+      (!kIsWeb &&
+          Platform.isWindows &&
+          p.windows.split(Platform.resolvedExecutable)
+              .any((part) => part.toLowerCase() == 'windowsapps'));
   static String baseUrl = 'http://127.0.0.1:3000';
   static List<String> outlets = [];
   static bool isMobileBilling = false;
   static bool isSupplierApp = false;
   static late String _configPath;
+  static String? _windowsSeedPath;
 
-  static Future<void> init() async {
+  static Future<void> init({bool enterpriseConsole = false}) async {
     try {
       if (kIsWeb) {
         _configPath = 'server_config.json';
@@ -21,6 +29,17 @@ class AppConfig {
         isMobileBilling = true;
         final directory = await getApplicationDocumentsDirectory();
         _configPath = p.join(directory.path, 'server_config.json');
+      } else if (Platform.isWindows) {
+        final installed = p.join(
+          p.dirname(Platform.resolvedExecutable), 'server_config.json',
+        );
+        baseUrl = defaultCloudUrl;
+        final support = await getApplicationSupportDirectory();
+        _configPath = enterpriseConsole
+            ? p.join(support.path, 'enterprise_console', 'server_config.json')
+            : p.join(support.path, 'server_config.json');
+        // Read older installations' defaults without writing back to the server folder.
+        _windowsSeedPath = installed;
       } else {
         _configPath = p.join(Directory.current.path, 'server_config.json');
       }
@@ -33,7 +52,9 @@ class AppConfig {
   static Future<bool> configExists() async {
     if (kIsWeb) return true;
     try {
-      return File(_configPath).existsSync();
+      final seed = _windowsSeedPath;
+      return File(_configPath).existsSync() ||
+          (seed != null && File(seed).existsSync());
     } catch (_) {
       return false;
     }
@@ -64,7 +85,11 @@ class AppConfig {
         return true;
       }
 
-      final file = File(_configPath);
+      var file = File(_configPath);
+      final seed = _windowsSeedPath;
+      if (!await file.exists() && seed != null) {
+        file = File(seed);
+      }
       if (await file.exists()) {
         final String contents = await file.readAsString();
         final data = jsonDecode(contents);
@@ -109,30 +134,23 @@ class AppConfig {
         }
       }
 
-      baseUrl = cleanUrl;
-      outlets = cleanOutlets;
-
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('server_base_url', cleanUrl);
 
       if (kIsWeb) {
+        await prefs.setString('server_base_url', cleanUrl);
         await prefs.setStringList('web_linked_outlets', cleanOutlets);
+        baseUrl = cleanUrl;
+        outlets = cleanOutlets;
         return;
       }
 
+      final config = jsonEncode({'baseUrl': cleanUrl, 'outlets': cleanOutlets});
       final file = File(_configPath);
-      await file.writeAsString(jsonEncode({'baseUrl': cleanUrl, 'outlets': cleanOutlets}));
-
-      // If running on a local workstation (not a remote/cloud server), also keep server_port.txt synchronized
-      if (isLocalServer) {
-        try {
-          final uri = Uri.tryParse(cleanUrl);
-          if (uri != null && uri.hasPort && uri.port > 0) {
-            final portFile = File(p.join(p.dirname(_configPath), 'server_port.txt'));
-            await portFile.writeAsString(uri.port.toString());
-          }
-        } catch (_) {}
-      }
+      await file.parent.create(recursive: true);
+      await file.writeAsString(config);
+      baseUrl = cleanUrl;
+      outlets = cleanOutlets;
+      await prefs.setString('server_base_url', cleanUrl);
     } catch (e) {
       print('Error saving config: $e');
       throw Exception(

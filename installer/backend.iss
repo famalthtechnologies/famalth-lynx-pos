@@ -1,9 +1,9 @@
 [Setup]
-AppName=Famalth Lynx Backend
+AppName=Famalth Lynx Local Server
 AppId={{8C07A1B8-7BE7-4F73-9A89-42D8F7B9D323}
 AppVersion=1.1.41
 AppPublisher=Famalth Technologies
-DefaultDirName={sd}\FamalthLynx
+DefaultDirName={sd}\FamalthLynxLocalServer
 UsePreviousAppDir=yes
 DefaultGroupName=Famalth Lynx
 OutputBaseFilename=backend_Installer
@@ -17,7 +17,6 @@ CloseApplications=no
 RestartApplications=no
 
 [Files]
-Source: "Output\Famalth_Lynx_Installer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\backend\server.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\backend\encrypt.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\backend\license.key"; DestDir: "{app}"; Flags: ignoreversion
@@ -37,15 +36,6 @@ Filename: "{tmp}\VC_redist.x64.exe"; \
     Parameters: "/install /quiet /norestart"; \
     StatusMsg: "Installing Visual C++ Runtime..."; \
     Flags: waituntilterminated runhidden
-
-; ------------------------------------------------------------
-; Launch Famalth Lynx User Interface on finish
-; ------------------------------------------------------------
-
-Filename: "{app}\FamalthLynx.exe"; \
-    WorkingDir: "{app}"; \
-    Description: "Launch Famalth Lynx"; \
-    Flags: nowait postinstall skipifsilent
 
 [Registry]
 
@@ -2369,36 +2359,6 @@ begin
     ForceDirectories(
       ExpandConstant('{app}')
     );
-
-    { -------------------------------------------------------------- }
-    { Add Defender exclusion ONLY for Famalth application directory  }
-    { -------------------------------------------------------------- }
-
-    WizardForm.StatusLabel.Caption :=
-      'Configuring Famalth Lynx Security Exclusion...';
-
-    WizardForm.Refresh;
-
-    Exec(
-      'powershell.exe',
-
-      '-ExecutionPolicy Bypass ' +
-      '-WindowStyle Hidden ' +
-      '-Command "try { ' +
-      'Add-MpPreference -ExclusionPath ''' +
-      ExpandConstant('{app}') +
-      ''' -ErrorAction Stop ' +
-      '} catch {}"',
-
-      '',
-
-      SW_HIDE,
-
-      ewWaitUntilTerminated,
-
-      ResultCode
-    );
-
   end;
 
 
@@ -2688,54 +2648,6 @@ begin
       ewWaitUntilTerminated,
       ResultCode
     );
-
-
-    { ================================================================== }
-    { Install Famalth Lynx User Interface application                    }
-    { ================================================================== }
-
-    WizardForm.StatusLabel.Caption :=
-      'Installing Famalth Lynx User Interface...';
-
-    WizardForm.Refresh;
-
-    if FileExists(
-         ExpandConstant(
-           '{app}\Famalth_Lynx_Installer.exe'
-         )
-       ) then
-    begin
-
-      Exec(
-        ExpandConstant(
-          '{app}\Famalth_Lynx_Installer.exe'
-        ),
-
-        '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + ExpandConstant('{app}') + '"',
-
-        '',
-
-        SW_HIDE,
-
-        ewWaitUntilTerminated,
-
-        ResultCode
-      );
-
-      { Re-apply server_config.json after UI installer completes }
-      WriteServerConfig(ApiPort);
-
-    end
-    else
-    begin
-
-      MsgBox(
-        'Famalth_Lynx_Installer.exe was not found in application directory.',
-        mbError,
-        MB_OK
-      );
-
-    end;
 
 
     { ================================================================== }

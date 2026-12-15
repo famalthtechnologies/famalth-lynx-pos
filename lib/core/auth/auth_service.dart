@@ -235,11 +235,24 @@ class AuthService {
     }
   }
 
-  static Future<bool> switchOutlet(dynamic targetOutletId) async {
+  static Future<bool> requestOutletSwitchOtp(dynamic targetOutletId) async {
+    final res = await ApiClient.post(
+      '/api/auth/switch-outlet/request-otp',
+      {'target_outlet_id': targetOutletId},
+      silent: true,
+    );
+    if (res?['success'] != true) {
+      throw Exception(res?['message'] ?? 'Could not request the outlet verification code.');
+    }
+    return res['requires_otp'] == true;
+  }
+
+  static Future<bool> switchOutlet(dynamic targetOutletId, {String? otp}) async {
     try {
       final res = await ApiClient.post(
         '/api/auth/switch-outlet',
-        {'target_outlet_id': targetOutletId},
+        {'target_outlet_id': targetOutletId, if (otp != null) 'otp': otp},
+        silent: true,
       );
 
       if (res == null || res['success'] != true) {

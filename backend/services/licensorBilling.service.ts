@@ -40,7 +40,7 @@ const DEFAULT_CONFIG: LicensorBillingConfig = {
 };
 
 function getStoragePath(): string {
-  const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+  const rootDir = require('../utils/runtimeDataRoot')();
   const dirPath = path.join(rootDir, 'backend', 'data');
   if (!fs.existsSync(dirPath)) {
     try {

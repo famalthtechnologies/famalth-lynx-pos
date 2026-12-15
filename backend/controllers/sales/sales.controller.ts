@@ -1,3 +1,7 @@
+import { findSubscriptionQuantityAdvance, subscriptionConsumedQtyForDay } from '../../services/subscriptionUsage.service';
+import { outletCountryProfile, localizeSaleTax, registeredOutletProfile } from '../../utils/outletCountry';
+import { deliveryTaxRegion, loadLocalTaxSettings, localChargeLines, localTaxSnapshot, prorateRecordedMoney } from '../../services/localTax.service';
+import { loadCurrency } from '../../utils/currency';
 const audit = require('../../services/audit.service');
 const { insertLedger, batchInsertLedger } = require('../../services/stockLedger.service');
 const { createLedgerEntry, batchCreateLedgerEntries, recalculateLedgerBalances } = require('../../services/cashLedger.service');
@@ -389,7 +393,7 @@ function checkIsTaxInclusive(item, itemMeta) {
     return flags.some(val => val === true || val === 'true' || val === 1 || val == '1' || String(val).toUpperCase() === 'YES');
 }
 
-function buildTaxCompliantFreeRow(row, itemMeta, taxMode) {
+function buildTaxCompliantFreeRow(row, itemMeta, taxMode, country) {
     const qty = toAmount(row.qty);
     const resolvedRate = toAmount(
         row.scheme_free_reference_rate ??
@@ -460,7 +464,7 @@ function buildTaxCompliantFreeRow(row, itemMeta, taxMode) {
         taxable_amount: taxableAmount,
         tax_amount: taxAmount,
         line_total: lineTotal,
-        tax_breakup: taxBreakup,
+        tax_breakup: localizeSaleTax(country, taxBreakup, taxPercent, taxableAmount, taxAmount),
         net_amount: lineTotal,
         is_scheme_free: row.is_scheme_free === true && !(row._subscription_free === true || row.is_advance_free === true),
         is_advance_free: row.is_advance_free === true || row._subscription_free === true,
@@ -729,69 +733,10 @@ async function getActiveMilkSubscriptions(req, identity, itemId = null, asOfDate
     });
 }
 
-async function getSubscriptionConsumedQtyForDay(
-    req,
-    subscriptionId,
-    txnDate,
-    transaction = undefined,
-    itemId = null
-) {
-    const outlet_id = req.user?.outlet_id;
-    const formattedYmd = formatDateLocalYmd(txnDate);
-    const [rows] = await req.propertyDb.query(
-        `
-SELECT COALESCE(SUM(covered_qty), 0) AS covered_qty
-FROM milk_subscription_consumptions
-WHERE subscription_id = :subscription_id
-  ${outlet_id ? 'AND outlet_id = :outlet_id' : ''}
-  AND txn_date = :txn_date
-  ${Number.isFinite(Number(itemId)) && Number(itemId) > 0 ? 'AND item_id = :item_id' : ''}
-  AND status <> 'CANCELLED'
-        `,
-        {
-            replacements: {
-                subscription_id: subscriptionId,
-                outlet_id: outlet_id || undefined,
-                txn_date: formattedYmd,
-                item_id: Number.isFinite(Number(itemId)) && Number(itemId) > 0
-                    ? Number(itemId)
-                    : undefined
-            },
-            transaction
-        }
+function getSubscriptionConsumedQtyForDay(req, subscriptionId, txnDate, transaction = undefined, itemId = null) {
+    return subscriptionConsumedQtyForDay(
+        req.propertyDb, req.user?.outlet_id, subscriptionId, formatDateLocalYmd(txnDate), transaction, itemId
     );
-    const consumedQty = toRoundedAmount(rows?.[0]?.covered_qty);
-    if (consumedQty > 0 || !outlet_id) {
-        return consumedQty;
-    }
-
-    const [fallbackRows] = await req.propertyDb.query(
-        `
-SELECT COALESCE(SUM(si.qty), 0) AS covered_qty
-FROM sales_headers sh
-INNER JOIN sales_items si
-    ON si.sale_id = sh.id
-WHERE sh.outlet_id = :outlet_id
-  AND sh.sale_date >= :start_date AND sh.sale_date <= :end_date
-  AND COALESCE(sh.is_deleted, FALSE) = FALSE
-  AND sh.notes LIKE '%[SUBSCRIPTION_AUTO] subscription_id=' || :subscription_id || '%'
-  ${Number.isFinite(Number(itemId)) && Number(itemId) > 0 ? 'AND si.item_id = :item_id' : ''}
-        `,
-        {
-            replacements: {
-                outlet_id,
-                subscription_id: String(subscriptionId),
-                start_date: `${formattedYmd} 00:00:00`,
-                end_date: `${formattedYmd} 23:59:59.999`,
-                item_id: Number.isFinite(Number(itemId)) && Number(itemId) > 0
-                    ? Number(itemId)
-                    : undefined
-            },
-            transaction
-        }
-    );
-
-    return toRoundedAmount(fallbackRows?.[0]?.covered_qty);
 }
 
 async function getPendingCustomerItemReservedQtyForDay(
@@ -1120,7 +1065,6 @@ async function allocateMilkSubscriptionCoverage({ req, header, items, transactio
             const isTaxInclusiveItem = checkIsTaxInclusive(sourceRow, subscription?.item);
             const taxAmount = isTaxInclusiveItem ? 0 : (preTaxAmount * taxPercent / 100.0);
             const coveredAmount = preTaxAmount + taxAmount;
-            console.log(`[SUBSCRIPTION COVERAGE] item_id=${itemId} rate=${agreedRate} qty=${coveredQty} taxPercent=${taxPercent} is_tax_inclusive=${sourceRow.is_tax_inclusive} isTaxInclusive=${sourceRow.isTaxInclusive} tax_type=${sourceRow.tax_type} isTaxInclusiveItem=${isTaxInclusiveItem} coveredAmount=${coveredAmount}`);
             remainingQty -= coveredQty;
             sourceCoveredQty += coveredQty;
             sourceCoveredAmount += coveredAmount;
@@ -1550,29 +1494,8 @@ function buildManualAdvanceExclusionClause(alias = '') {
     return `AND COALESCE(${prefix}note, '') NOT ILIKE 'Subscription #% prepaid qty%'`;
 }
 
-async function findSubscriptionItemAdvance(req, subscriptionId, itemId, transaction = undefined) {
-    const outlet_id = req.user?.outlet_id;
-    const whereBase: any = { item_id: itemId };
-    if (outlet_id) whereBase.outlet_id = outlet_id;
-
-    // 1. Fast indexed lookup by source_sale_id (< 1ms)
-    const fastMatch = await req.propertyDb.models.customer_item_advances.findOne({
-        where: {
-            ...whereBase,
-            source_sale_id: subscriptionId
-        },
-        transaction
-    });
-    if (fastMatch) return fastMatch;
-
-    // 2. Fallback search by note pattern if source_sale_id was not set on older records
-    return req.propertyDb.models.customer_item_advances.findOne({
-        where: {
-            ...whereBase,
-            note: { [Op.iLike]: `%Subscription #${subscriptionId}%` }
-        },
-        transaction
-    });
+function findSubscriptionItemAdvance(req, subscriptionId, itemId, transaction = undefined) {
+    return findSubscriptionQuantityAdvance(req.propertyDb, req.user?.outlet_id, subscriptionId, itemId, transaction);
 }
 
 async function consumeSubscriptionItemAdvance(req, subscriptionId, itemId, qty, transaction = undefined, existingAdvance = null) {
@@ -2763,6 +2686,14 @@ async function createSaleVersion({
     const balanceDue = Math.max(netAmount - Math.min(amountPaid, netAmount), 0);
     const outlet_id = req.user.outlet_id;
     const created_by = req.user.id;
+    const localSettings = status === 'COMPLETED'
+        ? await loadLocalTaxSettings(req.propertyDb, outlet_id, transaction) : null;
+    const outletProfile = await registeredOutletProfile(req.propertyDb, outlet_id, transaction);
+    const isIndiaSale = outletProfile.billing_country === 'India';
+    const saleCountry = outletProfile.billing_country;
+    const requestedTaxMode = String(header.billing_tax_mode || header.billingTaxMode || '');
+    const saleTaxMode = isIndiaSale || !/CGST|SGST|IGST|INTER.?STATE/i.test(requestedTaxMode)
+        ? requestedTaxMode || outletProfile.billing_tax_mode : outletProfile.billing_tax_mode;
     const normalizedIdentity = normalizeCustomerIdentity(header);
 
     let itemMasterMap = inputItemMasterMap;
@@ -2806,7 +2737,6 @@ async function createSaleVersion({
 
     const { calculateCommissionFields } = require('../../utils/commissionHelper');
     const baseAmount = toAmount(header.taxable_amount ?? header.sub_total ?? netAmount);
-    let _t = Date.now();
     const commFields = await calculateCommissionFields(
         req.propertyDb,
         header.sale_source || 'Store',
@@ -2816,14 +2746,13 @@ async function createSaleVersion({
         transaction,
         { itemMasterMap }
     );
-    console.log(`[PERF-CSV] calculateCommissionFields: ${Date.now()-_t}ms`);
-    _t = Date.now();
 
     const headerCharges = Array.isArray(header.charges) ? header.charges : [];
     const headerChargeTotal = toAmount(header.charge_total);
     const headerChargeTaxTotal = toAmount(header.charge_tax_total);
     const stockLedgerLines = [];
     const salesItemRows = [];
+    const localTaxLines = [];
 
     const cachedSettings = status === 'COMPLETED' && affectStock
         ? await req.propertyDb.models.system_settings.findOne({
@@ -2903,7 +2832,9 @@ async function createSaleVersion({
         const amount = toAmount(qty * rate);
         const dbItem = itemMasterMap.get(Number(row.item_id));
         const isTaxInclusiveHeader = String(header.billing_tax_mode || header.billingTaxMode || '').toUpperCase().includes('INCLUSIVE');
-        const isTaxInclusiveRow = isTaxInclusiveHeader || checkIsTaxInclusive(row, dbItem);
+        const isTaxInclusiveRow = localSettings?.enabled
+            ? row.is_tax_inclusive === true || row.isTaxInclusive === true
+            : isTaxInclusiveHeader || checkIsTaxInclusive(row, dbItem);
         const grossInclusiveAmount = isTaxInclusiveRow ? amount : toAmount(amount * (1 + (taxPercent / 100)));
 
         let taxableAmount = amount;
@@ -2927,6 +2858,11 @@ async function createSaleVersion({
                 taxAmount = taxPercent > 0 ? toAmount(netExclusive * (taxPercent / 100)) : 0;
                 lineTotal = toAmount(taxableAmount + taxAmount);
             }
+        } else if (localSettings?.enabled && row.taxable_amount != null && row.tax_amount != null) {
+            taxableAmount = toAmount(row.taxable_amount);
+            taxAmount = toAmount(row.tax_amount);
+            lineTotal = isTaxInclusiveRow ? Math.max(0, amount - lineDiscount) : toAmount(taxableAmount + taxAmount);
+            if (!taxPercent && !taxAmount) lineTotal = Math.max(0, amount - lineDiscount);
         } else if (isTaxInclusiveRow) {
             const netInclusive = Math.max(0, amount - lineDiscount);
             if (taxPercent > 0) {
@@ -2978,14 +2914,18 @@ async function createSaleVersion({
             ? row.tax_breakup
             : [];
 
-        const headerTaxMode = String(header.billing_tax_mode || header.billingTaxMode || 'CGST_SGST').trim().toUpperCase();
+        const headerTaxMode = saleTaxMode.trim().toUpperCase();
         const isInterstateIgst = headerTaxMode === 'IGST' 
           || headerTaxMode.startsWith('IGST') 
           || headerTaxMode.includes('INTERSTATE') 
           || headerTaxMode.includes('INTER_STATE') 
           || headerTaxMode.includes('INTER STATE');
 
-        if (isInterstateIgst) {
+        if (localSettings?.enabled) {
+            // The rule engine verifies the recorded components before the sale is written.
+        } else if (!isIndiaSale) {
+            rowTaxes = localizeSaleTax(saleCountry, rowTaxes, taxPercent, taxableAmount, taxAmount);
+        } else if (isInterstateIgst) {
             if (taxPercent > 0) {
                 rowTaxes = [
                     {
@@ -3025,6 +2965,12 @@ async function createSaleVersion({
             }
         }
 
+        localTaxLines.push({
+            itemId: Number(row.item_id),
+            name: row.item_name || row.item_code, category: dbItem?.item_group || '',
+            amount, discount: lineDiscount, recordedTax: taxAmount, recordedBase: taxableAmount,
+            inclusive: isTaxInclusiveRow, recordedParts: rowTaxes,
+        });
         for (const tax of rowTaxes) {
             const taxCode = String(tax?.code || '').trim().toUpperCase();
             const taxLabel = String(tax?.label || taxCode || '').trim();
@@ -3313,6 +3259,17 @@ async function createSaleVersion({
         : (paymentMode === 'CASH' && amountPaid > derivedNetAmount ? Math.max(toAmount(amountPaid - derivedNetAmount), 0) : 0);
 
 
+    const isDeliveryTax = String(header.sale_source || header.order_type || '').toUpperCase() === 'DELIVERY' ||
+        String(header.order_type || '').toUpperCase() === 'DELIVERY';
+    const localTax = localSettings?.enabled ? localTaxSnapshot(localSettings, {
+        date: new Date(header.sale_date || Date.now()),
+        destination: isDeliveryTax ? deliveryTaxRegion(header.customer_address) : undefined,
+        customerTaxId: normalizedIdentity.customer_gstin,
+        invoiceNumber: header.sale_no,
+        currency: (await loadCurrency(req.propertyDb, outlet_id)).code,
+        lines: [...localTaxLines, ...localChargeLines(headerCharges, headerChargeTaxTotal)],
+    }) : null;
+
     const saleCreateData = {
         outlet_id,
         sale_no: header.sale_no,
@@ -3320,6 +3277,8 @@ async function createSaleVersion({
         token_no: header.token_no || null,
         customer_name: normalizedIdentity.customer_name || null,
         customer_phone: normalizedIdentity.customer_phone || null,
+        customer_gstin: normalizedIdentity.customer_gstin || null,
+        customer_address: header.customer_address || null,
         order_type: header.order_type || header.orderType || 'STORE',
         sale_source: header.sale_source || header.saleSource || header.order_type || header.orderType || 'STORE',
         payment_mode: paymentMode,
@@ -3339,6 +3298,7 @@ async function createSaleVersion({
         tax_breakup: adjustedTaxBreakup,
         charges: headerCharges,
         charge_total: headerChargeTotal,
+        charge_tax_total: headerChargeTaxTotal,
         total_discount: derivedTotalDiscount,
         scheme_id: header.scheme_id ? Number(header.scheme_id) : (header.schemeId ? Number(header.schemeId) : null),
         scheme_name: header.scheme_name || header.schemeName || null,
@@ -3355,30 +3315,26 @@ async function createSaleVersion({
         is_latest: true,
         is_deleted: false,
         ...commFields,
-        ...overrides
+        ...overrides,
+        billing_country: saleCountry,
+        billing_tax_mode: saleTaxMode,
+        ...(localTax && { local_tax_snapshot: localTax, currency_code: localTax.currency }),
     };
 
 
-    let _t2 = Date.now();
     const sale = await req.propertyDb.models.sales_headers.create(saleCreateData, {
         transaction,
-        returning: ['id', 'sale_no', 'status', 'outlet_id', 'net_amount', 'change_amount', 'balance_due']
+        returning: ['id', 'sale_no', 'status', 'outlet_id', 'net_amount', 'change_amount', 'balance_due', 'local_tax_snapshot', 'currency_code']
     });
-    console.log(`[PERF-CSV] sales_headers.create: ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     for (const itemRow of salesItemRows) itemRow.sale_id = sale.id;
     if (salesItemRows.length > 0) await req.propertyDb.models.sales_items.bulkCreate(salesItemRows, { transaction });
-    console.log(`[PERF-CSV] sales_items.bulkCreate(${salesItemRows.length}): ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     if (status === 'COMPLETED' && affectStock && stockLedgerLines.length > 0) {
         const { batchInsertLedger } = require('../../services/stockLedger.service');
         await batchInsertLedger({ db: req.propertyDb, outlet_id, lines: stockLedgerLines, ref_no: header.sale_no, txn_type: stockTxnType, txn_date: header.sale_date, systemSettings: cachedSettings, transaction });
     }
-    console.log(`[PERF-CSV] batchInsertLedger: ${Date.now() - _t2}ms`);
 
-    _t2 = Date.now();
     if (createPayment) {
         const ledgerDiscountAmount = toAmount(header.ledger_discount_amount ?? header.total_discount ?? 0);
         const allLedgerEntries = [
@@ -3492,7 +3448,6 @@ async function createSaleVersion({
             }
         }
     }
-    console.log(`[PERF-CSV] batchCreateLedgerEntries: ${Date.now() - _t2}ms`);
 
     if (status === 'COMPLETED' && advanceApplied > 0.009 && req.propertyDb.models.customer_advances) {
         try {
@@ -3778,7 +3733,6 @@ exports.getNextSaleNo = async (req, res) => {
 };
 
 exports.createSale = async (req, res) => {
-    const tStart = Date.now();
     const t = await req.propertyDb.transaction();
     let luckyDrawVouchers = [];
     const createdSales = [];
@@ -3881,14 +3835,12 @@ exports.createSale = async (req, res) => {
         }
 
         if (status === 'COMPLETED') {
-            let t1 = Date.now();
             await ensureCustomerSchemeEnrollments({
                 req,
                 transaction: t,
                 header: headerForCreate,
                 selectedSchemes
             });
-            console.log(`[PERF] ensureCustomerSchemeEnrollments: ${Date.now()-t1}ms`);
         }
 
         let saleItems = saleItemsRaw;
@@ -3901,7 +3853,6 @@ exports.createSale = async (req, res) => {
         const hasPreSplitItems = itemsPreSplit || (Array.isArray(saleItemsRaw) && saleItemsRaw.some((row: any) => row.is_advance_free === true || row._subscription_free === true));
         if (status === 'COMPLETED') {
             if (hasPreSplitItems) {
-                let t2 = Date.now();
                 subscriptionAllocation = await collectPreSplitSubscriptionAllocation({
                     req,
                     header: headerForCreate,
@@ -3909,28 +3860,21 @@ exports.createSale = async (req, res) => {
                     transaction: t
                 });
                 saleItems = subscriptionAllocation.items;
-                console.log(`[PERF] collectPreSplitSubscriptionAllocation: ${Date.now()-t2}ms`);
             } else {
-                let t3 = Date.now();
                 subscriptionAllocation = await allocateMilkSubscriptionCoverage({
                     req,
                     header: headerForCreate,
                     items: saleItemsRaw,
                     transaction: t
                 });
-                console.log(`[PERF] allocateMilkSubscriptionCoverage: ${Date.now()-t3}ms`);
-                let t4 = Date.now();
                 saleItems = await applyItemCycleSchemesToSale({
                     req,
                     header: headerForCreate,
                     items: subscriptionAllocation.items,
                     transaction: t
                 });
-                console.log(`[PERF] applyItemCycleSchemesToSale: ${Date.now()-t4}ms`);
-                let t5 = Date.now();
                 saleItems = await allocateItemAdvanceConsumption({ req, header: headerForCreate, items: saleItems, transaction: t })
                     .then((result) => result.items);
-                console.log(`[PERF] allocateItemAdvanceConsumption: ${Date.now()-t5}ms`);
             }
         }
 
@@ -3953,7 +3897,8 @@ exports.createSale = async (req, res) => {
         const itemMetaMap = new Map(
             itemRows.map((row) => [Number(row.id), row.toJSON()])
         );
-        const taxMode = String(header.billing_tax_mode || 'CGST_SGST').trim().toUpperCase();
+        const profile = await registeredOutletProfile(req.propertyDb, Number(req.user.outlet_id), t);
+        const taxMode = String(header.billing_tax_mode || profile.billing_tax_mode).trim().toUpperCase();
         const splitItems = saleItems.reduce(
             (acc, row) => {
                 if (toAmount(row?.qty) <= 0) {
@@ -3969,7 +3914,7 @@ exports.createSale = async (req, res) => {
             { paid: [], free: [] }
         );
         const freeBillItems = splitItems.free.map((row) =>
-            buildTaxCompliantFreeRow(row, itemMetaMap.get(Number(row.item_id)), taxMode)
+            buildTaxCompliantFreeRow(row, itemMetaMap.get(Number(row.item_id)), taxMode, profile.billing_country)
         );
         const freeBillDiscount = toRoundedAmount(
             freeBillItems.reduce((sum, row) => sum + toAmount(row.line_total), 0)
@@ -4107,7 +4052,6 @@ exports.createSale = async (req, res) => {
         }
 
         if (splitItems.paid.length > 0) {
-            let t6 = Date.now();
             primarySale = await createSaleVersion({
                 req,
                 transaction: t,
@@ -4120,7 +4064,6 @@ exports.createSale = async (req, res) => {
                 affectStock,
                 itemMasterMap: itemMetaMap
             });
-            console.log(`[PERF] createSaleVersion(paid): ${Date.now()-t6}ms`);
             createdSales.push(primarySale);
 
         }
@@ -4197,87 +4140,13 @@ exports.createSale = async (req, res) => {
         const referenceSale = freeSale || primarySale || createdSales[0];
 
         if (status === 'COMPLETED') {
-            await persistMilkSubscriptionConsumptions({
+            await recordSubscriptionCheckout({
                 req,
                 transaction: t,
                 sale: referenceSale,
-                consumptions: subscriptionAllocation.consumptions
+                header,
+                allocation: subscriptionAllocation
             });
-            if (subscriptionAllocation.totalCoveredAmount > 0) {
-                const subAllocAny = subscriptionAllocation as any;
-                const coverages = Array.isArray(subAllocAny.subscriptionCoverages)
-                    ? subAllocAny.subscriptionCoverages
-                    : [{
-                        subscriptionId: subAllocAny.subscriptionId,
-                        subscriptionItemId: subAllocAny.subscriptionItemId,
-                        itemId: null,
-                        totalCoveredQty: subAllocAny.totalCoveredQty,
-                        totalCoveredAmount: subAllocAny.totalCoveredAmount
-                    }];
-
-                for (const coverage of coverages) {
-                    const coverageAdvance = await findSubscriptionItemAdvance(
-                        req,
-                        coverage.subscriptionId,
-                        coverage.itemId || subAllocAny.subscriptionItemId,
-                        t
-                    );
-                    if (coverageAdvance) {
-                        await consumeSubscriptionItemAdvance(
-                            req,
-                            coverage.subscriptionId,
-                            coverage.itemId || subAllocAny.subscriptionItemId,
-                            coverage.totalCoveredQty,
-                            t,
-                            coverageAdvance
-                        );
-                    }
-
-                    console.log(`[SUBSCRIPTION ADV] Looking up advance for subscriptionId=${coverage.subscriptionId}`);
-                    const subscriptionCashAdvance = await findSubscriptionCustomerAdvance(
-                        req,
-                        coverage.subscriptionId,
-                        t
-                    );
-                    console.log(`[SUBSCRIPTION ADV] Found: ${subscriptionCashAdvance ? 'YES id='+subscriptionCashAdvance.id+' available='+subscriptionCashAdvance.available_amount : 'NO'}`);
-                    let appliedCashAdvanceAmount = 0;
-                    if (subscriptionCashAdvance) {
-                        appliedCashAdvanceAmount = Math.min(
-                            toAmount(subscriptionCashAdvance.available_amount),
-                            toAmount(coverage.totalCoveredAmount)
-                        );
-                        if (appliedCashAdvanceAmount > 0) {
-                            // Directly update the already-found advance to avoid a second SELECT inside the transaction
-                            const newAvailable = Math.max(toAmount(subscriptionCashAdvance.available_amount) - appliedCashAdvanceAmount, 0);
-                            await subscriptionCashAdvance.update(
-                                { available_amount: newAvailable, updated_by: req.user.id },
-                                { transaction: t }
-                            );
-                            console.log(`[SUBSCRIPTION] Deducted ${appliedCashAdvanceAmount} from advance id=${subscriptionCashAdvance.id}, new available=${newAvailable}`);
-                        }
-                    }
-                    if (appliedCashAdvanceAmount > 0) {
-                        await createLedgerEntry({
-                            db: req.propertyDb,
-                            outlet_id: req.user.outlet_id,
-                            txn_date: header.sale_date || referenceSale.sale_date || new Date(),
-                            transaction_type: 'ADVANCE_APPLY',
-                            reference_type: 'SUBSCRIPTION',
-                            reference_id: coverage.subscriptionId,
-                            reference_no: referenceSale.sale_no,
-                            party_name: header.customer_name || header.customer_phone || 'Subscription Customer',
-                            payment_method: 'SUBSCRIPTION',
-                            amount_in: 0,
-                            amount_out: 0,
-                            adjustment_amount: appliedCashAdvanceAmount,
-                            notes: `Advance adjusted for subscription item consumption in ${referenceSale.sale_no}`,
-                            created_by: req.user.id,
-                            transaction: t
-                        });
-                    }
-                }
-            }
-            let t7 = Date.now();
             await markSingleUseSchemesAsConsumed({
                 req,
                 header,
@@ -4285,9 +4154,7 @@ exports.createSale = async (req, res) => {
                 appliedSchemeIds: collectAppliedSchemeIds(header, saleItems),
                 transaction: t
             });
-            console.log(`[PERF] markSingleUseSchemesAsConsumed: ${Date.now()-t7}ms`);
 
-            let t8 = Date.now();
             const loyaltyResult = await applyLoyaltyOnCompletedSale({
                 db: req.propertyDb,
                 outlet_id: req.user.outlet_id,
@@ -4296,7 +4163,6 @@ exports.createSale = async (req, res) => {
                 header,
                 transaction: t
             });
-            console.log(`[PERF] applyLoyaltyOnCompletedSale: ${Date.now()-t8}ms`);
             // ⚡ Static Model.update — no RETURNING *
             await req.propertyDb.models.sales_headers.update({
                 loyalty_points_earned: loyaltyResult.earned_points,
@@ -4329,7 +4195,6 @@ exports.createSale = async (req, res) => {
 
 
         // --- LUCKY DRAW INTERCEPTION HOOK ---
-        let _tLD = Date.now();
         if (status === 'COMPLETED' && referenceSale.customer_phone) {
             try {
                 const activeCampaign = await req.propertyDb.models.lucky_draw_campaigns.findOne({
@@ -4454,7 +4319,6 @@ exports.createSale = async (req, res) => {
                 console.error('[LUCKY DRAW CHECKOUT HOOK FAIL]', ldErr.message);
             }
         }
-        console.log(`[PERF] luckyDraw: ${Date.now()-_tLD}ms`);
 
         const outlet_id = req.user?.outlet_id || req.body.header?.outlet_id || req.body.outlet_id || 1;
         const tableId = req.body.table_id || req.body.header?.table_id || req.body.tableId || req.body.header?.tableId;
@@ -4521,9 +4385,7 @@ exports.createSale = async (req, res) => {
             }
         }
 
-        let t10 = Date.now();
         await t.commit();
-        console.log(`[PERF] t.commit: ${Date.now()-t10}ms`);
 
         // Trigger WhatsApp Checkout Billing alert asynchronously
         if (status === 'COMPLETED' && referenceSale.customer_phone) {
@@ -4539,7 +4401,6 @@ exports.createSale = async (req, res) => {
             }
         }
 
-        console.log(`[PERF] Backend createSale completed in ${Date.now() - tStart}ms`);
 
         res.json({
             success: true,
@@ -4555,6 +4416,8 @@ exports.createSale = async (req, res) => {
                 token_no: referenceSale.token_no || primarySale?.token_no || null,
                 free_sale_id: freeSale?.id || null,
                 free_sale_no: freeSale?.sale_no || null,
+                local_tax_snapshot: (primarySale || referenceSale).local_tax_snapshot,
+                currency_code: (primarySale || referenceSale).currency_code,
                 sale_ids: createdSales.map((sale) => sale.id),
                 sale_nos: createdSales.map((sale) => sale.sale_no),
                 lucky_draw_vouchers: luckyDrawVouchers
@@ -4575,6 +4438,84 @@ exports.createSale = async (req, res) => {
 };
 
 
+async function recordSubscriptionCheckout({ req, transaction, sale, header, allocation }) {
+    await persistMilkSubscriptionConsumptions({
+        req,
+        transaction,
+        sale: sale,
+        consumptions: allocation.consumptions
+    });
+    if (allocation.totalCoveredAmount > 0) {
+        const coverages = Array.isArray(allocation.subscriptionCoverages)
+            ? allocation.subscriptionCoverages
+            : [{
+                subscriptionId: allocation.subscriptionId,
+                subscriptionItemId: allocation.subscriptionItemId,
+                itemId: null,
+                totalCoveredQty: allocation.totalCoveredQty,
+                totalCoveredAmount: allocation.totalCoveredAmount
+            }];
+
+        for (const coverage of coverages) {
+            const coverageAdvance = await findSubscriptionItemAdvance(
+                req,
+                coverage.subscriptionId,
+                coverage.itemId || allocation.subscriptionItemId,
+                transaction
+            );
+            if (coverageAdvance) {
+                await consumeSubscriptionItemAdvance(
+                    req,
+                    coverage.subscriptionId,
+                    coverage.itemId || allocation.subscriptionItemId,
+                    coverage.totalCoveredQty,
+                    transaction,
+                    coverageAdvance
+                );
+            }
+
+            const subscriptionCashAdvance = await findSubscriptionCustomerAdvance(
+                req,
+                coverage.subscriptionId,
+                transaction
+            );
+            let appliedCashAdvanceAmount = 0;
+            if (subscriptionCashAdvance) {
+                appliedCashAdvanceAmount = Math.min(
+                    toAmount(subscriptionCashAdvance.available_amount),
+                    toAmount(coverage.totalCoveredAmount)
+                );
+                if (appliedCashAdvanceAmount > 0) {
+                    const newAvailable = Math.max(toAmount(subscriptionCashAdvance.available_amount) - appliedCashAdvanceAmount, 0);
+                    await subscriptionCashAdvance.update(
+                        { available_amount: newAvailable, updated_by: req.user.id },
+                        { transaction }
+                    );
+                }
+            }
+            if (appliedCashAdvanceAmount > 0) {
+                await createLedgerEntry({
+                    db: req.propertyDb,
+                    outlet_id: req.user.outlet_id,
+                    txn_date: header.sale_date || sale.sale_date || new Date(),
+                    transaction_type: 'ADVANCE_APPLY',
+                    reference_type: 'SUBSCRIPTION',
+                    reference_id: coverage.subscriptionId,
+                    reference_no: sale.sale_no,
+                    party_name: header.customer_name || header.customer_phone || 'Subscription Customer',
+                    payment_method: 'SUBSCRIPTION',
+                    amount_in: 0,
+                    amount_out: 0,
+                    adjustment_amount: appliedCashAdvanceAmount,
+                    notes: `Advance adjusted for subscription item consumption in ${sale.sale_no}`,
+                    created_by: req.user.id,
+                    transaction
+                });
+            }
+        }
+    }
+}
+
 exports.modifySale = async (req, res) => {
     const t = await req.propertyDb.transaction();
 
@@ -4590,6 +4531,7 @@ exports.modifySale = async (req, res) => {
         const affectStock = headerForModify.affect_stock !== false;
 
         if (!Number.isFinite(saleId) || saleId <= 0) {
+            await t.rollback();
             return res.status(400).json({ success: false, message: 'Invalid sale id' });
         }
 
@@ -4600,6 +4542,7 @@ exports.modifySale = async (req, res) => {
             (Number(headerForModify.scheme_id) > 0 || String(headerForModify.scheme_name || '').trim().length > 0);
 
         if (saleItemsRaw.length === 0 && !isZeroAmountSchemeBill) {
+            await t.rollback();
             return res.status(400).json({
                 success: false,
                 message: 'At least one sale item is required to modify a bill'
@@ -4628,14 +4571,17 @@ exports.modifySale = async (req, res) => {
                     as: 'items'
                 }
             ],
-            transaction: t
+            transaction: t,
+            lock: { level: t.LOCK.UPDATE, of: req.propertyDb.models.sales_headers }
         });
 
         if (!currentSale) {
+            await t.rollback();
             return res.status(404).json({ success: false, message: 'Sale not found' });
         }
 
         if (currentSale.is_latest === false) {
+            await t.rollback();
             return res.status(400).json({
                 success: false,
                 message: 'This bill has already been modified. Open the latest version to edit again.'
@@ -4653,6 +4599,7 @@ exports.modifySale = async (req, res) => {
                 transaction: t
             });
             if (!resolved || !resolved.number) {
+                await t.rollback();
                 return res.status(400).json({
                     success: false,
                     message: 'Sales numbering not configured'
@@ -4683,9 +4630,22 @@ exports.modifySale = async (req, res) => {
             headerForModify.notes = currentSale.notes;
         }
 
+        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
+        if (subscriptionMarker && !String(headerForModify.notes || '').startsWith(subscriptionMarker)) {
+            headerForModify.notes = subscriptionMarker + (headerForModify.notes || '');
+        }
+        const subscriptionAllocation = isDraftConversion && subscriptionMarker && itemsPreSplit
+            ? await collectPreSplitSubscriptionAllocation({
+                req,
+                header: headerForModify,
+                items: saleItemsRaw,
+                transaction: t
+            })
+            : null;
+
         const saleItems = status === 'COMPLETED' && !itemsPreSplit
             ? await applyItemCycleSchemesToSale({ req, header: headerForModify, items: saleItemsRaw, transaction: t })
-            : saleItemsRaw;
+            : (subscriptionAllocation?.items ?? saleItemsRaw);
         const advanceAllocation = status === 'COMPLETED' && !itemsPreSplit
             ? await allocateItemAdvanceConsumption({ req, header: headerForModify, items: saleItems, transaction: t })
             : { items: saleItems, advanceAppliedAmount: 0 };
@@ -4722,13 +4682,23 @@ exports.modifySale = async (req, res) => {
             replaced_by_sale_id: newSale.id
         }, { transaction: t });
 
-        if (status === 'COMPLETED' && affectStock) {
+        if (status === 'COMPLETED' && affectStock && !isDraftConversion) {
             await applySaleModificationStockDelta({
                 req,
                 transaction: t,
                 previousItems: currentSale.items || [],
                 nextItems: advanceAllocation.items,
                 refNo: newSale.sale_no
+            });
+        }
+
+        if (subscriptionAllocation) {
+            await recordSubscriptionCheckout({
+                req,
+                transaction: t,
+                sale: newSale,
+                header: headerForModify,
+                allocation: subscriptionAllocation
             });
         }
 
@@ -4756,12 +4726,14 @@ exports.modifySale = async (req, res) => {
             }, { transaction: t });
         }
 
-        await recordSaleModificationPayment({
-            req,
-            transaction: t,
-            previousSale: currentSale,
-            nextSale: newSale
-        });
+        if (!isDraftConversion) {
+            await recordSaleModificationPayment({
+                req,
+                transaction: t,
+                previousSale: currentSale,
+                nextSale: newSale
+            });
+        }
 
         await audit.log({
             req,
@@ -4906,6 +4878,8 @@ exports.modifySale = async (req, res) => {
         res.json({
             success: true,
             sale_id: newSale.id,
+            local_tax_snapshot: newSale.local_tax_snapshot,
+            currency_code: newSale.currency_code,
             message: 'Sales bill modified successfully'
         });
     } catch (error) {
@@ -4939,7 +4913,7 @@ exports.updateSalePaymentMode = async (req, res) => {
         }
 
         const dbMethods = await req.propertyDb.models.payment_methods.findAll({
-            where: { is_active: true },
+            where: { outlet_id: req.user.outlet_id, is_active: true },
             transaction: t
         });
         const allowedModes = new Set([
@@ -6024,15 +5998,17 @@ exports.getSaleDetails = async (req, res) => {
             const raw = typeof cn.toJSON === 'function' ? cn.toJSON() : cn;
             return {
                 ...raw,
-                billing_country: sale.billing_country || sale.billingCountry || 'India',
-                billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'CGST_SGST',
+                currency_code: sale.currency_code,
+                billing_country: sale.billing_country || sale.billingCountry || '',
+                billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'EXCLUSIVE',
                 sale: {
                     id: sale.id,
                     sale_no: sale.sale_no,
                     sale_date: sale.sale_date,
                     bill_format: sale.bill_format,
-                    billing_country: sale.billing_country || sale.billingCountry || 'India',
-                    billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'CGST_SGST',
+                        currency_code: sale.currency_code,
+                    billing_country: sale.billing_country || sale.billingCountry || '',
+                    billing_tax_mode: sale.billing_tax_mode || sale.billingTaxMode || 'EXCLUSIVE',
                     items: sale.items
                 }
             };
@@ -6135,13 +6111,15 @@ exports.getSaleDetails = async (req, res) => {
 exports.deleteDraft = async (req, res) => {
     try {
         const { reason } = req.body || {};
-        const draft = await req.propertyDb.models.sales_headers.findOne({
-            where: {
-                id: req.params.id,
-                outlet_id: req.user.outlet_id,
-                status: 'DRAFT'
-            }
-        });
+        const where = {
+            id: req.params.id,
+            outlet_id: req.user.outlet_id,
+            status: 'DRAFT',
+            is_deleted: false,
+            is_latest: true
+        };
+        const salesHeaders = req.propertyDb.models.sales_headers;
+        const draft = await salesHeaders.findOne({ where });
 
         if (!draft) {
             return res.status(404).json({ success: false, message: 'Draft not found or already cancelled' });
@@ -6151,14 +6129,18 @@ exports.deleteDraft = async (req, res) => {
         const auditLogNote = `[DRAFT CANCELLED] ${cancelNote} (User: ${req.user?.name || req.user?.username || req.user?.id})`;
         const updatedNotes = draft.notes ? `${draft.notes} | ${auditLogNote}` : auditLogNote;
 
-        await draft.update({
+        const [cancelled] = await salesHeaders.update({
             status: 'CANCELLED',
             is_deleted: true,
             modified_by: req.user.id,
             modified_at: new Date(),
             modification_note: cancelNote,
             notes: updatedNotes
-        });
+        }, { where });
+
+        if (!cancelled) {
+            return res.status(409).json({ success: false, message: 'This draft has already been changed' });
+        }
 
         res.json({ success: true, message: 'Draft order cancelled and audit logged successfully' });
     } catch (error) {
@@ -6586,7 +6568,6 @@ exports.listSubscriptions = async (req, res) => {
             bypassOutletFilter: true
         });
 
-        console.log("[DEBUG listSubscriptions] Found subscriptions count:", subscriptions.length);
 
         const data = [];
         for (const subscription of subscriptions) {
@@ -7273,6 +7254,10 @@ exports.generateFinalSettlement = async (req, res) => {
         }, { transaction: t });
 
         if (isCreditCarryForward && balanceDue > 0) {
+            const outlet = await req.propertyDb.models.outlets.findByPk(req.user.outlet_id, {
+                attributes: ['country'], transaction: t,
+            });
+            const profile = outletCountryProfile(outlet?.country);
             const creditSaleNo = `SUBCRED-${Date.now()}`;
             await req.propertyDb.models.sales_headers.create({
                 outlet_id: req.user.outlet_id,
@@ -7289,8 +7274,8 @@ exports.generateFinalSettlement = async (req, res) => {
                 change_amount: 0,
                 balance_due: balanceDue,
                 order_type: 'B2C',
-                billing_country: 'India',
-                billing_tax_mode: 'CGST_SGST',
+                billing_country: profile.billing_country,
+                billing_tax_mode: profile.billing_tax_mode,
                 bill_format: 'A4',
                 tax_percent: 0,
                 scheme_id: null,
@@ -7993,8 +7978,6 @@ exports.deleteSubscription = async (req, res) => {
     const t = await req.propertyDb.transaction();
     try {
         const subscriptionId = Number(req.params.id);
-        console.log("[DEBUG deleteSubscription] Called with ID:", subscriptionId);
-        console.log("[DEBUG deleteSubscription] User resolved:", req.user);
 
         if (!Number.isFinite(subscriptionId) || subscriptionId <= 0) {
             await t.rollback();
@@ -8009,7 +7992,6 @@ exports.deleteSubscription = async (req, res) => {
             transaction: t
         });
 
-        console.log("[DEBUG deleteSubscription] Found subscription database record:", subscription ? subscription.toJSON() : null);
 
         if (!subscription) {
             await t.rollback();
@@ -8150,18 +8132,25 @@ exports.returnSale = async (req, res) => {
     try {
         const { sale_id, items } = req.body;
         const outlet_id = req.user.outlet_id;
+        if (!Array.isArray(items) || !items.length) {
+            await t.rollback();
+            return res.status(400).json({ success: false, message: 'Select items to return.' });
+        }
 
         const sale = await req.propertyDb.models.sales_headers.findOne({
             where: { id: sale_id, outlet_id, is_deleted: false },
             include: [{ model: req.propertyDb.models.sales_items, as: 'items' }],
-            transaction: t
+            transaction: t,
+            lock: { level: t.LOCK.UPDATE, of: req.propertyDb.models.sales_headers }
         });
 
         if (!sale) {
+            await t.rollback();
             return res.status(404).json({ success: false, message: 'Sale not found' });
         }
 
         if (sale.status !== 'COMPLETED' && sale.status !== 'RETURNED') {
+            await t.rollback();
             return res.status(400).json({ success: false, message: 'Only completed sales can be returned' });
         }
 
@@ -8195,10 +8184,14 @@ exports.returnSale = async (req, res) => {
             if (!saleItem) continue;
 
             const qtyToReturn = Number(returnItem.qty_to_return || 0);
-            if (qtyToReturn <= 0) continue;
+            if (!Number.isFinite(qtyToReturn) || qtyToReturn <= 0) continue;
 
             const prevReturned = alreadyReturned[saleItem.item_id] || 0;
-            const maxReturnable = Number(saleItem.qty) - prevReturned;
+            const acceptedInRequest = cnItems.filter(item => item.item_id === saleItem.item_id)
+                .reduce((total, item) => total + item.qty, 0);
+            const previousQuantity = prevReturned + acceptedInRequest;
+            const originalQuantity = Number(saleItem.qty);
+            const maxReturnable = originalQuantity - previousQuantity;
             if (qtyToReturn > maxReturnable + 0.009) {
                 await t.rollback();
                 return res.status(400).json({
@@ -8208,10 +8201,13 @@ exports.returnSale = async (req, res) => {
             }
 
             // Calculate proportionate values
-            const proportion = qtyToReturn / Number(saleItem.qty);
-            const rawTaxable = toAmount(Number(saleItem.taxable_amount) * proportion);
-            const tax_amount = toAmount(Number(saleItem.tax_amount || 0) * proportion);
-            const line_total = toAmount(Number(saleItem.line_total || 0) * proportion);
+            const currency = sale.local_tax_snapshot?.currency;
+            const prorate = value => currency
+                ? prorateRecordedMoney(toAmount(value), previousQuantity, qtyToReturn, originalQuantity, currency)
+                : toAmount(value) * qtyToReturn / originalQuantity;
+            const rawTaxable = prorate(saleItem.taxable_amount);
+            let tax_amount = prorate(saleItem.tax_amount);
+            const line_total = prorate(saleItem.line_total);
             const rate = Number(saleItem.rate);
             const tax_percent = Number(saleItem.tax_percent || 0);
             const isNonTaxable = tax_percent <= 0 && tax_amount <= 0;
@@ -8226,7 +8222,7 @@ exports.returnSale = async (req, res) => {
             if (Array.isArray(saleItem.tax_breakup) && saleItem.tax_breakup.length > 0) {
                 tax_breakup = saleItem.tax_breakup.map((tax: any) => {
                     const rawAmt = tax.taxAmount ?? tax.tax_amount ?? tax.amount ?? 0;
-                    const taxAmt = toAmount(Number(rawAmt) * proportion);
+                    const taxAmt = prorate(rawAmt);
                     const code = String(tax.code || '').trim().toUpperCase();
                     if (code === 'CGST') cgst_amount += taxAmt;
                     if (code === 'SGST' || code === 'UTGST') sgst_amount += taxAmt;
@@ -8238,6 +8234,7 @@ exports.returnSale = async (req, res) => {
                         tax_amount: taxAmt
                     };
                 });
+                if (currency) tax_amount = tax_breakup.reduce((sum, part) => sum + part.tax_amount, 0);
             }
 
             if (tax_amount > 0 && tax_breakup.length === 0) {
@@ -8247,7 +8244,7 @@ exports.returnSale = async (req, res) => {
                   || headerMode.includes('INTERSTATE') 
                   || headerMode.includes('INTER_STATE') 
                   || headerMode.includes('INTER STATE');
-                const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA' || !sale.billing_country;
+                const isIndiaCountry = String(sale.billing_country || '').trim().toUpperCase() === 'INDIA';
                 if (isIgstHeader) {
                     igst_amount = tax_amount;
                     tax_breakup = [
@@ -8462,7 +8459,12 @@ exports.returnSale = async (req, res) => {
         res.json({
             success: true,
             message: 'Sale returned, Credit Note generated, and pending refund recorded successfully',
-            credit_note: creditNote
+            credit_note: {
+                ...creditNote.toJSON(), currency_code: sale.currency_code,
+                billing_country: sale.billing_country, billing_tax_mode: sale.billing_tax_mode,
+                sale: { id: sale.id, sale_no: sale.sale_no, sale_date: sale.sale_date,
+                    bill_format: sale.bill_format, currency_code: sale.currency_code },
+            }
         });
     } catch (err) {
         await t.rollback();
@@ -8499,7 +8501,7 @@ exports.listRefunds = async (req, res) => {
             {
                 model: req.propertyDb.models.sales_headers,
                 as: 'sale',
-                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin'],
+                attributes: ['sale_no', 'customer_name', 'customer_phone', 'customer_gstin', 'currency_code'],
                 required: false
             }
         ];

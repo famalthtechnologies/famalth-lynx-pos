@@ -116,6 +116,7 @@ Step-by-step illustrated workflows written for store operators, cashiers, restau
 - **[Employee Self-Service Mobile Portal & HRMS](./Docs/User-Guide-Employee-Self-Service-And-Mobile-HRMS.md)**: Geofenced GPS attendance punches, shift tracking, leave approvals & payslip PDFs.
 - **[Logistics Fleet Driver App & Doorstep Verification](./Docs/User-Guide-Logistics-Driver-App-And-Doorstep-Verification.md)**: Driver mobile portal, route manifest, live GPS beacon & customer OTP delivery.
 - **[Model Context Protocol (MCP) & AI Gateway User Guide](./Docs/User-Guide-Model-Context-Protocol-And-AI-Gateway.md)**: Connecting ChatGPT, Claude Desktop, Google Gemini, and Cursor AI to query sales, inventory, and draft bills.
+- **[Famalth Partner Program, Claims & Payouts](./Docs/User-Guide-Partner-Program-And-Payouts.md)**: Reseller onboarding, KYC, referral invites, client ownership claims, partner analytics, and bank payouts.
 - **[Complete Store Operations FAQ](./Docs/User-Guide-FAQ.md)**: Universal troubleshooting manual.
 
 ---
@@ -190,6 +191,7 @@ sequenceDiagram
 - **[Multi-Tiered Storage & Enterprise Backup Architecture](./Docs/Developer-Guide-Tiered-Storage-And-Backup-Architecture.md)**: Partitioned root volume (storage/), dedicated enterprise tier, outlet sandboxing, .fambak archive internals & quota services.
 - **[Model Context Protocol (MCP) & AI Gateway Architecture](./Docs/Developer-Guide-Model-Context-Protocol-And-AI-Gateway.md)**: SSE & JSON-RPC transports, dynamic ChatGPT OpenAPI 3.0 spec, Gemini function calling, and RFC 6749/7636 OAuth 2.0 PKCE server.
 - **[Tax Compliance, Employee Portal & Driver Fleet Architecture](./Docs/Developer-Guide-Tax-Compliance-And-Office-Portal.md)**: GSTR-1/3B engine, ITR statement mapping, Haversine GPS geofencing & driver OTP.
+- **[Partner Program, Claims Consent & Payout Architecture](./Docs/Developer-Guide-Partner-Program-And-Claims.md)**: Fail-closed partner claim policy, cryptographic consent challenges, transactional transfers, and payout workflows.
 - **[QR Table Dining & Multi-Seat Architecture](./Docs/Developer-Guide-QR-Table-Ordering.md)**: Split-bill session engine, seat-level tagging, combined vs per-seat totals, and standalone dining app (`main_dining.dart`).
 - **[1-Click Relational Store Migration Architecture](./Docs/One-Click-Cloud-Migration-Guide.md)**: In-memory relational ID translation engine and sequence re-alignment.
 - **[B2B Wholesale Marketplace & Community Chat Architecture](./Docs/B2B-Marketplace-And-Community-Guide.md)**: WebSocket chat protocols, vendor discovery, and direct PO translation.

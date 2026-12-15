@@ -58,6 +58,7 @@ Click on any guide below for comprehensive step-by-step instructions:
 | **[Employee Self-Service Mobile Portal & HRMS](./User-Guide-Employee-Self-Service-And-Mobile-HRMS.md)**| Smartphone geofenced GPS attendance punches, leave management, loan applications, digital payslip downloads, and email OTP resets. |
 | **[Logistics Fleet Driver App & Doorstep Verification](./User-Guide-Logistics-Driver-App-And-Doorstep-Verification.md)**| Commercial driver mobile portal, route manifest, turn-by-turn navigation, doorstep customer OTP verification, and glass digital signatures. |
 | **[Model Context Protocol (MCP) & AI Gateway](./User-Guide-Model-Context-Protocol-And-AI-Gateway.md)**| Connecting ChatGPT, Claude Desktop, Google Gemini, and Cursor AI to Famalth Lynx to query sales, inventory, and draft orders in natural language. |
+| **[Famalth Partner Program, Claims & Payouts](./User-Guide-Partner-Program-And-Payouts.md)** | Reseller onboarding, KYC, referral invites, client ownership claims, partner analytics, and bank payouts. |
 | **[Enterprise Disaster Recovery & Cloud Backup](./Disaster-Recovery-Documentation.md)**| Complete guide to automated AES-256 Google Drive backups, sync status tracking, and 1-click bare-metal store restoration. |
 
 ---

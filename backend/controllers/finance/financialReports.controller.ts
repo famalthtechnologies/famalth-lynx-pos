@@ -248,15 +248,9 @@ async function getExpensesSummaryAndCategories(req, inputOutletId, startDateStr,
     let totalTaxExpense = 0;
     const taxExpenseBreakdown: any[] = [];
 
-    const dateWhere: any = {};
-    if (startDateStr && endDateStr) {
-        dateWhere.txn_date = {
-            [Op.between]: [
-                new Date(`${startDateStr}T00:00:00.000Z`),
-                new Date(`${endDateStr}T23:59:59.999Z`)
-            ]
-        };
-    }
+    const expenseDateRange = startDateStr && endDateStr
+        ? { [Op.between]: [startDateStr, endDateStr] }
+        : undefined;
 
     const classifyAndAddExpense = (catNameInput: string, amt: number) => {
         if (!amt || amt <= 0) return;
@@ -303,11 +297,13 @@ async function getExpensesSummaryAndCategories(req, inputOutletId, startDateStr,
     if (req.propertyDb.models.expenses) {
         try {
             const expList = await req.propertyDb.models.expenses.findAll({
-                where: { outlet_id: scope.outlet_id, ...dateWhere },
+                where: { outlet_id: scope.outlet_id, ...(expenseDateRange && { payment_date: expenseDateRange }) },
                 include: [{
                     model: req.propertyDb.models.expense_categories,
                     as: 'category',
-                    attributes: ['category_name', 'name']
+                    attributes: ['category_name'],
+                    where: { outlet_id: scope.outlet_id },
+                    required: false
                 }],
                 raw: true,
                 nest: true
@@ -315,7 +311,7 @@ async function getExpensesSummaryAndCategories(req, inputOutletId, startDateStr,
 
             expList.forEach((e: any) => {
                 const amt = Number(e.net_payable_amount || e.base_amount || 0);
-                const rawCat = e.category?.category_name || e.category?.name || 'General Operating Expenses';
+                const rawCat = e.category?.category_name || 'General Operating Expenses';
                 if (amt > 0) {
                     classifyAndAddExpense(rawCat, amt);
                     if (e.id) processedIds.add(String(e.id));
@@ -330,7 +326,7 @@ async function getExpensesSummaryAndCategories(req, inputOutletId, startDateStr,
     if (req.propertyDb.models.expense_entries) {
         try {
             const legacyList = await req.propertyDb.models.expense_entries.findAll({
-                where: { outlet_id: scope.outlet_id, ...dateWhere },
+                where: { outlet_id: scope.outlet_id, ...(expenseDateRange && { expense_date: expenseDateRange }) },
                 raw: true
             });
 
@@ -350,7 +346,11 @@ async function getExpensesSummaryAndCategories(req, inputOutletId, startDateStr,
     // 3. Query cash_ledger table for EXPENSE transactions
     if (req.propertyDb.models.cash_ledger) {
         try {
-            const cashExpWhere = { transaction_type: 'EXPENSE', outlet_id: scope.outlet_id, ...dateWhere };
+            const cashExpWhere = {
+                transaction_type: 'EXPENSE',
+                outlet_id: scope.outlet_id,
+                ...(expenseDateRange && { txn_date: expenseDateRange })
+            };
             const cashExpList = await req.propertyDb.models.cash_ledger.findAll({
                 where: cashExpWhere,
                 raw: true

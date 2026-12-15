@@ -6,6 +6,25 @@ import 'token_storage.dart';
 /// active authenticated user session. Used to restrict server endpoint changes
 /// to pre-login screens only.
 class SessionGuard {
+  static bool _isCompanionSessionKey(String key) =>
+      key == 'delivery_logged_in_customer' ||
+      key == 'delivery_logged_in_rider' ||
+      key == 'transport_driver_token' ||
+      key == 'clinic_patient_profile' ||
+      key == 'dining_auth_token' ||
+      key.startsWith('dining_auth_token_') ||
+      key == 'dining_customer_profile' ||
+      key.startsWith('dining_customer_profile_');
+
+  static Future<void> clearForConfigurationRecovery() async {
+    await TokenStorage.clear();
+    await ControlPlaneStorage.clear();
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().where(_isCompanionSessionKey)) {
+      await prefs.remove(key);
+    }
+  }
+
   static Future<bool> hasActiveLoginSession() async {
     try {
       // 1. Standard POS, Mobile Billing, Waiter, Supplier, Employee HRMS
@@ -21,40 +40,10 @@ class SessionGuard {
 
       final prefs = await SharedPreferences.getInstance();
 
-      // 3. Customer App
-      final customerSession = prefs.getString('delivery_logged_in_customer');
-      if (customerSession != null && customerSession.trim().isNotEmpty) {
-        return true;
-      }
-
-      // 4. Rider App
-      final riderSession = prefs.getString('delivery_logged_in_rider');
-      if (riderSession != null && riderSession.trim().isNotEmpty) {
-        return true;
-      }
-
-      // 5. Driver Portal App
-      final driverToken = prefs.getString('transport_driver_token');
-      if (driverToken != null && driverToken.trim().isNotEmpty) {
-        return true;
-      }
-
-      // 6. Clinic Booking App
-      final clinicProfile = prefs.getString('clinic_patient_profile');
-      if (clinicProfile != null && clinicProfile.trim().isNotEmpty) {
-        return true;
-      }
-
-      // 7. Table Dining App (outlet-scoped or global token/profile)
-      for (final key in prefs.getKeys()) {
-        if (key == 'dining_auth_token' ||
-            key.startsWith('dining_auth_token_') ||
-            key == 'dining_customer_profile' ||
-            key.startsWith('dining_customer_profile_')) {
-          final val = prefs.getString(key);
-          if (val != null && val.trim().isNotEmpty) {
-            return true;
-          }
+      for (final key in prefs.getKeys().where(_isCompanionSessionKey)) {
+        final val = prefs.getString(key);
+        if (val != null && val.trim().isNotEmpty) {
+          return true;
         }
       }
     } catch (_) {

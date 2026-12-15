@@ -206,10 +206,14 @@ async function runAllTests() {
         ];
         // Call the checkout API controller logic
         const mockRes = {
-            status: () => ({ json: (r) => { if (!r.success)
-                    throw new Error(r.message); } }),
-            json: (r) => { if (!r.success)
-                throw new Error(r.message); }
+            status: () => ({ json: (r) => {
+                    if (!r.success)
+                        throw new Error(r.message);
+                } }),
+            json: (r) => {
+                if (!r.success)
+                    throw new Error(r.message);
+            }
         };
         // Validate and apply credit note logic inside sales.controller
         const refreshedCreditNote = await db.models.sales_credit_notes.findOne({

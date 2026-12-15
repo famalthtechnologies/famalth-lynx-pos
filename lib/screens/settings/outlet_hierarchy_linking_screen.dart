@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../inventory/stock_dispatch_screen.dart';
 import '../reports/transfer_progress_dashboard_screen.dart';
+import '../reports/overall_properties_dashboard_screen.dart';
 
 class OutletHierarchyLinkingScreen extends StatefulWidget {
   const OutletHierarchyLinkingScreen({super.key});
@@ -484,6 +485,19 @@ class _OutletHierarchyLinkingScreenState extends State<OutletHierarchyLinkingScr
                                     icon: const Icon(Icons.analytics_outlined, size: 18),
                                     label: const Text('Transfer Progress Dashboard', style: TextStyle(fontWeight: FontWeight.w600)),
                                   ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF6D28D9),
+                                      side: const BorderSide(color: Color(0xFFDDD6FE)),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen()),
+                                    ),
+                                    icon: const Icon(Icons.grid_view_rounded, size: 18),
+                                    label: const Text('Overall Outlets Dashboard', style: TextStyle(fontWeight: FontWeight.w600)),
+                                  ),
                                 ],
                               ),
                             ],
@@ -498,43 +512,49 @@ class _OutletHierarchyLinkingScreenState extends State<OutletHierarchyLinkingScr
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
-                          child: SwitchListTile(
-                            value: _shareContactInfo,
-                            activeTrackColor: const Color(0xFF008060),
-                            onChanged: (val) async {
-                              setState(() => _shareContactInfo = val);
-                              final success = await _transferCtrl.toggleContactSharing(val);
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      success
-                                          ? 'Contact info sharing ${val ? 'enabled' : 'disabled'}!'
-                                          : 'Failed to update contact sharing setting',
+                          child: Material(
+                            color: Colors.transparent,
+                            child: SwitchListTile(
+                              value: _shareContactInfo,
+                              activeTrackColor: const Color(0xFF008060),
+                              onChanged: (val) async {
+                                setState(() => _shareContactInfo = val);
+                                final success = await _transferCtrl.toggleContactSharing(val);
+                                if (!success && mounted) {
+                                  setState(() => _shareContactInfo = !val);
+                                }
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        success
+                                            ? 'Contact info sharing ${val ? 'enabled' : 'disabled'}!'
+                                            : 'Failed to update contact sharing setting',
+                                      ),
+                                      backgroundColor: success ? const Color(0xFF008060) : Colors.red,
                                     ),
-                                    backgroundColor: success ? const Color(0xFF008060) : Colors.red,
-                                  ),
-                                );
-                              }
-                            },
-                            secondary: Container(
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
-                                color: _shareContactInfo ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(10),
+                                  );
+                                }
+                              },
+                              secondary: Container(
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: _shareContactInfo ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(
+                                  Icons.contacts_outlined,
+                                  color: _shareContactInfo ? const Color(0xFF008060) : const Color(0xFF64748B),
+                                ),
                               ),
-                              child: Icon(
-                                Icons.contacts_outlined,
-                                color: _shareContactInfo ? const Color(0xFF008060) : const Color(0xFF64748B),
+                              title: const Text(
+                                'Share Contact Info Across Linked Outlets',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                               ),
-                            ),
-                            title: const Text(
-                              'Share Contact Info Across Linked Outlets',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
-                            ),
-                            subtitle: const Text(
-                              'Allows linked master and branch outlets to view each other\'s contact phone, email, and store details in dashboard directory.',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                              subtitle: const Text(
+                                'Allows linked master and branch outlets to view each other\'s contact phone, email, and store details in dashboard directory.',
+                                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                              ),
                             ),
                           ),
                         ),

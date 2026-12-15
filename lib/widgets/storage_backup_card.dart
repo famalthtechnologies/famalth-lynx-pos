@@ -9,13 +9,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../core/api/api_client.dart';
 import '../core/api/endpoints.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../core/config/app_config.dart';
+import '../core/utils/file_download_helper.dart';
 
 class StorageBackupCard extends StatefulWidget {
   final bool compact;
@@ -768,8 +767,8 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
     super.initState();
     if (!AppConfig.isLocalServer) {
       _backupScope = 'OUTLET';
-    }
-    if (widget.initialData?['isCloudEnabled'] != null) {
+      _saveToGoogleDrive = false;
+    } else if (widget.initialData?['isCloudEnabled'] != null) {
       _saveToGoogleDrive = widget.initialData!['isCloudEnabled'] == true;
     }
     _backupsList = widget.initialData?['backupsList'] as List<dynamic>? ?? [];
@@ -833,6 +832,79 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
     } catch (_) {}
   }
 
+  Future<bool> _ensurePortableOutletKey() async {
+    final status = await ApiClient.post('/api/backup/outlet-key', {'action': 'status'}, silent: true);
+    if (status?['ready'] == true) return true;
+    if (!mounted) return false;
+
+    final input = TextEditingController();
+    String? challenge;
+    String? error;
+    bool sending = false;
+    try {
+      return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: const Text('Verify email for portable backups'),
+            content: TextField(
+              controller: input,
+              enabled: !sending,
+              keyboardType: challenge == null ? TextInputType.emailAddress : TextInputType.number,
+              decoration: InputDecoration(
+                labelText: challenge == null ? 'Registered admin email' : 'Email verification code',
+                errorText: error,
+                errorMaxLines: 3,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: sending ? null : () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: sending ? null : () async {
+                  final value = input.text.trim();
+                  if (value.isEmpty) return;
+                  update(() { sending = true; error = null; });
+                  try {
+                    final res = await ApiClient.post('/api/backup/outlet-key', {
+                      'action': challenge == null ? 'request' : 'verify',
+                      if (challenge == null) 'email': value,
+                      if (challenge != null) 'challenge': challenge,
+                      if (challenge != null) 'otp': value,
+                    }, silent: true, timeout: const Duration(minutes: 2));
+                    if (!dialogContext.mounted) return;
+                    if (res?['ready'] == true) {
+                      Navigator.pop(dialogContext, true);
+                      return;
+                    }
+                    final next = res?['challenge'];
+                    if (next is! String || next.isEmpty) {
+                      throw Exception(res?['message'] ?? 'Email verification failed.');
+                    }
+                    input.clear();
+                    update(() { challenge = next; sending = false; });
+                  } catch (e) {
+                    if (dialogContext.mounted) {
+                      update(() { error = e.toString().replaceFirst('Exception: ', ''); sending = false; });
+                    }
+                  }
+                },
+                child: sending
+                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Text(challenge == null ? 'Send code' : 'Verify'),
+              ),
+            ],
+          ),
+        ),
+      ) ?? false;
+    } finally {
+      input.dispose();
+    }
+  }
+
   Future<void> _takeFambakBackup() async {
     final isAll = _backupScope == 'ALL';
     final initialMsg = isAll
@@ -841,6 +913,8 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
     _startActionProgress(initialMsg, isRestore: false);
 
     try {
+      if (!isAll && !AppConfig.isCloudServer && !await _ensurePortableOutletKey()) return;
+      if (!mounted) return;
       final result = await BackupService.createFambakBackup(
         scope: _backupScope,
         outletCode: _currentOutletCode,
@@ -987,15 +1061,7 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
   }
 
   Future<void> _downloadFile(String downloadPath) async {
-    final serverBase = AppConfig.baseUrl.replaceAll(RegExp(r'/+$'), '');
-    final cleanPath = downloadPath.startsWith('/') ? downloadPath : '/$downloadPath';
-    final token = await TokenStorage.read();
-
-    final separator = cleanPath.contains('?') ? '&' : '?';
-    final tokenParam = (token != null && token.isNotEmpty && !cleanPath.contains('token='))
-        ? '${separator}token=${Uri.encodeComponent(token)}'
-        : '';
-    final fullUrl = '$serverBase$cleanPath$tokenParam';
+    if (downloadPath.isEmpty) return;
 
     setState(() {
       _isActionInProgress = true;
@@ -1003,56 +1069,33 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
     });
 
     try {
-      if (!kIsWeb) {
-        final uri = Uri.parse(fullUrl);
-        final headers = <String, String>{};
-        if (token != null && token.isNotEmpty) {
-          headers['Authorization'] = 'Bearer $token';
-        }
-
-        final response = await http.get(uri, headers: headers);
-        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-          Directory? targetDir;
-          try {
-            targetDir = await getDownloadsDirectory();
-          } catch (_) {}
-          targetDir ??= await getApplicationDocumentsDirectory();
-
-          String filename = 'backup_${DateTime.now().millisecondsSinceEpoch}.fambak';
-          final uriLast = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
-          if (uriLast.isNotEmpty &&
-              (uriLast.endsWith('.fambak') ||
-                  uriLast.endsWith('.posbak') ||
-                  uriLast.endsWith('.enc') ||
-                  uriLast.endsWith('.zip'))) {
-            filename = Uri.decodeComponent(uriLast);
-          }
-
-          final saveFile = File(p.join(targetDir.path, filename));
-          await saveFile.writeAsBytes(response.bodyBytes);
-
-          if (!mounted) return;
-          _showDialogMessage('✓ Saved to Downloads: ${saveFile.path}', type: 'SUCCESS');
-          return;
-        }
+      final serverBase = AppConfig.baseUrl.replaceAll(RegExp(r'/+$'), '');
+      final cleanPath = downloadPath.startsWith('/') ? downloadPath : '/$downloadPath';
+      final uri = Uri.parse('$serverBase$cleanPath');
+      final token = await TokenStorage.read();
+      final response = await http.get(uri, headers: {
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      });
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        final message = response.statusCode == 404
+            ? 'Backup archive is unavailable or access was denied.'
+            : 'The server did not return an archive (HTTP ${response.statusCode}).';
+        throw Exception(message);
       }
 
-      final uri = Uri.parse(fullUrl);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        if (!mounted) return;
-        _showDialogMessage('Could not open download link: $fullUrl', type: 'ERROR');
-      }
+      final filename = p.windows.basename(uri.pathSegments.last);
+      final savedPath = await saveOrDownloadBinaryFile(
+        filename: filename,
+        bytes: response.bodyBytes,
+      );
+      if (savedPath == null) throw Exception('Could not save the backup archive.');
+      if (!mounted) return;
+      _showDialogMessage(
+        kIsWeb ? 'Download started: $filename' : 'Saved backup to $savedPath',
+        type: 'SUCCESS',
+      );
     } catch (e) {
-      try {
-        final uri = Uri.parse(fullUrl);
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        if (mounted) {
-          _showDialogMessage('Download failed: $e', type: 'ERROR');
-        }
-      }
+      if (mounted) _showDialogMessage('Download failed: $e', type: 'ERROR');
     } finally {
       if (mounted) {
         setState(() {
@@ -1061,6 +1104,30 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
         });
       }
     }
+  }
+
+  Future<void> _restoreFromGoogleDrive() async {
+    if (_isActionInProgress) return;
+    setState(() {
+      _isActionInProgress = true;
+      _statusMessage = 'Downloading your outlet backup from Google Drive…';
+    });
+    Uint8List bytes;
+    try {
+      bytes = await BackupService.downloadOutletDriveBackup();
+    } catch (e) {
+      if (mounted) _showDialogMessage('Google Drive download failed: $e', type: 'ERROR');
+      return;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isActionInProgress = false;
+          _statusMessage = null;
+        });
+      }
+    }
+    if (!mounted) return;
+    await _inspectAndRestore(bytes: bytes, displayName: 'Latest Google Drive Outlet Backup');
   }
 
   /// Pre-inspects backup manifest and displays selective outlet restore dialog
@@ -1899,6 +1966,14 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
                             ),
                           ),
                           const SizedBox(width: 12),
+                        ] else ...[
+                          Checkbox(
+                            value: _saveToGoogleDrive,
+                            onChanged: _isActionInProgress ? null : (value) => setState(() => _saveToGoogleDrive = value ?? false),
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          const Text('Save to Google Drive', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                          const SizedBox(width: 12),
                         ],
                         InkWell(
                           onTap: () => setState(() => _emailDownloadLinkToOperator = !_emailDownloadLinkToOperator),
@@ -2030,6 +2105,11 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
                           icon: const Icon(Icons.upload_file_rounded, size: 16),
                           label: const Text('Upload & Pre-Inspect Archive (.fambak)', style: TextStyle(fontSize: 12)),
                           onPressed: _isActionInProgress ? null : _uploadAndRestoreExternalFile,
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                          label: const Text('Restore from Google Drive', style: TextStyle(fontSize: 12)),
+                          onPressed: _isActionInProgress ? null : _restoreFromGoogleDrive,
                         ),
                       ],
                     ),

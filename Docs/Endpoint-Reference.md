@@ -1,6 +1,6 @@
 # Master REST API Endpoint Reference
 
-This document is the **complete, exhaustive HTTP REST API reference**for all 41 Express route modules (53 documented API subsystem sections) in the backend server.
+This document is the **complete, exhaustive HTTP REST API reference** for all 44 Express route modules (55 documented API subsystem sections) in the backend server.
 
 ---
 
@@ -58,6 +58,8 @@ This document is the **complete, exhaustive HTTP REST API reference**for all 41 
 51. [Employee Mobile Self-Service & Office HRMS (`/api/hrms/employee`, `/api/hrms/employee-auth`)](#51-employee-mobile-self-service--office-hrms-apihrmsemployee-apihrmsemployee-auth)
 52. [Open REST API Gateway (`/api/v1/open`)](#52-open-rest-api-gateway-apiv1open)
 53. [B2B Marketplace Vendors (`/api/marketplace`)](#53-b2b-marketplace-vendors-apimarketplace)
+54. [Partner Onboarding, Analytics & Payouts (`/api/v1/control-plane/partner-onboarding`)](#54-partner-onboarding-analytics--payouts-apiv1control-planepartner-onboarding)
+55. [Partner Claims, Proof & Consent (`/api/v1/control-plane/partner-claims`, `/api/public/client-partner`)](#55-partner-claims-proof--consent-apiv1control-planepartner-claims-apipublicclient-partner)
 
 ---
 
@@ -712,4 +714,60 @@ Idempotency-Key: <UUID> (Optional for safe retries)
 
 ---
 
-*Last Updated: November 2026 | Covers 100% of all 41 Express Route Modules across 53 Documented API Subsystem Sections*
+## 54. Partner Onboarding, Analytics & Payouts (`/api/v1/control-plane/partner-onboarding`)
+
+- `POST /api/v1/control-plane/partner-onboarding/applications` - Submit public partner application.
+- `POST /api/v1/control-plane/partner-onboarding/verify-email` - Verify partner email token.
+- `POST /api/v1/control-plane/partner-onboarding/status` - Check partner application status.
+- `POST /api/v1/control-plane/partner-onboarding/kyc` - Submit partner KYC verification details.
+- `GET /api/v1/control-plane/partner-onboarding/clients` - List partner-attributed client outlets (`RESELLER_ADMIN`).
+- `POST /api/v1/control-plane/partner-onboarding/clients/:id/extend-license` - Extend client outlet license (`RESELLER_ADMIN`).
+- `GET /api/v1/control-plane/partner-onboarding/analytics` - Retrieve partner revenue, AdSense-style metrics, and payout analytics (`RESELLER_ADMIN`).
+- `POST /api/v1/control-plane/partner-onboarding/profile-upgrade` - Request partner tier upgrade.
+- `POST /api/v1/control-plane/partner-onboarding/commission-requests` - Request higher commission share.
+- `GET /api/v1/control-plane/partner-onboarding/profile-documents` - List partner compliance documents.
+- `POST /api/v1/control-plane/partner-onboarding/profile-documents` - Upload partner compliance document.
+- `GET /api/v1/control-plane/partner-onboarding/profile-documents/:docId` - Download/view partner document.
+- `DELETE /api/v1/control-plane/partner-onboarding/profile-documents/:docId` - Delete partner document.
+- `GET /api/v1/control-plane/partner-onboarding/payout-profile` - Retrieve bank payout profile.
+- `POST /api/v1/control-plane/partner-onboarding/payout-profile` - Save or update bank payout details.
+- `GET /api/v1/control-plane/partner-onboarding/admin-analytics` - Root Admin global partner analytics.
+- `POST /api/v1/control-plane/partner-onboarding/admin-profile-requests/:id` - Root Admin review of profile upgrade requests.
+- `POST /api/v1/control-plane/partner-onboarding/admin-commission-requests/:id` - Root Admin review of higher share commission requests.
+- `GET /api/v1/control-plane/partner-onboarding/payout-admin` - Root Admin payout queue.
+- `GET /api/v1/control-plane/partner-onboarding/payout-admin/bank/:id` - Root Admin inspect partner bank details.
+- `POST /api/v1/control-plane/partner-onboarding/payout-admin/bank/:id` - Root Admin approve/reject partner bank account.
+- `POST /api/v1/control-plane/partner-onboarding/payout-admin/pay/:id` - Root Admin mark partner payout as paid.
+- `GET /api/v1/control-plane/partner-onboarding/review` - Root Admin pending partner applications.
+- `POST /api/v1/control-plane/partner-onboarding/review/:id` - Root Admin approve/reject partner application.
+
+---
+
+## 55. Partner Claims, Proof & Consent (`/api/v1/control-plane/partner-claims`, `/api/public/client-partner`)
+
+### Control Plane Partner Claims
+- `GET /api/v1/control-plane/partner-claims/referral-code` - Fetch reseller referral code.
+- `GET /api/v1/control-plane/partner-claims/directory` - Search claimable outlet directory.
+- `GET /api/v1/control-plane/partner-claims` - List partner claims.
+- `POST /api/v1/control-plane/partner-claims` - Submit transactional partner ownership claim.
+- `POST /api/v1/control-plane/partner-claims/client-invites` - Send partner onboarding invite to client.
+- `GET /api/v1/control-plane/partner-claims/activate-client` - Client invite activation endpoint.
+- `POST /api/v1/control-plane/partner-claims/:claimId/email-consent` - Send cryptographic consent challenge email to store owner.
+- `POST /api/v1/control-plane/partner-claims/:claimId/proof` - Upload claim supporting proof document.
+- `GET /api/v1/control-plane/partner-claims/:claimId/proof` - Root Admin view claim proof.
+- `GET /api/v1/control-plane/partner-claims/:claimId/consent` - Render owner consent verification page.
+- `POST /api/v1/control-plane/partner-claims/:claimId/consent` - Verify cryptographic consent challenge response.
+- `GET /api/v1/control-plane/partner-claims/pending-counts` - Root Admin pending claim counts.
+- `GET /api/v1/control-plane/partner-claims/transfers` - Root Admin list partner transfer requests.
+- `POST /api/v1/control-plane/partner-claims/transfers/:id/review` - Root Admin approve/reject partner transfer.
+- `POST /api/v1/control-plane/partner-claims/:claimId/admin-call` - Record Root Admin verification call.
+- `POST /api/v1/control-plane/partner-claims/:claimId/approve` - Root Admin finalize transactional claim approval.
+
+### Public Store Owner Partner Consent (`/api/public/client-partner`)
+- `GET /api/public/client-partner` - View assigned partner and pending claims for store owner.
+- `POST /api/public/client-partner/claims/:id` - Store owner approve/reject partner claim.
+- `POST /api/public/client-partner/transfer` - Store owner request/confirm partner transfer.
+
+---
+
+*Last Updated: December 2026 | Covers 100% of all 44 Express Route Modules across 55 Documented API Subsystem Sections*

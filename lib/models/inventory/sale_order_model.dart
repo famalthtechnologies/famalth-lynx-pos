@@ -13,6 +13,8 @@ class SaleOrder {
   final String status;
   final String orderType;
   final String billingCountry;
+  final Map<String, dynamic>? localTaxSnapshot;
+  final String? currencyCode;
   final String billingTaxMode;
   final String billFormat;
   final String? saleSource;
@@ -90,6 +92,8 @@ class SaleOrder {
     this.modificationNote,
     required this.orderType,
     required this.billingCountry,
+    this.localTaxSnapshot,
+    this.currencyCode,
     required this.billingTaxMode,
     required this.billFormat,
     this.saleSource,
@@ -166,6 +170,8 @@ class SaleOrder {
     String? status,
     String? orderType,
     String? billingCountry,
+    Map<String, dynamic>? localTaxSnapshot,
+    String? currencyCode,
     String? billingTaxMode,
     String? billFormat,
     String? saleSource,
@@ -240,6 +246,8 @@ class SaleOrder {
       status: status ?? this.status,
       orderType: orderType ?? this.orderType,
       billingCountry: billingCountry ?? this.billingCountry,
+      localTaxSnapshot: localTaxSnapshot ?? this.localTaxSnapshot,
+      currencyCode: currencyCode ?? this.currencyCode,
       billingTaxMode: billingTaxMode ?? this.billingTaxMode,
       billFormat: billFormat ?? this.billFormat,
       saleSource: saleSource ?? this.saleSource,
@@ -319,6 +327,7 @@ class SaleOrder {
         'status': status,
         'order_type': orderType,
         'billing_country': billingCountry,
+        if (currencyCode != null) 'currency_code': currencyCode,
         'billing_tax_mode': billingTaxMode,
         'bill_format': billFormat,
         'sale_source': saleSource,
@@ -446,10 +455,11 @@ class SaleOrder {
       ),
       status: json['status']?.toString() ?? 'COMPLETED',
       orderType: json['order_type']?.toString() ?? 'B2C',
-      billingCountry: json['billing_country']?.toString() ??
-          (CurrencyService.code == 'INR' || CurrencyService.symbol == '₹'
-              ? 'India'
-              : (CurrencyService.code == 'USD' || CurrencyService.symbol == '\$' ? 'USA' : 'International')),
+      billingCountry: json['billing_country']?.toString() ?? CurrencyService.billingCountry,
+      localTaxSnapshot: json['local_tax_snapshot'] is Map
+          ? Map<String, dynamic>.from(json['local_tax_snapshot'] as Map)
+          : null,
+      currencyCode: json['currency_code']?.toString(),
       billingTaxMode: (json['billing_tax_mode'] != null && json['billing_tax_mode'].toString().trim().isNotEmpty)
           ? json['billing_tax_mode'].toString()
           : ((json['items'] is List &&
@@ -459,7 +469,7 @@ class SaleOrder {
                           (i['tax_type']?.toString().toUpperCase() == 'CGST_SGST') ||
                           ((double.tryParse(i['cgst_amount']?.toString() ?? '') ?? 0) > 0))))
               ? 'CGST_SGST'
-              : (CurrencyService.code == 'INR' || CurrencyService.symbol == '₹'
+              : (CurrencyService.billingCountry == 'India'
                   ? 'CGST_SGST'
                   : (CurrencyService.code == 'USD' || CurrencyService.symbol == '\$' ? 'SALES_TAX' : 'VAT'))),
       billFormat: json['bill_format']?.toString() ?? 'A4',

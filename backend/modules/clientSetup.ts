@@ -1,15 +1,16 @@
+import { normalizeOutletCountry } from '../utils/outletCountry';
 import os from "os";
 import fs from "fs";
 import path from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 
 import { startBackupJob } from "../jobs/backupJob";
 import { upsertClient, createClientFolder } from "./driveService";
 import { uploadSystemConfigs } from "./updownconfig";
-import { getSyncState, updateSyncState } from "../utils/syncTracker";
+import { getAllSyncStates, getSyncState, updateSyncState } from "../utils/syncTracker";
 import { getBackupStatus } from "../utils/backupTracker";
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 
 const CLIENT_FILE = path.join(rootDir, "client.json");
 const DATA_DIR = path.dirname(CLIENT_FILE);
@@ -36,7 +37,7 @@ function logToFile(message: string, isError: boolean = false): void {
 // Use a Set to track running backup jobs per outlet to prevent duplicate executions
 const activeBackupJobs = new Set<string>();
 
-export async function initClient(config: any, outlet: any): Promise<any> {
+export async function initClient(config: any, outlet: any, registrationExpiry?: string | Date): Promise<any> {
     if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -78,7 +79,7 @@ export async function initClient(config: any, outlet: any): Promise<any> {
 
     if (!client) {
         client = {
-            client_id: uuidv4(),
+            client_id: randomUUID(),
             folderId: null,
             outlet_code: outlet.outlet_code,
             outlet_id: outlet.id,
@@ -87,7 +88,7 @@ export async function initClient(config: any, outlet: any): Promise<any> {
             db_name: config.db_database,
             created_at: new Date().toISOString(),
             status: "ACTIVE",
-            expiry_date: "",
+            expiry_date: registrationExpiry || "",
             contact_email: outlet.contact_email || "",
             contact_phone: outlet.contact_phone || "",
             tax_id: outlet.tax_id || "",
@@ -98,7 +99,32 @@ export async function initClient(config: any, outlet: any): Promise<any> {
         needsSave = true;
     }
 
+    const country = normalizeOutletCountry(outlet.country);
+    if (country && client.country !== country) {
+        client.country = country;
+        needsSave = true;
+        updateSyncState(client.outlet_code, 'sheet_synced', false);
+    }
+
+    if (needsSave) {
+        try {
+            const dataStr = JSON.stringify(clients, null, 2);
+            fs.writeFileSync(CLIENT_FILE, dataStr);
+            const backendClientFile = path.join(rootDir, "backend", "client.json");
+            if (backendClientFile !== CLIENT_FILE && fs.existsSync(path.dirname(backendClientFile))) {
+                try { fs.writeFileSync(backendClientFile, dataStr); } catch (_) {}
+            }
+            logToFile(`[INIT] Local configuration updated successfully.`);
+        } catch (err: any) {
+            logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
+        }
+    }
+
+
     // Fetch synchronization state specific to this outlet
+    if (!Object.hasOwn(getAllSyncStates(), client.outlet_code)) {
+        updateSyncState(client.outlet_code, 'folder_created', false);
+    }
     const syncState = getSyncState(client.outlet_code);
 
     // 3. Task: Create Cloud Directory
@@ -113,7 +139,6 @@ export async function initClient(config: any, outlet: any): Promise<any> {
                 updateSyncState(client.outlet_code, 'folder_created', true);
 
                 fs.writeFileSync(CLIENT_FILE, JSON.stringify(clients, null, 2));
-                needsSave = false;
 
                 logToFile(`[INIT] Directory allocated. ID: ${client.folderId}`);
             }
@@ -143,8 +168,9 @@ export async function initClient(config: any, outlet: any): Promise<any> {
     if (!syncState.sheet_synced) {
         try {
             logToFile(`[INIT] Synchronizing ledger for outlet: ${client.outlet_code}`);
-            await upsertClient(client);
-            updateSyncState(client.outlet_code, 'sheet_synced', true);
+            if (await upsertClient(client)) {
+                updateSyncState(client.outlet_code, 'sheet_synced', true);
+            }
         } catch (err: any) {
             logToFile(`[INIT] Ledger synchronization failed: ${err.message}`, true);
         }
@@ -160,21 +186,21 @@ export async function initClient(config: any, outlet: any): Promise<any> {
         }
     }
 
-    if (needsSave) {
-        try {
-            const dataStr = JSON.stringify(clients, null, 2);
-            fs.writeFileSync(CLIENT_FILE, dataStr);
-            const backendClientFile = path.join(rootDir, "backend", "client.json");
-            if (backendClientFile !== CLIENT_FILE && fs.existsSync(path.dirname(backendClientFile))) {
-                try { fs.writeFileSync(backendClientFile, dataStr); } catch (_) {}
-            }
-            logToFile(`[INIT] Local configuration updated successfully.`);
-        } catch (err: any) {
-            logToFile(`[INIT] Failed to persist local configuration: ${err.message}`, true);
-        }
-    }
-
     return client;
+}
+
+// Serialize local recovery so simultaneous POS logins do not create duplicate records.
+let localInitialization = Promise.resolve();
+
+export function restoreLocalStateAfterLogin(outlet: any): void {
+    if (process.platform !== 'win32' || process.env.DATABASE_URL || process.env.DB_HOST ||
+        process.env.IS_CLOUD === 'true' || !outlet?.outlet_code) return;
+
+    localInitialization = localInitialization.then(async () => {
+        if (fs.existsSync(CLIENT_FILE) && Object.hasOwn(getAllSyncStates(), outlet.outlet_code)) return;
+        const loadConfig = require('../utils/decryptConfig');
+        await initClient(loadConfig(), outlet);
+    }).catch((error: any) => logToFile('Could not restore local outlet state: ' + error.message, true));
 }
 
 export default { initClient };

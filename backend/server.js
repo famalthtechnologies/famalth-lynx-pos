@@ -51,15 +51,19 @@ const fs_1 = __importDefault(require("fs"));
 const dotenv_1 = __importDefault(require("dotenv"));
 const rateLimit_middleware_1 = require("./middlewares/rateLimit.middleware");
 const context_middleware_1 = require("./middlewares/context.middleware");
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('./utils/runtimeDataRoot')();
 dotenv_1.default.config({
     path: path_1.default.join(rootDir, '.env')
 });
-if (fs_1.default.existsSync(path_1.default.join(rootDir, 'backend', '.env'))) {
-    dotenv_1.default.config({ path: path_1.default.join(rootDir, 'backend', '.env'), override: true });
-}
-if (fs_1.default.existsSync(path_1.default.join(__dirname, '.env'))) {
-    dotenv_1.default.config({ path: path_1.default.join(__dirname, '.env'), override: true });
+if (!process.env.FAMALTH_SERVER_DATA_DIR) {
+    const backendEnv = path_1.default.join(rootDir, 'backend', '.env');
+    if (fs_1.default.existsSync(backendEnv))
+        dotenv_1.default.config({ path: backendEnv, override: true });
+    if (!process.pkg) {
+        const sourceEnv = path_1.default.join(module.path, '.env');
+        if (fs_1.default.existsSync(sourceEnv))
+            dotenv_1.default.config({ path: sourceEnv, override: true });
+    }
 }
 const security_middleware_1 = require("./middlewares/security.middleware");
 const requestId_middleware_1 = require("./middlewares/requestId.middleware");
@@ -72,8 +76,6 @@ app.use(context_middleware_1.contextMiddleware);
 app.use((req, res, next) => {
     res.setHeader('X-Powered-By', 'Famalth Business Solutions - FAMALTH LYNX');
     res.setHeader('X-Platform-Vendor', 'Famalth Ecosystem');
-    const reqId = req.id || '-';
-    console.log(`[REQUEST] [${reqId}] ${req.method} ${req.originalUrl || req.url}`);
     next();
 });
 const decryptConfig_1 = __importDefault(require("./utils/decryptConfig"));
@@ -118,10 +120,15 @@ app.use((0, cors_1.default)({
 }));
 app.use('/uploads', express_1.default.static(path_1.default.join(rootDir, 'uploads')));
 app.use('/storage', express_1.default.static(path_1.default.join(rootDir, 'storage')));
+let schemaReady = false;
+const bundledPostgres = process.env.FAMALTH_BUNDLED_POSTGRES === 'true' && Boolean(process.env.DB_DATABASE);
+const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
+app.get('/readyz', (_req, res) => {
+    return res.status(schemaReady ? 200 : 503).json({ ready: schemaReady });
+});
 // health
 app.get('/health', async (req, res) => {
     try {
-        const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
         // In cloud mode, skip local file checks (license.key / sysConfig.enc not present in cloud)
         if (!isCloudMode) {
             const licensePath = path_1.default.join(rootDir, 'license.key');
@@ -141,8 +148,11 @@ app.get('/health', async (req, res) => {
         if (!process.env.DATABASE_URL && !process.env.DB_HOST) {
             const configPath = path_1.default.join(rootDir, 'config.enc');
             const sysConfigPath = path_1.default.join(rootDir, 'sysConfig.enc');
-            if (!fs_1.default.existsSync(configPath)) {
+            if (!bundledPostgres && !fs_1.default.existsSync(configPath)) {
                 return res.json({ success: false, action: 'RECOVER_CONFIG', message: "Configuration missing." });
+            }
+            if (!schemaReady) {
+                return res.json({ success: false, action: 'STARTING', message: 'The server is preparing the database.' });
             }
             try {
                 const config = (0, decryptConfig_1.default)();
@@ -164,6 +174,9 @@ app.get('/health', async (req, res) => {
             }
         }
         else {
+            if (!schemaReady) {
+                return res.json({ success: false, action: 'STARTING', message: 'The server is preparing the database.' });
+            }
             try {
                 await propertyDb.authenticate();
             }
@@ -177,11 +190,17 @@ app.get('/health', async (req, res) => {
         res.status(500).json({ success: false, action: 'ERROR', message: "Fatal health check error." });
     }
 });
+// Reject cloud API calls while migrations run, including services using the old Render health URL.
+app.use('/api', (_req, res, next) => {
+    if (isCloudMode && !schemaReady) {
+        return res.status(503).json({ success: false, message: 'The server is preparing the database. Please try again shortly.' });
+    }
+    next();
+});
 app.use(db_middleware_1.default);
 app.use(timezone_middleware_1.default);
 app.use('/api', rateLimit_middleware_1.apiLimiter);
 const licensePath = path_1.default.join(rootDir, 'license.key');
-const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
 let license = { allowed_mode: isCloudMode ? 'ONLINE' : 'OFFLINE' };
 if (isCloudMode) {
     console.log('☁️ [SYSTEM] Cloud mode detected. Bypassing local license.key and sysConfig.enc checks.');
@@ -206,7 +225,7 @@ else {
 (async () => {
     try {
         const configPath = path_1.default.join(rootDir, 'config.enc');
-        if (!process.env.DATABASE_URL && !process.env.DB_HOST && !fs_1.default.existsSync(configPath)) {
+        if (!bundledPostgres && !process.env.DATABASE_URL && !process.env.DB_HOST && !fs_1.default.existsSync(configPath)) {
             console.log('⚠️ [SYSTEM] config.enc is missing and cloud DB not set. Skipping database boot.');
             console.log('🛡️ [SYSTEM] Server entering Recovery Mode.');
             return;
@@ -629,7 +648,8 @@ else {
         catch (accErr) {
             console.warn('⚠️ Failed to verify accounting tables:', accErr.message);
         }
-        await (0, migrationRunner_1.default)(propertyDb);
+        await (0, migrationRunner_1.default)(propertyDb, { strict: isCloudMode });
+        schemaReady = true;
         console.log('✅ Database migrations complete');
         // Note: Model sync disabled to prevent duplicate PostgreSQL constraint index generation. Database migrations manage table schema.
         // await propertyDb.sync({ alter: false });
@@ -913,6 +933,8 @@ function gracefulShutdown(signal) {
         }
         process.exit(0);
     });
+    // Node 18 leaves idle keep-alive sockets open when the HTTP listener closes.
+    server.closeIdleConnections?.();
     // Force exit after 10 seconds if shutdown hangs
     setTimeout(() => {
         console.error('⚠️ [SYSTEM] Forced shutdown due to timeout.');
@@ -921,4 +943,13 @@ function gracefulShutdown(signal) {
 }
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+if (process.env.FAMALTH_SERVER_LAUNCHER === 'true') {
+    const commands = require('readline').createInterface({ input: process.stdin });
+    commands.on('line', (line) => {
+        if (line !== 'stop')
+            return;
+        commands.close();
+        gracefulShutdown('launcher');
+    });
+}
 exports.default = app;

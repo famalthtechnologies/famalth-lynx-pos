@@ -10,8 +10,7 @@ const child_process_1 = require("child_process");
 function findPostgresBinary(binaryName) {
     const exeName = process.platform === "win32" ? `${binaryName}.exe` : binaryName;
     if (process.platform === "win32") {
-        const isCompiled = typeof process.pkg !== "undefined";
-        const appDir = isCompiled ? path_1.default.dirname(process.execPath) : path_1.default.join(__dirname, "..");
+        const appDir = require('./runtimeDataRoot')(path_1.default.join(__dirname, ".."));
         const configuredCandidates = [];
         // 1. Process environment variable
         const configuredBin = process.env.FAMALTH_PG_BIN;

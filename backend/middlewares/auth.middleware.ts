@@ -2,66 +2,10 @@ import { Request, Response, NextFunction } from 'express';
 const jwt = require('../utils/jwt.util');
 const { contextStorage } = require('../utils/context');
 
-export const authMiddleware = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
+export const authMiddleware = async (req: Request, res: Response, next: NextFunction, requireStaffSession = false): Promise<any> => {
   try {
     const token = req.headers.authorization?.split(' ')[1] || (req.query?.token as string);
     if (!token) {
-      // Check if we have an outlet identifier in query, body, or headers to bypass login for testing
-      const rawOutlet =
-        req.query?.outlet_code ||
-        req.query?.outletcode ||
-        req.query?.outlet_id ||
-        (req.body && req.body.outlet_code) ||
-        (req.body && req.body.outletcode) ||
-        (req.body && req.body.outlet_id) ||
-        req.headers['x-outlet-code'] ||
-        req.headers['x-outlet-id'];
-
-      if (rawOutlet && req.propertyDb) {
-        try {
-          let outlet = await req.propertyDb.models.outlets.findOne({
-            where: { outlet_code: rawOutlet }
-          });
-
-          if (!outlet) {
-            const num = Number(rawOutlet);
-            if (Number.isInteger(num)) {
-              outlet = await req.propertyDb.models.outlets.findByPk(num);
-            }
-          }
-
-          if (outlet) {
-            // Find an active admin/store user for this outlet
-            const user = await req.propertyDb.models.users.findOne({
-              where: {
-                outlet_id: outlet.id,
-                is_active: true
-              }
-            });
-
-            if (user) {
-              req.user = {
-                user_id: user.id,
-                id: user.id,
-                outlet_id: outlet.id,
-                role: user.role,
-                outlet_code: outlet.outlet_code,
-                permissions: ['*']
-              };
-              (req as any).outlet_id = outlet.id;
-              (req as any).outlet_code = outlet.outlet_code;
-              const store = contextStorage.getStore();
-              if (store) {
-                store.set('outlet_id', outlet.id);
-              }
-              return next();
-            }
-          }
-        } catch (dbErr: any) {
-          console.error('[AUTH BYPASS ERROR]', dbErr.message);
-        }
-      }
-
       return res.status(401).json({
         success: false,
         message: 'No token provided'
@@ -80,6 +24,12 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     // - Portal & Control Plane tokens (Employee, Driver, Customer, Supplier, Rider, Control Plane Staff) do NOT live in `users` table.
     // - Regular POS/Admin/Staff tokens MUST exist and be active in `users`.
     const tokenRole = String(data.role || '').toUpperCase();
+    if (requireStaffSession && (
+      data.customer_id || data.driver_id || data.supplier_id || data.rider_id ||
+      ['CUSTOMER', 'DRIVER', 'SUPPLIER', 'RIDER'].includes(tokenRole)
+    )) {
+      return res.status(403).json({ success: false, message: 'A staff login is required.' });
+    }
     const isControlPlaneToken = Boolean(data.is_control_plane === true && data.staff_id);
     const isPortalNonUserToken = Boolean(
       isControlPlaneToken ||
@@ -126,11 +76,11 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
         const rawUserId = Number(req.user.id || 0);
         const validUser: any = rawUserId
           ? await req.propertyDb.models.users.findByPk(rawUserId, {
-              attributes: ['id', 'is_active'],
+              attributes: ['id', 'is_active', 'outlet_id', 'role'],
               bypassOutletFilter: true
             })
           : null;
-        if (!validUser || validUser.is_active === false) {
+        if (!validUser || validUser.is_active === false || Number(validUser.outlet_id) !== Number(data.outlet_id)) {
           return res.status(401).json({
             success: false,
             code: 'USER_NOT_FOUND',
@@ -138,7 +88,28 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
             message: 'User account no longer exists or is inactive. Please login again.'
           });
         }
-      } catch (_) {}
+        if (data.linked_admin_user_id || data.linked_admin_outlet_id) {
+          const parentId = Number(data.linked_admin_outlet_id);
+          const [parentAdmin, child] = await Promise.all([
+            req.propertyDb.models.users.findOne({
+              where: { id: data.linked_admin_user_id, outlet_id: parentId, role: 'ADMIN', is_active: true },
+              attributes: ['id'],
+              bypassOutletFilter: true
+            }),
+            req.propertyDb.models.outlets.findOne({
+              where: { id: data.outlet_id, parent_outlet_id: parentId, is_active: true },
+              attributes: ['id'],
+              bypassOutletFilter: true
+            })
+          ]);
+          if (data.role !== 'ADMIN' || validUser.role !== 'ADMIN' || !parentAdmin || !child) {
+            return res.status(403).json({ success: false, forceLogout: true,
+              message: 'The linked outlet administrator session is no longer authorized.' });
+          }
+        }
+      } catch {
+        return res.status(503).json({ success: false, message: 'Unable to validate the outlet account.' });
+      }
     }
 
     (req as any).outlet_id = data.outlet_id;
@@ -148,35 +119,19 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
       store.set('outlet_id', data.outlet_id);
     }
 
-    // STRICT MULTI-OUTLET TENANCY GUARD (Gmail-like Data Isolation)
-    // Non-admin staff (cashiers, waiters, doctors, pharmacists, clerks) are strictly locked to their token's outlet.
-    // Query params or request body tampering (?outlet_id=999) cannot breach other outlets' data.
-    const userRole = (req.user?.role || '').toUpperCase();
-    const isMasterAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userRole);
-    const tokenOutletId = Number(data.outlet_id || req.user.outlet_id || 1);
-
-    if (!isMasterAdmin) {
+    const tokenOutletId = Number(data.outlet_id);
+    if (!isControlPlaneToken && (!Number.isSafeInteger(tokenOutletId) || tokenOutletId <= 0)) {
+      return res.status(403).json({ success: false, message: 'An authenticated outlet is required.' });
+    }
+    if (!isControlPlaneToken) {
       (req as any).outlet_id = tokenOutletId;
-      if (store) {
-        store.set('outlet_id', tokenOutletId);
-      }
-      if (req.query) {
-        req.query.outlet_id = String(tokenOutletId);
-        req.query.outletId = String(tokenOutletId);
-      }
-      if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-        req.body.outlet_id = tokenOutletId;
-        req.body.outletId = tokenOutletId;
-      }
-    } else {
-      // Admins who manage the organization can view or switch between authorized branches
-      const requestedOutlet = req.query?.outlet_id || req.query?.outletId || req.body?.outlet_id || req.body?.outletId || req.headers['x-outlet-id'];
-      if (requestedOutlet) {
-        const num = Number(requestedOutlet);
-        if (Number.isInteger(num) && num > 0) {
-          (req as any).outlet_id = num;
-          if (store) store.set('outlet_id', num);
-        }
+      store?.set('outlet_id', tokenOutletId);
+      store?.set('authenticated_outlet_id', tokenOutletId);
+      const requested = [req.query?.outlet_id, req.query?.outletId, req.body?.outlet_id,
+        req.body?.outletId, req.headers['x-outlet-id']];
+      if (requested.some(value => value != null && value !== '' &&
+          Number(value) > 0 && Number(value) !== tokenOutletId)) {
+        return res.status(403).json({ success: false, message: 'This session can only access its own outlet.' });
       }
     }
 

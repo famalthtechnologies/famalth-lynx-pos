@@ -12,8 +12,7 @@ const fs_1 = __importDefault(require("fs"));
 const decryptConfig_1 = __importDefault(require("../utils/decryptConfig"));
 const sequelize_1 = require("sequelize");
 const pgBinaries_1 = require("../utils/pgBinaries");
-const isCompiled = typeof process.pkg !== "undefined";
-const baseDir = isCompiled ? path_1.default.dirname(process.execPath) : path_1.default.join(__dirname, "..");
+const baseDir = require('../utils/runtimeDataRoot')(path_1.default.join(__dirname, ".."));
 function makeBackupStem() {
     return `backup_${new Date().toISOString().replace(/[:.]/g, "-")}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
 }

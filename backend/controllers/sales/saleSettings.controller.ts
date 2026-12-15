@@ -1,13 +1,68 @@
 import { Request, Response } from 'express';
+import { outletCountryProfile } from '../../utils/outletCountry';
+
+const resolveOutletId = (req: any): number => {
+  const raw = req.user?.outlet_id || req.outlet?.id || req.query?.outlet_id || req.body?.outlet_id || 1;
+  const parsed = parseInt(String(raw), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+};
+
+async function seedOutletDefaults(req: Request, table: 'sale_sources' | 'payment_methods',
+  outletId: number, defaults: { name: string; is_system: boolean }[]) {
+  await req.propertyDb.query(`
+    INSERT INTO ${table} (outlet_id, name, is_system, is_active, created_at, updated_at)
+    SELECT :outletId, seed.name, seed.is_system, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM jsonb_to_recordset(CAST(:defaults AS jsonb)) AS seed(name text, is_system boolean)
+    ON CONFLICT (outlet_id, name) DO NOTHING
+  `, { replacements: { outletId, defaults: JSON.stringify(defaults) } });
+}
+
+const isIndiaOutlet = async (req: any, outletId: number): Promise<boolean> => {
+  try {
+    const outlet = await req.propertyDb?.models?.outlets?.findByPk(outletId, { attributes: ['country'] });
+    if (outlet?.country) return outletCountryProfile(outlet.country).billing_country === 'India';
+    const settingsModel = req.propertyDb?.models?.system_settings;
+    if (!settingsModel) return false;
+    const settings = await settingsModel.findOne({
+      where: { outlet_id: outletId },
+      attributes: ['billing_country', 'base_currency_code', 'base_currency_symbol']
+    });
+    if (!settings) return false;
+    const country = (settings.billing_country || '').toString().trim().toUpperCase();
+    if (country === 'IN' || country === 'IND' || country === 'INDIA') return true;
+    const code = (settings.base_currency_code || '').toString().trim().toUpperCase();
+    const sym = (settings.base_currency_symbol || '').toString().trim();
+    return country.length === 0 && (code === 'INR' || sym === '₹');
+  } catch {
+    return false;
+  }
+};
 
 export const listSaleSources = async (req: Request, res: Response): Promise<any> => {
   try {
-    const sources = await req.propertyDb.models.sale_sources.findAll({
+    const outletId = resolveOutletId(req);
+    const SaleSource = req.propertyDb.models.sale_sources;
+    let sources = await SaleSource.findAll({
+      where: { outlet_id: outletId },
       order: [
         ['is_system', 'DESC'],
         ['name', 'ASC']
       ]
     });
+    if (sources.length === 0) {
+      const defaults = [
+        { outlet_id: outletId, name: 'Store', is_system: true, is_active: true },
+        { outlet_id: outletId, name: 'App', is_system: true, is_active: true }
+      ];
+      await seedOutletDefaults(req, 'sale_sources', outletId, defaults);
+      sources = await SaleSource.findAll({
+        where: { outlet_id: outletId },
+        order: [
+          ['is_system', 'DESC'],
+          ['name', 'ASC']
+        ]
+      });
+    }
     return res.json({ success: true, data: sources });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -16,18 +71,20 @@ export const listSaleSources = async (req: Request, res: Response): Promise<any>
 
 export const createSaleSource = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { name, commission_rate, gst_rate_on_commission, tds_rate, tcs_rate } = req.body;
     if (!name || name.trim().length === 0) {
       return res.status(400).json({ success: false, message: 'Name is required' });
     }
     const trimmedName = name.trim();
     const existing = await req.propertyDb.models.sale_sources.findOne({
-      where: { name: trimmedName }
+      where: { outlet_id: outletId, name: trimmedName }
     });
     if (existing) {
       return res.status(400).json({ success: false, message: 'Source already exists' });
     }
     const created = await req.propertyDb.models.sale_sources.create({
+      outlet_id: outletId,
       name: trimmedName,
       is_system: false,
       is_active: true,
@@ -44,9 +101,12 @@ export const createSaleSource = async (req: Request, res: Response): Promise<any
 
 export const updateSaleSource = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { id } = req.params;
     const { name, is_active, commission_rate, gst_rate_on_commission, tds_rate, tcs_rate } = req.body;
-    const source = await req.propertyDb.models.sale_sources.findByPk(id);
+    const source = await req.propertyDb.models.sale_sources.findOne({
+      where: { id, outlet_id: outletId }
+    });
     if (!source) {
       return res.status(404).json({ success: false, message: 'Source not found' });
     }
@@ -58,9 +118,9 @@ export const updateSaleSource = async (req: Request, res: Response): Promise<any
     const nameChanged = trimmedName !== source.name;
 
     if (nameChanged) {
-      // Check if any bills are made with this source name
+      // Check if any bills are made with this source name in this outlet
       const usedInBills = await req.propertyDb.models.sales_headers.findOne({
-        where: { sale_source: source.name }
+        where: { outlet_id: outletId, sale_source: source.name }
       });
       if (usedInBills) {
         return res
@@ -69,7 +129,7 @@ export const updateSaleSource = async (req: Request, res: Response): Promise<any
       }
 
       const existing = await req.propertyDb.models.sale_sources.findOne({
-        where: { name: trimmedName }
+        where: { outlet_id: outletId, name: trimmedName }
       });
       if (existing) {
         return res.status(400).json({ success: false, message: 'Source name already exists' });
@@ -96,17 +156,20 @@ export const updateSaleSource = async (req: Request, res: Response): Promise<any
 
 export const deleteSaleSource = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { id } = req.params;
-    const source = await req.propertyDb.models.sale_sources.findByPk(id);
+    const source = await req.propertyDb.models.sale_sources.findOne({
+      where: { id, outlet_id: outletId }
+    });
     if (!source) {
       return res.status(404).json({ success: false, message: 'Source not found' });
     }
     if (source.is_system) {
       return res.status(400).json({ success: false, message: 'System sources cannot be deleted' });
     }
-    // Check if any bills are made with this source
+    // Check if any bills are made with this source in this outlet
     const usedInBills = await req.propertyDb.models.sales_headers.findOne({
-      where: { sale_source: source.name }
+      where: { outlet_id: outletId, sale_source: source.name }
     });
     if (usedInBills) {
       return res
@@ -122,12 +185,33 @@ export const deleteSaleSource = async (req: Request, res: Response): Promise<any
 
 export const listPaymentMethods = async (req: Request, res: Response): Promise<any> => {
   try {
-    const methods = await req.propertyDb.models.payment_methods.findAll({
+    const outletId = resolveOutletId(req);
+    const PaymentMethod = req.propertyDb.models.payment_methods;
+    let methods = await PaymentMethod.findAll({
+      where: { outlet_id: outletId },
       order: [
         ['is_system', 'DESC'],
         ['name', 'ASC']
       ]
     });
+    if (methods.length === 0) {
+      const india = await isIndiaOutlet(req, outletId);
+      const defaults = [
+        { outlet_id: outletId, name: 'CASH', is_system: true, is_active: true },
+        { outlet_id: outletId, name: 'CARD', is_system: false, is_active: true },
+        { outlet_id: outletId, name: 'BANK', is_system: true, is_active: true },
+        { outlet_id: outletId, name: 'CREDIT', is_system: true, is_active: true },
+        ...(india ? [{ outlet_id: outletId, name: 'UPI', is_system: false, is_active: true }] : [])
+      ];
+      await seedOutletDefaults(req, 'payment_methods', outletId, defaults);
+      methods = await PaymentMethod.findAll({
+        where: { outlet_id: outletId },
+        order: [
+          ['is_system', 'DESC'],
+          ['name', 'ASC']
+        ]
+      });
+    }
     return res.json({ success: true, data: methods });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -136,18 +220,20 @@ export const listPaymentMethods = async (req: Request, res: Response): Promise<a
 
 export const createPaymentMethod = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { name } = req.body;
     if (!name || name.trim().length === 0) {
       return res.status(400).json({ success: false, message: 'Name is required' });
     }
     const uppercaseName = name.trim().toUpperCase();
     const existing = await req.propertyDb.models.payment_methods.findOne({
-      where: { name: uppercaseName }
+      where: { outlet_id: outletId, name: uppercaseName }
     });
     if (existing) {
       return res.status(400).json({ success: false, message: 'Payment method already exists' });
     }
     const created = await req.propertyDb.models.payment_methods.create({
+      outlet_id: outletId,
       name: uppercaseName,
       is_system: false,
       is_active: true
@@ -160,22 +246,25 @@ export const createPaymentMethod = async (req: Request, res: Response): Promise<
 
 export const updatePaymentMethod = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { id } = req.params;
     const { name, is_active } = req.body;
-    const method = await req.propertyDb.models.payment_methods.findByPk(id);
+    const method = await req.propertyDb.models.payment_methods.findOne({
+      where: { id, outlet_id: outletId }
+    });
     if (!method) {
       return res.status(404).json({ success: false, message: 'Payment method not found' });
     }
     // Only CASH cannot be disabled
-        if (method.name === 'CASH' && is_active === false) {
-            return res.status(400).json({ success: false, message: 'Cash payment method cannot be disabled' });
-        }
-        if (method.is_system && name && name.trim().toUpperCase() !== method.name) {
-            return res.status(400).json({ success: false, message: 'System payment method name cannot be changed' });
-        }
-    // Check if any bills are made with this payment method
+    if (method.name === 'CASH' && is_active === false) {
+      return res.status(400).json({ success: false, message: 'Cash payment method cannot be disabled' });
+    }
+    if (method.is_system && name && name.trim().toUpperCase() !== method.name) {
+      return res.status(400).json({ success: false, message: 'System payment method name cannot be changed' });
+    }
+    // Check if any bills are made with this payment method in this outlet
     const usedInBills = await req.propertyDb.models.sales_headers.findOne({
-      where: { payment_mode: method.name }
+      where: { outlet_id: outletId, payment_mode: method.name }
     });
     if (usedInBills) {
       return res
@@ -185,7 +274,7 @@ export const updatePaymentMethod = async (req: Request, res: Response): Promise<
     const uppercaseName = name ? name.trim().toUpperCase() : method.name;
     if (name && uppercaseName !== method.name) {
       const existing = await req.propertyDb.models.payment_methods.findOne({
-        where: { name: uppercaseName }
+        where: { outlet_id: outletId, name: uppercaseName }
       });
       if (existing) {
         return res.status(400).json({ success: false, message: 'Payment method name already exists' });
@@ -203,17 +292,20 @@ export const updatePaymentMethod = async (req: Request, res: Response): Promise<
 
 export const deletePaymentMethod = async (req: Request, res: Response): Promise<any> => {
   try {
+    const outletId = resolveOutletId(req);
     const { id } = req.params;
-    const method = await req.propertyDb.models.payment_methods.findByPk(id);
+    const method = await req.propertyDb.models.payment_methods.findOne({
+      where: { id, outlet_id: outletId }
+    });
     if (!method) {
       return res.status(404).json({ success: false, message: 'Payment method not found' });
     }
     if (method.name === 'CASH') {
-            return res.status(400).json({ success: false, message: 'Cash payment method cannot be deleted' });
-        }
-    // Check if any bills are made with this payment method
+      return res.status(400).json({ success: false, message: 'Cash payment method cannot be deleted' });
+    }
+    // Check if any bills are made with this payment method in this outlet
     const usedInBills = await req.propertyDb.models.sales_headers.findOne({
-      where: { payment_mode: method.name }
+      where: { outlet_id: outletId, payment_mode: method.name }
     });
     if (usedInBills) {
       return res

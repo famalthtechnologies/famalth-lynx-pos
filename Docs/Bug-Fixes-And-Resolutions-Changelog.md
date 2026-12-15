@@ -1,18 +1,35 @@
 # Bug Fixes & Resolutions Changelog (Month-Wise)
 
-This document maintains a chronological, **month-wise record of all bug fixes, stability patches, concurrency resolutions, and security fixes**implemented across the **Famalth Lynx ERP & POS Suite**.
+This document maintains a chronological, **month-wise record of all bug fixes, stability patches, concurrency resolutions, and security fixes** implemented across the **Famalth Lynx ERP & POS Suite**.
 
 ---
 
 ## Table of Contents
-1. [November 2026](#-november-2026)
+1. [December 2026](#december-2026)
+   - [Database Migrations, Isolation & Security Fixes](#database-migrations-isolation--security-fixes)
+   - [UI, Registration & Control Plane Fixes](#ui-registration--control-plane-fixes)
+2. [November 2026](#november-2026)
    - [HRMS, Attendance & Payroll Fixes](#hrms-attendance--payroll-fixes)
    - [POS Billing, Inventory & Reports Fixes](#pos-billing-inventory--reports-fixes)
    - [Cloud Migration, Backups & Security Fixes](#cloud-migration-backups--security-fixes)
    - [Clinic, Dining & Reservations Fixes](#clinic-dining--reservations-fixes)
    - [CI/CD, Build & Deployment Fixes](#cicd-build--deployment-fixes)
-2. [October 2026](#-october-2026)
+3. [October 2026](#october-2026)
    - [Licensing, Maintenance Lockout & Schema Fixes](#licensing-maintenance-lockout--schema-fixes)
+
+---
+
+## December 2026
+
+### Database Migrations, Isolation & Security Fixes
+- **Postgres Advisory Lock for Concurrent Migrations** (`3af73dd`, `7618349`): Serialized `runMigrations` with a PostgreSQL advisory lock to prevent concurrent deployment race conditions and repaired missing backend schema migrations.
+- **Multi-Outlet Data Isolation & Cloud Restore Guards** (`08e9c1d`, `0e32d64`, `f0268aa`, `56fe817`): Enforced strict `outlet_id` isolation on MCP `payment_methods` validation, hardened multi-outlet isolation across backup/restore deduplication, synchronized all compiled TS->JS backend files, and enforced TS->JS build parity.
+- **Dining Security & Barcode Labels** (`cfd61ea`): Hardened contactless dining endpoints, barcode label rendering, and Local Server maintenance pairing (`2eb7f3c`).
+
+### UI, Registration & Control Plane Fixes
+- **Linking Mode Ink Splash Exception** (`e57aa09`): Wrapped linking mode `RadioListTile` widgets in a `Material` ancestor to fix Flutter `ListTile` ink splash exceptions.
+- **Console Outlet Table Horizontal Scrolling** (`20b1495`): Fixed horizontal scrolling overflow in the Master Control Plane outlet directory table.
+- **Registration & Initial License Duration** (`1530c02`, `a077e92`, `2e6d4a9`, `642ff23`): Made registration country optional, set proper initial license durations on new outlet registrations, refined login/registration layout, removed redundant user partner request icon, and displayed Customers in Overall Outlets.
 
 ---
 

@@ -15,6 +15,7 @@ class PosBillingEngine {
     required List<BillingCharge> charges,
     int? schemeItemId,
     List<TaxGroup>? taxGroups,
+    int? taxPrecision,
   }) {
     final totalQty = items.fold<double>(0, (sum, item) => sum + item.qty);
 
@@ -33,6 +34,25 @@ class PosBillingEngine {
 
     final computedItems = <SaleItem>[];
     final taxSummary = <String, TaxBreakdown>{};
+    final unroundedTax = <(String, double), double>{};
+    final units = taxPrecision == null ? null : math.pow(10, taxPrecision);
+    List<TaxBreakdown> roundTax(List<TaxBreakdown> components) {
+      if (units == null) return components;
+      return components.map((part) {
+        final key = (part.code, part.rate);
+        final previous = unroundedTax[key] ?? 0;
+        final next = previous + part.taxAmount * units;
+        unroundedTax[key] = next;
+        return TaxBreakdown(
+          code: part.code,
+          label: part.label,
+          taxType: part.taxType,
+          rate: part.rate,
+          taxableAmount: part.taxableAmount,
+          taxAmount: ((next + 1e-8).round() - (previous + 1e-8).round()) / units,
+        );
+      }).toList();
+    }
 
     double calculatedSubTotal = 0.0;
     double calculatedDiscount = 0.0;
@@ -62,14 +82,16 @@ class PosBillingEngine {
         final netInclusive = (grossInclusive - lineDiscount).clamp(0.0, double.infinity);
         final bool isTaxable = item.taxPercent > 0 || (item.taxGroup != null && item.taxGroup!.components.any((c) => c.rate > 0));
         final taxableAmount = isTaxable ? (netInclusive / (1 + item.taxPercent / 100)) : 0.0;
-        final lineTaxes = isTaxable ? _resolveTaxes(
+        final lineTaxes = isTaxable ? roundTax(_resolveTaxes(
           taxMode: taxMode,
           taxType: item.taxType,
           taxPercent: item.taxPercent,
           taxableAmount: taxableAmount,
           taxGroup: item.taxGroup,
-        ) : const <TaxBreakdown>[];
-        final taxAmount = isTaxable ? (netInclusive - taxableAmount) : 0.0;
+        )) : const <TaxBreakdown>[];
+        final taxAmount = taxPrecision != null
+            ? lineTaxes.fold<double>(0, (total, tax) => total + tax.taxAmount)
+            : isTaxable ? (netInclusive - taxableAmount) : 0.0;
         final lineTotal = netInclusive;
 
         calculatedSubTotal += grossInclusive;
@@ -100,14 +122,16 @@ class PosBillingEngine {
         final double netExclusive = (grossExclusive - lineDiscount).clamp(0.0, double.infinity);
         final bool isTaxable = item.taxPercent > 0 || (item.taxGroup != null && item.taxGroup!.components.any((c) => c.rate > 0));
         final taxableAmount = isTaxable ? netExclusive : 0.0;
-        final lineTaxes = isTaxable ? _resolveTaxes(
+        final lineTaxes = isTaxable ? roundTax(_resolveTaxes(
           taxMode: taxMode,
           taxType: item.taxType,
           taxPercent: item.taxPercent,
           taxableAmount: taxableAmount,
           taxGroup: item.taxGroup,
-        ) : const <TaxBreakdown>[];
-        final taxAmount = isTaxable ? (taxableAmount * (item.taxPercent / 100)) : 0.0;
+        )) : const <TaxBreakdown>[];
+        final taxAmount = taxPrecision != null
+            ? lineTaxes.fold<double>(0, (total, tax) => total + tax.taxAmount)
+            : isTaxable ? (taxableAmount * (item.taxPercent / 100)) : 0.0;
         final lineTotal = isTaxable ? (taxableAmount + taxAmount) : netExclusive;
 
         calculatedSubTotal += grossExclusive;
@@ -166,13 +190,13 @@ class PosBillingEngine {
       }
 
       final chargeTaxes = charge.taxable
-          ? _resolveTaxes(
+          ? roundTax(_resolveTaxes(
               taxMode: taxMode,
               taxType: charge.taxType,
               taxPercent: charge.taxPercent,
               taxableAmount: effectiveAmount,
               taxGroup: chargeTaxGroup,
-            )
+            ))
           : const <TaxBreakdown>[];
       final chargeTax = chargeTaxes.fold<double>(
         0,
@@ -359,33 +383,7 @@ class PosBillingEngine {
       case 'US_SALES_TAX':
       case 'COMPOSITE':
       case 'SALES_TAX':
-        {
-          final stateRate = taxPercent > 1.0 ? double.parse((taxPercent - 1.0).toStringAsFixed(2)) : taxPercent;
-          final cityRate = taxPercent > 1.0 ? 1.0 : 0.0;
-
-          final stateAmt = taxableAmount * stateRate / 100;
-          final cityAmt = taxableAmount * cityRate / 100;
-
-          return [
-            TaxBreakdown(
-              code: 'STATE_TAX',
-              label: 'STATE SALES TAX (${_fmt(stateRate)}%)',
-              taxType: 'STATE_TAX',
-              rate: stateRate,
-              taxableAmount: taxableAmount,
-              taxAmount: stateAmt,
-            ),
-            if (cityRate > 0)
-              TaxBreakdown(
-                code: 'CITY_TAX',
-                label: 'CITY TAX (${_fmt(cityRate)}%)',
-                taxType: 'CITY_TAX',
-                rate: cityRate,
-                taxableAmount: taxableAmount,
-                taxAmount: cityAmt,
-              ),
-          ];
-        }
+        return [TaxBreakdown.salesTax(taxPercent, taxableAmount)];
       case 'OTHER':
       case 'CUSTOM':
         return [
@@ -405,29 +403,7 @@ class PosBillingEngine {
             normalizedType.contains('SALES') ||
             taxMode == 'US_SALES_TAX' ||
             taxMode == 'SALES_TAX') {
-          final stateRate = taxPercent > 1.0 ? double.parse((taxPercent - 1.0).toStringAsFixed(2)) : taxPercent;
-          final cityRate = taxPercent > 1.0 ? 1.0 : 0.0;
-          final stateAmt = taxableAmount * stateRate / 100;
-          final cityAmt = taxableAmount * cityRate / 100;
-          return [
-            TaxBreakdown(
-              code: 'STATE_TAX',
-              label: 'STATE SALES TAX (${_fmt(stateRate)}%)',
-              taxType: 'STATE_TAX',
-              rate: stateRate,
-              taxableAmount: taxableAmount,
-              taxAmount: stateAmt,
-            ),
-            if (cityRate > 0)
-              TaxBreakdown(
-                code: 'CITY_TAX',
-                label: 'CITY TAX (${_fmt(cityRate)}%)',
-                taxType: 'CITY_TAX',
-                rate: cityRate,
-                taxableAmount: taxableAmount,
-                taxAmount: cityAmt,
-              ),
-          ];
+          return [TaxBreakdown.salesTax(taxPercent, taxableAmount)];
         }
         if (taxMode == 'IGST') {
           return [

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('./runtimeDataRoot')();
 // This must match EXACTLY what you used in the encrypter
 const SECRET_PASSPHRASE = 'my-enterprise-inventory-secret-2026';
 const SECRET_KEY = crypto.scryptSync(SECRET_PASSPHRASE, 'salt', 32);

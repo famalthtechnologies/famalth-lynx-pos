@@ -267,6 +267,7 @@ else if (action === 'download_latest_backup') {
 
     var folder = DriveApp.getFolderById(req.folderId);
     var files = folder.getFiles();
+    var wantsFambak = req.format === 'fambak';
 
     var latestFile = null;
     var latestTime = 0;
@@ -275,10 +276,10 @@ else if (action === 'download_latest_backup') {
       var f = files.next();
       var name = String(f.getName() || '').toLowerCase();
 
-      // Only allow encrypted backup files
-      // Examples accepted: backup_2026-05-09_15-00-01.enc
-      var isBackupEnc = name.indexOf('backup_') === 0 && name.slice(-4) === '.enc';
-      if (!isBackupEnc) continue;
+      var matchingFormat = wantsFambak
+        ? name.slice(-7) === '.fambak'
+        : name.indexOf('backup_') === 0 && name.slice(-4) === '.enc';
+      if (!matchingFormat) continue;
 
       var t = f.getDateCreated().getTime();
       if (t > latestTime) {
@@ -290,7 +291,9 @@ else if (action === 'download_latest_backup') {
     if (!latestFile) {
       return createResponse({
         status: 'error',
-        message: 'No encrypted backup files (backup_*.enc) found in folder.'
+        message: wantsFambak
+          ? 'No .fambak backup found in the outlet Drive folder.'
+          : 'No encrypted backup files (backup_*.enc) found in folder.'
       });
     }
 
@@ -422,17 +425,22 @@ else if (action === 'download_latest_backup') {
     }// ==========================================
     // 9. VERIFY OUTLET AND GET RECOVERY DATA
     // ==========================================
+else if (action === 'find_backup_folder') {
+      var parent = DriveApp.getFolderById(req.rootFolderId);
+      var matchingFolders = parent.getFoldersByName(String(req.outletCode));
+      return createResponse({ status: 'success', folderId: matchingFolders.hasNext() ? matchingFolders.next().getId() : null });
+    }
 else if (action === 'verify_and_get_client') {
       var outletCode = String(req.outletCode);
       
       // 1. Find the client's folder in Google Drive by name
-      var parentFolder = DriveApp.getFolderById(req.rootFolderId);
-      var folders = parentFolder.getFoldersByName(outletCode);
       var folderId = null;
-      
-      if (folders.hasNext()) {
-        folderId = folders.next().getId();
-      } else {
+      if (req.rootFolderId) {
+        var parentFolder = DriveApp.getFolderById(req.rootFolderId);
+        var folders = parentFolder.getFoldersByName(outletCode);
+        if (folders.hasNext()) folderId = folders.next().getId();
+      }
+      if (!folderId && req.requireFolder !== false) {
         throw new Error("No cloud backup folder found for outlet: " + outletCode);
       }
 
@@ -458,7 +466,8 @@ else if (action === 'verify_and_get_client') {
             contact_email: data[r][10] || "",
             contact_phone: data[r][11] || "",
             tax_id: data[r][12] || "",
-            recovery_pin_hash: data[r][13] || "" 
+            recovery_pin_hash: data[r][13] || "",
+            country: data[r][14] || ""
           };
           break;
         }

@@ -290,6 +290,11 @@ function injectFamalthLynxFooter(htmlContent, recipientEmail) {
  * Core function to send any generic email
  */
 async function sendEmail(to, subject, htmlContent, attachments) {
+    to = to.trim();
+    const recipient = to.toLowerCase();
+    if (!recipient || /@[^@\s>,;]+\.local\b/.test(recipient) || recipient === 'admin@client.com') {
+        return false;
+    }
     // Automatically guarantee Google-style Famalth Lynx footer & unsubscribe link in EVERY email
     htmlContent = injectFamalthLynxFooter(htmlContent, to);
     const emailUser = process.env.EMAIL_USER || process.env.EMAIL_ID || (configManager_1.default ? configManager_1.default.emailId : null);

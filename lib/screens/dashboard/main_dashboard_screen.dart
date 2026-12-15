@@ -34,7 +34,7 @@ import '../../core/config/date_time_service.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/endpoints.dart';
 import '../../core/auth/token_storage.dart';
-import '../../core/auth/auth_service.dart';
+import '../../widgets/outlet_switch_otp_dialog.dart';
 import '../../core/navigation/home_route_helper.dart';
 import '../../core/config/app_config.dart';
 import '../../core/navigation/ai_navigation_registry.dart';
@@ -65,6 +65,7 @@ import '../inventory/stock_transfer_screen.dart';
 import '../inventory/stock_dispatch_screen.dart';
 import '../inventory/stock_receive_screen.dart';
 import '../reports/transfer_progress_dashboard_screen.dart';
+import '../reports/overall_properties_dashboard_screen.dart';
 import '../inventory/assembly_screen.dart';
 import '../inventory/return_issue_screen.dart';
 import '../inventory/stock_taking_screen.dart';
@@ -172,7 +173,6 @@ class MainDashboardScreen extends StatefulWidget {
 class _MainDashboardScreenState extends State<MainDashboardScreen>
     with WidgetsBindingObserver {
   // OUTLET HIERARCHY & CONTACT DIRECTORY
-  int? _selectedDashboardOutletId;
   Map<String, dynamic>? _dashboardHierarchyData;
   final StockTransferController _dashboardTransferCtrl = StockTransferController();
 
@@ -186,10 +186,10 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
   UserProfile? user;
   // 🔥 SUPPLIER FINANCE DATA
   // KPI
-  int todayIn = 24;
-  int todayOut = 31;
-  int lowStock = 12;
-  double stockValue = 642300;
+  int todayIn = 0;
+  int todayOut = 0;
+  int lowStock = 0;
+  double stockValue = 0;
   double totalRevenue = 0;
   double totalProfit = 0;
   double totalLoss = 0;
@@ -525,6 +525,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     _loadPropertyInfo();
 
     _loadDashboardHierarchy();
+    _loadDashboard();
 
     _verifyDataProtection();
     _dataProtectionTimer = Timer.periodic(const Duration(hours: 1), (timer) {
@@ -2254,88 +2255,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
 
   Future<void> _loadDashboardHierarchy() async {
     final data = await _dashboardTransferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _dashboardHierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedDashboardOutletId == null && currentOutletId != null) {
-          _selectedDashboardOutletId = currentOutletId;
-          _loadDashboard();
-        }
-      });
-    }
-  }
-
-  Widget _buildDashboardOutletScopeSelector() {
-    final rawOutlets = (_dashboardHierarchyData?['all_outlets'] as List?) ?? [];
-
-    // Strictly deduplicate outlets by integer ID to prevent duplicate DropdownMenuItem entries
-    final seenIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in rawOutlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-    final dropdownItems = <DropdownMenuItem<int?>>[
-      const DropdownMenuItem<int?>(
-        value: -1,
-        child: Text('🌐 All Linked Outlets (Combined Enterprise Metrics)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-      ),
-      ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-        final id = int.tryParse('${o['id']}');
-        return DropdownMenuItem<int?>(
-          value: id,
-          child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-        );
-      }),
-    ];
-
-    // Guarantee that value matches exactly one item in dropdownItems
-    final hasValidValue = dropdownItems.any((item) => item.value == _selectedDashboardOutletId);
-    final effectiveValue = hasValidValue
-        ? _selectedDashboardOutletId
-        : (dropdownItems.isNotEmpty ? dropdownItems.first.value : null);
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Dashboard View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: effectiveValue,
-                  items: dropdownItems,
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedDashboardOutletId = val;
-                    });
-                    _loadDashboard();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    if (!mounted) return;
+    setState(() => _dashboardHierarchyData = data);
   }
 
   Future<void> _handleDirectOutletLogin(Map<String, dynamic> targetOutlet) async {
@@ -2355,7 +2276,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
           ],
         ),
         content: Text(
-          'Login directly to $outletName ($outletCode) without entering user ID and password?',
+          'Request access to $outletName ($outletCode). Child outlets require an email verification code.',
           style: const TextStyle(fontSize: 14),
         ),
         actions: [
@@ -2378,13 +2299,14 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     try {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Logging in directly to $outletName ($outletCode)...')),
+          SnackBar(content: Text('Checking access to $outletName ($outletCode)…')),
         );
       }
 
-      await AuthService.switchOutlet(targetId);
-
       if (!mounted) return;
+      final switched = await switchOutletWithVerification(context, targetId, outletName.toString());
+
+      if (!mounted || !switched) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -3105,9 +3027,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     try {
       _checkNotifications();
       Future.delayed(const Duration(seconds: 1));
-      final data = await dashboardCtrl.load(
-        outletId: _selectedDashboardOutletId != null ? _selectedDashboardOutletId.toString() : 'ALL',
-      );
+      final data = await dashboardCtrl.load();
 
       int safeInt(dynamic value) {
         if (value is int) return value;
@@ -3716,7 +3636,6 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                         },
                       ),
                     _buildBackupStatusBanner(),
-                    _buildDashboardOutletScopeSelector(),
                     _buildLinkedOutletsDirectoryCard(),
                     if (_hasPendingDraw && ModuleCapability.isLuckyDrawAllowed(_businessModule)) ...[
                       _buildLuckyDrawPendingBanner(),
@@ -5014,12 +4933,15 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                       }
 
                       final hasRealLic = data['hasActiveLicense'] == true || (data['validTill'] != null && data['validTill'].toString().isNotEmpty);
+                      final showBilling = data['billingReleased'] == true;
                       final isPaid = data['paymentStatus'] == 'PAID';
                       final daysLeft = data['daysLeft'] ?? 0;
                       final validTill = data['validTill']?.toString().split('T').first ?? (hasRealLic ? 'Active' : 'Unassigned');
                       final startDate = data['softwareStartDate']?.toString().split('T').first ?? 'Standard';
                       final nextPayDate = data['nextPaymentDate']?.toString().split('T').first ?? validTill;
                       final subtotal = data['subscriptionAmount'] ?? 0.0;
+                      final billingCurrency = data['billingCurrency']?.toString() ?? '';
+                      final billingTaxLabel = data['billingTaxLabel']?.toString() ?? 'Tax';
                       final taxRate = data['taxPercentage'] ?? 0.0;
                       final totalAmount = data['totalPaymentAmount'] ?? 0.0;
                       final graceDays = data['gracePeriodDays'] ?? 0;
@@ -5159,7 +5081,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     const Text('Software Subscription Terms', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                                    Container(
+                                    if (showBilling) Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                       decoration: BoxDecoration(
                                         color: (isPaid ? const Color(0xFF10B981) : const Color(0xFFF59E0B)).withValues(alpha: 0.15),
@@ -5180,10 +5102,10 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                                 const SizedBox(height: 8),
                                 Text('• Software Start: $startDate', style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
                                 Text('• License Renewal: $validTill ($daysLeft days remaining)', style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
-                                Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
-                                if (subtotal > 0 || totalAmount > 0)
+                                if (showBilling) Text('• Next Payment Due: $nextPayDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7))),
+                                if (showBilling && (subtotal > 0 || totalAmount > 0))
                                   Text(
-                                    '• Admin Plan Amount: ${CurrencyService.format(subtotal)} + GST ($taxRate%) = ${CurrencyService.format(totalAmount)}',
+                                    '• Admin Plan Amount: $billingCurrency $subtotal + $billingTaxLabel ($taxRate%) = $billingCurrency $totalAmount',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
                                   ),
                                 Text('• Grace Period: $graceDays Days after expiry', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
@@ -5193,7 +5115,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                           const SizedBox(height: 12),
 
                           // 3. Download Invoice Button
-                          if (tenantId != null)
+                          if (showBilling && tenantId != null)
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF0284C7),
@@ -5736,6 +5658,13 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OutletHierarchyLinkingScreen())),
       },
       {
+        'category': 'Dashboard',
+        'icon': Icons.grid_view_rounded,
+        'label': 'Overall Outlets',
+        'keywords': ['overall outlets', 'overall properties', 'multi outlet', 'child outlet dashboard', 'consolidated sales', 'all outlets'],
+        'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen())),
+      },
+      {
         'category': _isHospitalityBusiness ? 'Masters & Departments' : 'Masters',
         'icon': Icons.location_on_outlined,
         'label': _isHospitalityBusiness ? 'Department' : 'Stock Dispatch Location',
@@ -5888,16 +5817,20 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'subLabel': 'Swiggy/Zomato style customer self-ordering, cart & digital bill self-pay',
         'isBeta': true,
         'permission': 'RESTAURANT_CONSOLE',
-        'onTap': () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TableDiningScreen(
-              tableName: 'Table 1',
-              tableId: '1',
-              outletId: _selectedDashboardOutletId != null ? _selectedDashboardOutletId.toString() : (user?.outletId.toString() ?? '1'),
+        'onTap': () {
+          final outletId = user?.outletId;
+          if (outletId == null || outletId <= 0) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TableDiningScreen(
+                tableName: 'Table 1',
+                tableId: '1',
+                outletId: outletId.toString(),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       },
       {
         'category': 'Restaurant (Beta)',
@@ -7266,6 +7199,30 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                       );
                     }),
                 ] else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      tileColor: isDark ? const Color(0xFF1E1B4B) : const Color(0xFFF5F3FF),
+                      leading: const Icon(Icons.grid_view_rounded, color: Color(0xFF6D28D9)),
+                      title: const Text(
+                        'Overall Outlets',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF4C1D95)),
+                      ),
+                      subtitle: Text(
+                        'View all outlets & direct login',
+                        style: TextStyle(fontSize: 11, color: textSecondaryColor),
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF6D28D9)),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const OverallPropertiesDashboardScreen()),
+                        );
+                      },
+                    ),
+                  ),
                   // FAVORITES SECTION (Show all starred features directly, no expansion tile)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),

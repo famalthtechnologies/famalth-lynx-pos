@@ -7,8 +7,7 @@ import loadConfig from "../utils/decryptConfig";
 import { Sequelize, QueryTypes } from "sequelize";
 import { findPostgresBinary } from "../utils/pgBinaries";
 
-const isCompiled = typeof (process as any).pkg !== "undefined";
-const baseDir = isCompiled ? path.dirname(process.execPath) : path.join(__dirname, "..");
+const baseDir = require('../utils/runtimeDataRoot')(path.join(__dirname, ".."));
 
 function makeBackupStem(): string {
     return `backup_${new Date().toISOString().replace(/[:.]/g, "-")}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;

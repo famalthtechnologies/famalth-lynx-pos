@@ -6,7 +6,7 @@ services:
     dockerContext: .
     plan: starter
     autoDeploy: true
-    healthCheckPath: /api/system/server-time
+    healthCheckPath: /readyz
     envVars:
       - key: PORT
         value: 3000

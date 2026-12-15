@@ -9,6 +9,7 @@ import '../core/api/api_client.dart';
 import '../core/api/endpoints.dart';
 import '../utils/branding_storage.dart';
 import '../core/auth/token_storage.dart';
+import '../core/auth/session_guard.dart';
 import '../core/config/app_brand.dart';
 import '../core/config/app_config.dart';
 import '../core/config/server_check.dart';
@@ -103,16 +104,36 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _runBootSequence() async {
-    bool hasConfig = await AppConfig.configExists();
+    final hasConfig = await AppConfig.configExists();
     if (!hasConfig) {
+      final isWindows = !kIsWeb && Platform.isWindows;
+      if (isWindows) {
+        await SessionGuard.clearForConfigurationRecovery();
+      }
       if (!mounted) return;
-      _navigate(const ServerConfigScreen());
+      _navigate(ServerConfigScreen(
+        nextScreen: isWindows ? const SplashScreen() : null,
+      ));
       return;
     }
 
-    final health = await checkServer();
+    var health = await checkServer();
+    final startupWait = Stopwatch()..start();
+    while (mounted &&
+        ((health.action == 'STARTING' && startupWait.elapsed < const Duration(seconds: 30)) ||
+            (AppConfig.isLocalServer &&
+                health.action == 'SERVER_DOWN' &&
+                startupWait.elapsed < const Duration(seconds: 6)))) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      health = await checkServer();
+    }
 
     if (!mounted) return;
+    if (AppConfig.isStorePackage && health.action != 'OK') {
+      _navigate(ServerErrorScreen(serverMessage: health.message));
+      return;
+    }
 
     switch (health.action) {
       case 'OK':
@@ -126,6 +147,9 @@ class _SplashScreenState extends State<SplashScreen> {
         break;
       case 'FULL_RECOVERY':
         _navigate(FullRecoveryScreen(message: health.message));
+        break;
+      case 'STARTING':
+        _navigate(ServerErrorScreen(serverMessage: health.message));
         break;
       case 'SERVER_DOWN':
       default:

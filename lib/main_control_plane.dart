@@ -10,7 +10,7 @@ import 'main.dart' show globalSnackbarKey, globalNavigatorKey;
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ApiClient.isAdminConsole = true;
-  await AppConfig.init();
+  await AppConfig.init(enterpriseConsole: true);
 
   final bool isAuth = await ControlPlaneStorage.isAuthenticated();
 

@@ -6,6 +6,7 @@ import 'package:retailpos/core/config/app_config.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class SystemUpdateScreen extends StatefulWidget {
   const SystemUpdateScreen({super.key});
@@ -28,12 +29,11 @@ class _SystemUpdateScreenState extends State<SystemUpdateScreen> {
   String _latestVersion = '';
   String _changelog = '';
   String _downloadUrl = '';
-  String _installDir = '';
 
   @override
   void initState() {
     super.initState();
-    _checkForUpdates();
+    if (!AppConfig.isStorePackage) _checkForUpdates();
   }
 
   Future<void> _checkForUpdates() async {
@@ -69,7 +69,6 @@ class _SystemUpdateScreenState extends State<SystemUpdateScreen> {
       if (data['success'] == true) {
         _latestVersion = data['latest_version'];
         _downloadUrl = data['download_url'];
-        _installDir = (data['install_dir'] ?? '').toString().trim();
         _changelog = data['changelog'] ??
             'General bug fixes and performance improvements.';
 
@@ -143,15 +142,12 @@ class _SystemUpdateScreenState extends State<SystemUpdateScreen> {
 
       setState(() => _statusText = "Launch in progress...");
 
-      final installDir = _installDir.trim().isNotEmpty
-          ? _installDir.trim()
-          : File(Platform.resolvedExecutable).parent.path;
+      final installDir = File(Platform.resolvedExecutable).parent.path;
       final installerArgs = <String>[
         '/VERYSILENT',
         '/SUPPRESSMSGBOXES',
         '/NORESTART',
         '/DIR=$installDir',
-        '/D=$installDir',
       ];
 
       if (Platform.isWindows) {
@@ -179,6 +175,40 @@ class _SystemUpdateScreenState extends State<SystemUpdateScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (AppConfig.isStorePackage) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('System Update')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Famalth Lynx updates are available in the Microsoft Store.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final opened = await launchUrl(
+                      Uri.parse('ms-windows-store://downloadsandupdates'),
+                    );
+                    if (!opened && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Open Microsoft Store and check for updates.')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.storefront),
+                  label: const Text('Open Microsoft Store'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       appBar: AppBar(

@@ -6,8 +6,7 @@ export function findPostgresBinary(binaryName: string): string {
     const exeName = process.platform === "win32" ? `${binaryName}.exe` : binaryName;
 
     if (process.platform === "win32") {
-        const isCompiled = typeof (process as any).pkg !== "undefined";
-        const appDir = isCompiled ? path.dirname(process.execPath) : path.join(__dirname, "..");
+        const appDir = require('./runtimeDataRoot')(path.join(__dirname, ".."));
         const configuredCandidates: string[] = [];
 
         // 1. Process environment variable

@@ -5,7 +5,7 @@ import loadConfig from "../utils/decryptConfig";
 import { startBackupJob } from "../jobs/backupJob";
 import { autoRestoreLatest } from "./restore";
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../utils/runtimeDataRoot')();
 const CLIENT_FILE = path.join(rootDir, "client.json");
 
 export async function touchClient(outletCode: string): Promise<void> {

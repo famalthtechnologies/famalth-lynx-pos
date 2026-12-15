@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:retailpos/main.dart';
 import 'package:retailpos/screens/splash_screen.dart';
 
+import '../../core/auth/session_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/config/restartServer.dart';
 import '../dashboard/server_config_screen.dart';
 
 class ServerErrorScreen extends StatefulWidget {
-  const ServerErrorScreen({super.key});
+  const ServerErrorScreen({super.key, this.serverMessage});
+
+  final String? serverMessage;
 
   @override
   State<ServerErrorScreen> createState() => _ServerErrorScreenState();
@@ -25,16 +27,25 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
           children: [
             const Icon(Icons.cloud_off, size: 80, color: Colors.red),
             const SizedBox(height: 20),
-            const Text(
-              "Server Not Running",
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            Text(
+              widget.serverMessage?.isNotEmpty == true
+                  ? 'Server needs attention'
+                  : 'Server Not Running',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 10),
             Text(
-              "Could not connect to:\n${AppConfig.baseUrl}",
+              "${(widget.serverMessage?.isNotEmpty ?? false) ? widget.serverMessage : 'Could not connect to:'}\n${AppConfig.baseUrl}",
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.grey),
             ),
+            if (AppConfig.isLocalServer) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Open Famalth Lynx Local Server and start it, then retry the connection.',
+                textAlign: TextAlign.center,
+              ),
+            ],
             const SizedBox(height: 30),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -42,11 +53,36 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
                 OutlinedButton.icon(
                   onPressed: _isRetrying
                       ? null
-                      : () {
+                      : () async {
+                          final signedIn = await SessionGuard.hasActiveLoginSession();
+                          if (!context.mounted) return;
+                          if (signedIn) {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (dialogContext) => AlertDialog(
+                                title: const Text('Sign out to edit the server?'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dialogContext, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(dialogContext, true),
+                                    child: const Text('Sign out and edit'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true || !context.mounted) return;
+                            await SessionGuard.clearForConfigurationRecovery();
+                            if (!context.mounted) return;
+                          }
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => const ServerConfigScreen(),
+                              builder: (_) => const ServerConfigScreen(
+                                nextScreen: SplashScreen(),
+                              ),
                             ),
                           );
                         },

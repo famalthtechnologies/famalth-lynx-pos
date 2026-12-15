@@ -18,6 +18,8 @@ module.exports = (sequelize, DataTypes) => {
         advance_amount: DataTypes.DECIMAL(12, 2),
         balance_due: DataTypes.DECIMAL(12, 2),
         order_type: DataTypes.STRING,
+        currency_code: DataTypes.STRING(3),
+        local_tax_snapshot: DataTypes.JSONB,
         billing_country: DataTypes.STRING,
         billing_tax_mode: DataTypes.STRING,
         bill_format: DataTypes.STRING,

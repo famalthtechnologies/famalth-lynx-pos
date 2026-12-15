@@ -1,3 +1,4 @@
+import { subscriptionTaxLabel } from './tenantBillingCurrency';
 import PDFDocument from 'pdfkit';
 import path from 'path';
 import fs from 'fs';
@@ -35,6 +36,7 @@ export interface InvoicePdfData {
     totalAmount: number;
     currency?: string;
     currencySymbol?: string;
+    exchange?: { rate: number; date: string };
     taxName?: string;
     country?: string;
   };
@@ -56,8 +58,9 @@ function resolveCurrencySymbol(currency: string, explicitSym?: string): string {
     case 'AED':
       return 'AED ';
     case 'INR':
-    default:
       return '₹';
+    default:
+      return c + ' ';
   }
 }
 
@@ -115,8 +118,9 @@ export function generateSubscriptionInvoicePdf(data: InvoicePdfData): Promise<Bu
 
       const currency = (data.pricing.currency || 'INR').toUpperCase();
       const sym = resolveCurrencySymbol(currency, data.pricing.currencySymbol);
-      const taxName = (data.pricing.taxName || (currency === 'INR' ? 'GST' : currency === 'USD' ? 'Sales Tax' : 'VAT')).trim();
-      const country = (data.pricing.country || data.tenant.country || (currency === 'USD' ? 'United States' : currency === 'INR' ? 'India' : 'International')).trim();
+      const country = (data.pricing.country || data.tenant.country || 'International').trim();
+      const taxName = (data.pricing.taxName || subscriptionTaxLabel(country)).trim();
+
 
       const leftX = 54;
       const contentW = 487; // 595.28 - 108 = 487.28 printable width
@@ -287,7 +291,7 @@ export function generateSubscriptionInvoicePdf(data: InvoicePdfData): Promise<Bu
       );
       sumY += 14;
 
-      const isIndiaGST = taxName.toUpperCase() === 'GST' && (country.toLowerCase().includes('india') || currency === 'INR');
+      const isIndiaGST = taxName.toUpperCase() === 'GST' && /^(india|in|ind)$/i.test(country);
       if (isIndiaGST) {
         const halfRate = (taxRate / 2).toFixed(1);
         const halfAmount = (taxAmount / 2).toFixed(2);
@@ -367,6 +371,7 @@ export function generateSubscriptionInvoicePdf(data: InvoicePdfData): Promise<Bu
       detY += renderDottedRow('Licensed seats', `${data.license.maxTerminals} Terminal(s)`, detY);
       detY += renderDottedRow('Licensed outlets', `${data.license.maxOutlets} Outlet(s)`, detY);
       detY += renderDottedRow('Account ID', data.tenant.clientCode, detY);
+
       detY += 18;
 
       // =========================================================================

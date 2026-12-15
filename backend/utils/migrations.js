@@ -5886,6 +5886,713 @@ COMMIT;
         );
       `);
         }
+    },
+    {
+        version: 146,
+        description: 'Create partner claims and consent audit tables',
+        up: async (db) => {
+            await db.transaction(async (transaction) => {
+                await db.query(`
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS kyc_status text NOT NULL DEFAULT 'PENDING';
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS fraud_strikes integer NOT NULL DEFAULT 0 CHECK (fraud_strikes >= 0);
+          CREATE TABLE IF NOT EXISTS master_partner_claims (
+           id uuid PRIMARY KEY,
+           tenant_id uuid NOT NULL REFERENCES master_tenants(id),
+           reseller_id uuid NOT NULL REFERENCES master_resellers(id),
+           requested_by uuid NOT NULL REFERENCES master_staff_users(id),
+           status text NOT NULL DEFAULT 'PENDING_CLIENT' CHECK (status IN ('PENDING_CLIENT','CLIENT_VERIFIED','CLIENT_REJECTED','APPROVED','ADMIN_REJECTED','EXPIRED')),
+           note text,
+           created_at timestamptz NOT NULL DEFAULT now(),
+           verified_at timestamptz,
+           verification_method text,
+           decided_at timestamptz,
+           decided_by uuid REFERENCES master_staff_users(id),
+           CHECK (status NOT IN ('CLIENT_VERIFIED','APPROVED') OR verified_at IS NOT NULL)
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS master_partner_claims_pending_tenant ON master_partner_claims(tenant_id) WHERE status IN ('PENDING_CLIENT','CLIENT_VERIFIED');
+          CREATE INDEX IF NOT EXISTS master_partner_claims_reseller ON master_partner_claims(reseller_id,created_at DESC);
+          CREATE TABLE IF NOT EXISTS master_partner_claim_challenges (
+           claim_id uuid PRIMARY KEY REFERENCES master_partner_claims(id),
+           secret_digest text NOT NULL,
+           expires_at timestamptz NOT NULL,
+           attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+           consumed_at timestamptz
+          );
+          CREATE TABLE IF NOT EXISTS master_partner_claim_events (
+           id bigserial PRIMARY KEY,
+           claim_id uuid NOT NULL REFERENCES master_partner_claims(id),
+           event_type text NOT NULL,
+           actor_type text NOT NULL,
+           actor_id text,
+           created_at timestamptz NOT NULL DEFAULT now()
+          );
+          ALTER TABLE master_partner_claim_events ADD COLUMN IF NOT EXISTS detail text;
+        `, { transaction });
+            });
+        }
+    },
+    {
+        version: 147,
+        description: 'Record license renewal history',
+        up: async (db) => {
+            await db.transaction(async (transaction) => {
+                await db.query(`
+          CREATE TABLE IF NOT EXISTS master_license_renewals (
+            id bigserial PRIMARY KEY,
+            tenant_id uuid NOT NULL REFERENCES master_tenants(id) ON DELETE CASCADE,
+            previous_expiry date NOT NULL,
+            renewed_until date NOT NULL,
+            days_added integer NOT NULL CHECK (days_added > 0),
+            renewed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+            invoice_id uuid REFERENCES master_invoices(id) ON DELETE SET NULL
+          );
+          CREATE INDEX IF NOT EXISTS master_license_renewals_tenant
+            ON master_license_renewals (tenant_id, renewed_at DESC, id DESC);
+          CREATE OR REPLACE FUNCTION record_master_license_renewal() RETURNS trigger AS $$
+          DECLARE
+            renewal_start date := GREATEST(OLD.valid_till, (statement_timestamp() AT TIME ZONE 'UTC')::date);
+          BEGIN
+            IF NEW.valid_till > renewal_start THEN
+              INSERT INTO master_license_renewals (tenant_id, previous_expiry, renewed_until, days_added, invoice_id)
+              VALUES (NEW.tenant_id, OLD.valid_till, NEW.valid_till, NEW.valid_till - renewal_start,
+                      NULLIF(current_setting('famalth.renewal_invoice_id', true), '')::uuid);
+            END IF;
+            RETURN NEW;
+          END;
+          $$ LANGUAGE plpgsql;
+          DROP TRIGGER IF EXISTS record_master_license_renewal ON master_licenses;
+          CREATE TRIGGER record_master_license_renewal
+            AFTER UPDATE OF valid_till ON master_licenses FOR EACH ROW
+            WHEN (NEW.valid_till > OLD.valid_till) EXECUTE FUNCTION record_master_license_renewal();
+        `, { transaction });
+            });
+        }
+    },
+    {
+        version: 148,
+        description: 'Save the registered country for each outlet',
+        up: async (db) => {
+            await db.query('ALTER TABLE outlets ADD COLUMN IF NOT EXISTS country VARCHAR(100)');
+        }
+    },
+    {
+        version: 149,
+        description: 'Track individual and organization partner onboarding',
+        up: async (db) => {
+            await db.transaction(async (transaction) => {
+                await db.query(`
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS account_type VARCHAR(20)
+            CHECK (account_type IN ('INDIVIDUAL', 'ORGANIZATION'));
+          ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS country VARCHAR(100);
+          CREATE TABLE IF NOT EXISTS master_partner_applications (
+            id UUID PRIMARY KEY,
+            email VARCHAR(150) UNIQUE NOT NULL,
+            account_type VARCHAR(20) NOT NULL CHECK (account_type IN ('INDIVIDUAL', 'ORGANIZATION')),
+            full_name VARCHAR(150) NOT NULL,
+            organization_name VARCHAR(255),
+            phone VARCHAR(30) NOT NULL,
+            country VARCHAR(100) NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'PENDING_EMAIL' CHECK (status IN (
+              'PENDING_EMAIL', 'PENDING_ACCESS_APPROVAL', 'KYC_REQUIRED', 'PENDING_KYC_APPROVAL',
+              'ACTIVE_RESELLER', 'REJECTED'
+            )),
+            otp_hash TEXT,
+            otp_expires_at TIMESTAMPTZ,
+            otp_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (otp_attempts BETWEEN 0 AND 5),
+            password_hash TEXT,
+            kyc_reference VARCHAR(100),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            verified_at TIMESTAMPTZ,
+            reviewed_by UUID REFERENCES master_staff_users(id) ON DELETE SET NULL,
+            reviewed_at TIMESTAMPTZ
+          );
+        `, { transaction });
+            });
+        }
+    },
+    {
+        version: 150,
+        description: 'Track client-initiated partner transfer tickets',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_transfers (
+          id UUID PRIMARY KEY,
+          tenant_id UUID NOT NULL REFERENCES master_tenants(id) ON DELETE CASCADE,
+          current_reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          requested_reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          requested_by TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'DECLINED')),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          reviewed_at TIMESTAMPTZ,
+          reviewed_by UUID REFERENCES master_staff_users(id),
+          CHECK (current_reseller_id <> requested_reseller_id)
+        );
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'master_partner_transfers_pending') THEN
+            CREATE UNIQUE INDEX master_partner_transfers_pending
+              ON master_partner_transfers (tenant_id) WHERE status = 'PENDING';
+          END IF;
+        END $$;
+      `);
+        }
+    },
+    {
+        version: 151,
+        description: 'Store claim email codes and review evidence',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE master_partner_claim_challenges ADD COLUMN IF NOT EXISTS recipient_email TEXT;
+        ALTER TABLE master_partner_claim_challenges
+          ADD COLUMN IF NOT EXISTS otp_hash TEXT,
+          ADD COLUMN IF NOT EXISTS otp_expires_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5);
+        CREATE TABLE IF NOT EXISTS master_partner_claim_proofs (
+          claim_id UUID PRIMARY KEY REFERENCES master_partner_claims(id) ON DELETE CASCADE,
+          proof_type TEXT NOT NULL CHECK (proof_type IN ('PAYMENT_PROOF', 'SIGNED_ONBOARDING_SLIP')),
+          media_type TEXT NOT NULL CHECK (media_type IN ('application/pdf', 'image/png', 'image/jpeg')),
+          content BYTEA NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 2097152),
+          uploaded_by UUID NOT NULL REFERENCES master_staff_users(id),
+          uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `);
+        }
+    },
+    {
+        version: 152,
+        description: 'Store reseller client activation invitations',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_client_invites (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          owner_email VARCHAR(150) NOT NULL,
+          token_digest TEXT UNIQUE NOT NULL,
+          created_by UUID NOT NULL REFERENCES master_staff_users(id),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          expires_at TIMESTAMPTZ NOT NULL,
+          consumed_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS master_partner_client_invites_reseller
+          ON master_partner_client_invites(reseller_id, created_at DESC);
+      `);
+        }
+    },
+    {
+        version: 153,
+        description: 'Default Famalth client billing to Beta',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS master_billing_mode (
+          singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+          released BOOLEAN NOT NULL DEFAULT FALSE,
+          updated_by UUID,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        INSERT INTO master_billing_mode (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
+      `);
+        }
+    },
+    {
+        version: 154,
+        description: 'Store organization partner Tax IDs',
+        up: async (db) => {
+            await db.query('ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100)');
+        }
+    },
+    {
+        version: 155,
+        description: 'Preserve partner rejection dates after reopening',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;
+        UPDATE master_partner_applications SET rejected_at = reviewed_at
+        WHERE status = 'REJECTED' AND rejected_at IS NULL;
+      `);
+        }
+    },
+    {
+        version: 156,
+        description: 'Repair placeholder tenant emails from primary outlet registration',
+        up: async (db) => {
+            await db.query(`
+        UPDATE master_tenants AS tenant
+        SET contact_email = trim(outlet.contact_email)
+        FROM outlets AS outlet
+        WHERE outlet.outlet_code = tenant.client_code
+          AND (trim(tenant.contact_email) = '' OR lower(trim(tenant.contact_email)) LIKE '%@%.local'
+               OR lower(trim(tenant.contact_email)) = 'admin@client.com')
+          AND trim(outlet.contact_email) LIKE '%@%.%'
+          AND lower(trim(outlet.contact_email)) NOT LIKE '%@%.local'
+          AND lower(trim(outlet.contact_email)) <> 'admin@client.com';
+      `);
+        }
+    },
+    {
+        version: 157,
+        description: 'Store partner payout accounts and invoice settlements',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_bank_accounts (
+          id UUID PRIMARY KEY, reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          bank_name TEXT NOT NULL, account_last_four TEXT NOT NULL, encrypted_details TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED','REPLACED')),
+          submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(), reviewed_at TIMESTAMPTZ,
+          reviewed_by UUID REFERENCES master_staff_users(id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS partner_bank_one_per_status
+          ON master_partner_bank_accounts(reseller_id, status) WHERE status IN ('APPROVED','PENDING');
+        CREATE TABLE IF NOT EXISTS master_partner_payouts (
+          id UUID PRIMARY KEY, invoice_id UUID NOT NULL UNIQUE REFERENCES master_invoices(id),
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id),
+          bank_account_id UUID NOT NULL REFERENCES master_partner_bank_accounts(id),
+          client_code TEXT NOT NULL, billing_month TEXT NOT NULL,
+          pre_tax_revenue NUMERIC(18,2) NOT NULL, commission_rate NUMERIC(5,2) NOT NULL,
+          amount NUMERIC(18,2) NOT NULL, currency CHAR(3) NOT NULL,
+          transfer_reference TEXT NOT NULL, paid_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          paid_by UUID NOT NULL REFERENCES master_staff_users(id)
+        );
+      `);
+        }
+    },
+    {
+        version: 158,
+        description: 'Repair skipped partner, registration and billing migrations',
+        up: async (db) => {
+            // Older runners could advance the schema version after a migration failed.
+            // These migrations can be reapplied safely and run in dependency order.
+            for (const migration of exports.migrations) {
+                if (migration.version >= 146 && migration.version <= 157) {
+                    try {
+                        await migration.up(db);
+                    }
+                    catch (err) {
+                        const msg = String(err?.message || '');
+                        if (err?.original?.code === '42501' || msg.includes('must be owner of table')) {
+                            console.warn(`⚠️ Migration 158 skipped re-applying ${migration.version} (${msg})`);
+                        }
+                        else {
+                            throw err;
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        version: 159,
+        description: 'Provision tax compliance and Notes schema through migrations',
+        up: async (db) => {
+            await db.query(`
+            CREATE TABLE IF NOT EXISTS tax_compliance_configs (
+                id SERIAL PRIMARY KEY,
+                outlet_id INTEGER NOT NULL,
+                gstin VARCHAR(20),
+                legal_name VARCHAR(150),
+                trade_name VARCHAR(150),
+                pan_number VARCHAR(15),
+                gst_username VARCHAR(100),
+                gsp_provider VARCHAR(50) DEFAULT 'SANDBOX',
+                gsp_client_id VARCHAR(150),
+                gsp_client_secret TEXT,
+                eri_provider VARCHAR(50) DEFAULT 'STANDARD',
+                eri_client_id VARCHAR(150),
+                eri_client_secret TEXT,
+                is_sandbox BOOLEAN DEFAULT TRUE,
+                auto_sync_enabled BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS tax_filing_logs (
+                id SERIAL PRIMARY KEY,
+                outlet_id INTEGER NOT NULL,
+                filing_type VARCHAR(30) NOT NULL,
+                return_period VARCHAR(20) NOT NULL,
+                financial_year VARCHAR(20),
+                filing_mode VARCHAR(30) DEFAULT 'DIRECT_GSP_API',
+                status VARCHAR(30) DEFAULT 'FILED',
+                ack_number VARCHAR(100),
+                filing_response JSONB,
+                taxable_turnover NUMERIC(14,2) DEFAULT 0.00,
+                total_tax_liability NUMERIC(14,2) DEFAULT 0.00,
+                created_by INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            ALTER TABLE user_notes
+              ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT now(),
+              ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now(),
+              ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMPTZ;
+            UPDATE user_notes SET
+              "createdAt" = COALESCE("createdAt", created_at, now()),
+              "updatedAt" = COALESCE("updatedAt", updated_at, now())
+            WHERE "createdAt" IS NULL OR "updatedAt" IS NULL;
+            ALTER TABLE user_notes
+              ALTER COLUMN "createdAt" SET DEFAULT now(),
+              ALTER COLUMN "updatedAt" SET DEFAULT now();
+      `);
+        }
+    },
+    {
+        version: 160,
+        description: 'Scope sale_sources and payment_methods per outlet_id',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sale_sources ADD COLUMN IF NOT EXISTS outlet_id INTEGER DEFAULT 1;
+        UPDATE sale_sources SET outlet_id = 1 WHERE outlet_id IS NULL;
+        ALTER TABLE sale_sources ALTER COLUMN outlet_id SET NOT NULL;
+        ALTER TABLE sale_sources DROP CONSTRAINT IF EXISTS sale_sources_name_key;
+        ALTER TABLE sale_sources DROP CONSTRAINT IF EXISTS sale_sources_name_unique;
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sale_sources_outlet_name_unique') THEN
+            ALTER TABLE sale_sources ADD CONSTRAINT sale_sources_outlet_name_unique UNIQUE (outlet_id, name);
+          END IF;
+        END $$;
+
+        ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS outlet_id INTEGER DEFAULT 1;
+        UPDATE payment_methods SET outlet_id = 1 WHERE outlet_id IS NULL;
+        ALTER TABLE payment_methods ALTER COLUMN outlet_id SET NOT NULL;
+        ALTER TABLE payment_methods DROP CONSTRAINT IF EXISTS payment_methods_name_key;
+        ALTER TABLE payment_methods DROP CONSTRAINT IF EXISTS payment_methods_name_unique;
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_methods_outlet_name_unique') THEN
+            ALTER TABLE payment_methods ADD CONSTRAINT payment_methods_outlet_name_unique UNIQUE (outlet_id, name);
+          END IF;
+        END $$;
+      `);
+        }
+    },
+    {
+        version: 161,
+        description: 'Add share_contact_info to system_settings and clean orphaned stock transfer rows',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS share_contact_info BOOLEAN DEFAULT TRUE;
+        DELETE FROM stock_transfer_items WHERE transfer_id NOT IN (SELECT id FROM stock_transfer_headers);
+        DELETE FROM stock_transfer_headers h WHERE NOT EXISTS (SELECT 1 FROM stock_transfer_items i WHERE i.transfer_id = h.id);
+      `);
+        }
+    },
+    {
+        version: 162,
+        description: 'Add tax_id to master_resellers and create master_partner_profile_requests table',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS tax_id VARCHAR(100);
+        CREATE TABLE IF NOT EXISTS master_partner_profile_requests (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          company_name VARCHAR(255),
+          contact_name VARCHAR(150),
+          phone VARCHAR(50),
+          country VARCHAR(100),
+          tax_id VARCHAR(100),
+          account_type VARCHAR(30),
+          status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          notes TEXT,
+          reviewed_by UUID,
+          reviewed_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `);
+        }
+    },
+    {
+        version: 163,
+        description: 'Add address to master_resellers and master_partner_profile_requests and create master_partner_profile_documents table',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE master_resellers ADD COLUMN IF NOT EXISTS address TEXT;
+        ALTER TABLE master_partner_profile_requests ADD COLUMN IF NOT EXISTS address TEXT;
+        CREATE TABLE IF NOT EXISTS master_partner_profile_documents (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          profile_request_id UUID REFERENCES master_partner_profile_requests(id) ON DELETE SET NULL,
+          document_type VARCHAR(60) NOT NULL DEFAULT 'TAX_ID_PROOF',
+          file_name VARCHAR(255) NOT NULL,
+          mime_type VARCHAR(100) NOT NULL,
+          file_size INT NOT NULL,
+          content_bytes BYTEA NOT NULL,
+          verification_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          verified_at TIMESTAMPTZ,
+          expires_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_partner_profile_docs_reseller ON master_partner_profile_documents(reseller_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_partner_profile_docs_expires ON master_partner_profile_documents(expires_at) WHERE expires_at IS NOT NULL;
+      `);
+        }
+    },
+    {
+        version: 164,
+        description: 'Create master_partner_commission_requests table for higher revenue share requests',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS master_partner_commission_requests (
+          id UUID PRIMARY KEY,
+          reseller_id UUID NOT NULL REFERENCES master_resellers(id) ON DELETE CASCADE,
+          current_rate NUMERIC(5,2) NOT NULL,
+          requested_rate NUMERIC(5,2) NOT NULL,
+          approved_rate NUMERIC(5,2),
+          reason TEXT,
+          admin_note TEXT,
+          status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+          reviewed_by UUID,
+          reviewed_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_partner_commission_req_reseller ON master_partner_commission_requests(reseller_id, created_at DESC);
+      `);
+        }
+    },
+    {
+        version: 165,
+        description: 'Add address column to master_partner_applications',
+        up: async (db) => {
+            try {
+                await db.query(`
+          ALTER TABLE master_partner_applications ADD COLUMN IF NOT EXISTS address TEXT;
+        `);
+            }
+            catch (err) {
+                const msg = String(err?.message || '');
+                if (err?.original?.code === '42501' || msg.includes('must be owner of table')) {
+                    console.warn(`⚠️ Migration 165 skipped altering master_partner_applications (${msg})`);
+                }
+                else {
+                    throw err;
+                }
+            }
+        }
+    },
+    {
+        version: 166,
+        description: 'Ensure outlets.is_distributor and system_settings.share_contact_info columns exist',
+        up: async (db) => {
+            try {
+                await db.query(`
+          ALTER TABLE outlets ADD COLUMN IF NOT EXISTS is_distributor BOOLEAN DEFAULT FALSE;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS share_contact_info BOOLEAN DEFAULT TRUE;
+        `);
+            }
+            catch (err) {
+                const msg = String(err?.message || '');
+                if (err?.original?.code === '42501' || msg.includes('must be owner of table')) {
+                    console.warn(`⚠️ Migration 166 skipped altering outlets/system_settings (${msg})`);
+                }
+                else {
+                    throw err;
+                }
+            }
+        }
+    },
+    {
+        version: 167,
+        description: 'Snapshot the transaction currency on new sales',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS currency_code VARCHAR(3);
+
+        CREATE OR REPLACE FUNCTION snapshot_sale_currency() RETURNS trigger AS $$
+        DECLARE
+          registered_country TEXT;
+          registered_country_name TEXT;
+          billing_country_setting TEXT;
+          configured_currency TEXT;
+        BEGIN
+          IF NEW.currency_code IS NOT NULL THEN RETURN NEW; END IF;
+
+          SELECT UPPER(TRIM(o.country)), TRIM(o.country), UPPER(TRIM(s.billing_country)),
+                 UPPER(TRIM(s.base_currency_code))
+          INTO registered_country, registered_country_name, billing_country_setting, configured_currency
+          FROM outlets o
+          LEFT JOIN system_settings s ON s.outlet_id = o.id
+          WHERE o.id = NEW.outlet_id;
+
+          IF COALESCE(registered_country, '') NOT IN ('IN','IND','INDIA') THEN
+            IF NULLIF(TRIM(NEW.billing_country), '') IS NULL OR
+               UPPER(TRIM(NEW.billing_country)) IN ('IN','IND','INDIA') THEN
+              NEW.billing_country := COALESCE(NULLIF(registered_country_name, ''), '');
+            END IF;
+            IF UPPER(COALESCE(NEW.billing_tax_mode, '')) ~ '(CGST|SGST|IGST|INTER.?STATE)' THEN
+              NEW.billing_tax_mode := 'EXCLUSIVE';
+            END IF;
+          END IF;
+
+          IF configured_currency ~ '^[A-Z]{3}$' AND configured_currency <> 'XXX'
+              AND (registered_country IS NULL OR registered_country = '' OR
+                   registered_country IN ('IN','IND','INDIA') OR
+                   billing_country_setting NOT IN ('','IN','IND','INDIA'))
+          THEN
+            NEW.currency_code := configured_currency;
+          ELSE
+            NEW.currency_code := CASE
+              WHEN registered_country IN ('US','USA','UNITED STATES','UNITED STATES OF AMERICA') THEN 'USD'
+              WHEN registered_country IN ('CN','CHINA','PRC') THEN 'CNY'
+              WHEN registered_country IN ('DE','GERMANY','FR','FRANCE','IT','ITALY') THEN 'EUR'
+              WHEN registered_country IN ('JP','JAPAN') THEN 'JPY'
+              WHEN registered_country IN ('GB','UK','UNITED KINGDOM') THEN 'GBP'
+              WHEN registered_country IN ('IN','IND','INDIA') THEN 'INR'
+              WHEN registered_country IN ('RU','RUSSIA','RUSSIAN FEDERATION') THEN 'RUB'
+              WHEN registered_country IN ('CA','CANADA') THEN 'CAD'
+              WHEN registered_country IN ('KE','KENYA') THEN 'KES'
+              WHEN registered_country IN ('AE','UAE','UNITED ARAB EMIRATES') THEN 'AED'
+              WHEN registered_country IN ('AU','AUSTRALIA') THEN 'AUD'
+              ELSE NULL
+            END;
+          END IF;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+
+        DROP TRIGGER IF EXISTS snapshot_sale_currency ON sales_headers;
+        CREATE TRIGGER snapshot_sale_currency BEFORE INSERT ON sales_headers
+          FOR EACH ROW EXECUTE FUNCTION snapshot_sale_currency();
+      `);
+        }
+    },
+    {
+        version: 168,
+        description: 'Correct GST filing history recorded by the legacy simulator',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE tax_filing_logs ALTER COLUMN status SET DEFAULT 'PENDING';
+
+        UPDATE tax_filing_logs
+        SET status = 'SIMULATED'
+        WHERE filing_type = 'GSTR1'
+          AND filing_mode = 'DIRECT_GSP_API'
+          AND status = 'FILED'
+          AND ack_number ~ '^GSTN-ACK-[0-9A-Z]+-[0-9]{4}$';
+      `);
+        }
+    },
+    {
+        version: 169,
+        description: 'Store outlet tax rules and transaction tax snapshots',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE outlets ADD COLUMN IF NOT EXISTS local_tax_settings JSONB;
+        ALTER TABLE sales_headers ADD COLUMN IF NOT EXISTS local_tax_snapshot JSONB;
+        ALTER TABLE sales_credit_notes ADD COLUMN IF NOT EXISTS local_tax_snapshot JSONB;
+
+        CREATE OR REPLACE FUNCTION require_local_sale_tax_snapshot() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.status NOT IN ('COMPLETED', 'RETURNED')
+             OR NEW.local_tax_snapshot IS NOT NULL THEN RETURN NEW; END IF;
+          IF TG_OP = 'UPDATE' AND OLD.status IN ('COMPLETED', 'RETURNED') THEN RETURN NEW; END IF;
+          IF EXISTS (SELECT 1 FROM outlets WHERE id = NEW.outlet_id
+                     AND local_tax_settings->'enabled' = 'true'::jsonb) THEN
+            RAISE EXCEPTION 'Finalize this sale through a checkout that validates the outlet tax rules.';
+          END IF;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS require_local_sale_tax_snapshot ON sales_headers;
+        CREATE TRIGGER require_local_sale_tax_snapshot BEFORE INSERT OR UPDATE OF status ON sales_headers
+          FOR EACH ROW EXECUTE FUNCTION require_local_sale_tax_snapshot();
+
+        CREATE OR REPLACE FUNCTION copy_return_tax_snapshot() RETURNS trigger AS $$
+        BEGIN
+          SELECT local_tax_snapshot INTO NEW.local_tax_snapshot
+          FROM sales_headers WHERE id = NEW.sale_id AND outlet_id = NEW.outlet_id;
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS copy_return_tax_snapshot ON sales_credit_notes;
+        CREATE TRIGGER copy_return_tax_snapshot BEFORE INSERT ON sales_credit_notes
+          FOR EACH ROW EXECUTE FUNCTION copy_return_tax_snapshot();
+      `);
+        }
+    },
+    {
+        version: 170,
+        description: 'Remove legacy global uniqueness from outlet sale sources and payment methods',
+        up: async (db) => {
+            await db.query(`
+        DO $$
+        DECLARE legacy RECORD;
+        BEGIN
+          FOR legacy IN
+            SELECT ns.nspname AS schema_name, tbl.relname AS table_name, idx.relname AS index_name, con.conname
+            FROM pg_index i
+            JOIN pg_class tbl ON tbl.oid = i.indrelid
+            JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+            JOIN pg_class idx ON idx.oid = i.indexrelid
+            JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
+            LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid
+              AND con.conrelid = tbl.oid AND con.contype = 'u'
+            WHERE ns.nspname = current_schema()
+              AND tbl.relname IN ('sale_sources', 'payment_methods')
+              AND i.indisunique AND NOT i.indisprimary AND i.indnkeyatts = 1
+              AND a.attname = 'name' AND i.indpred IS NULL
+          LOOP
+            IF legacy.conname IS NOT NULL THEN
+              EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I',
+                legacy.schema_name, legacy.table_name, legacy.conname);
+            ELSE
+              EXECUTE format('DROP INDEX %I.%I', legacy.schema_name, legacy.index_name);
+            END IF;
+          END LOOP;
+        END $$;
+      `);
+        }
+    },
+    {
+        version: 171,
+        description: 'Persist one-time email challenges for linked outlet sign-in',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS outlet_switch_otps (
+          source_outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          source_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          session_hash VARCHAR(64) NOT NULL,
+          email VARCHAR(254) NOT NULL,
+          nonce UUID NOT NULL UNIQUE,
+          code_hash VARCHAR(60) NOT NULL,
+          requested_at TIMESTAMPTZ NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          attempts_left SMALLINT NOT NULL CHECK (attempts_left BETWEEN 0 AND 5),
+          delivered_at TIMESTAMPTZ,
+          used_at TIMESTAMPTZ,
+          PRIMARY KEY (source_outlet_id, source_user_id, target_outlet_id)
+        );
+      `);
+        }
+    },
+    {
+        version: 172,
+        description: 'Repair timestamps for existing outlet sale sources and payment methods',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sale_sources
+          ADD COLUMN IF NOT EXISTS created_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP,
+          ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP,
+          ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+        ALTER TABLE payment_methods
+          ADD COLUMN IF NOT EXISTS created_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP,
+          ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP,
+          ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+
+        UPDATE sale_sources SET created_at = COALESCE(created_at, updated_at, CURRENT_TIMESTAMP),
+          updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+        WHERE created_at IS NULL OR updated_at IS NULL;
+        UPDATE payment_methods SET created_at = COALESCE(created_at, updated_at, CURRENT_TIMESTAMP),
+          updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+        WHERE created_at IS NULL OR updated_at IS NULL;
+
+        ALTER TABLE sale_sources ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
+        ALTER TABLE payment_methods ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

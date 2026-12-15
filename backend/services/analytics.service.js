@@ -14,8 +14,16 @@ exports.getMarketBasket = getMarketBasket;
 exports.getTopCustomerItems = getTopCustomerItems;
 const sequelize_1 = require("sequelize");
 const SEGMENT_ORDER = ['Champions', 'At-Risk', 'Churned', 'New'];
-const analyticsCache = new Map();
-const inFlight = new Map();
+const analyticsCaches = new WeakMap();
+const inFlightByDb = new WeakMap();
+function cacheFor(caches, db) {
+    let cache = caches.get(db);
+    if (!cache) {
+        cache = new Map();
+        caches.set(db, cache);
+    }
+    return cache;
+}
 function toNumber(value) {
     if (value === null || value === undefined)
         return 0;
@@ -39,8 +47,8 @@ function buildLastNDays(n) {
     return days;
 }
 function outletCond(field, outletId) {
-    if (outletId === 'ALL' || !outletId)
-        return '1=1';
+    if (!Number.isSafeInteger(Number(outletId)) || Number(outletId) <= 0)
+        throw new Error('An outlet is required.');
     return `${field} = :outletId`;
 }
 async function buildRfmSegments(db, outletId) {
@@ -203,7 +211,7 @@ async function computeAnalyticsBundle(db, outletId) {
 }
 async function refreshOutletAnalytics(db, outletId) {
     const data = await computeAnalyticsBundle(db, outletId);
-    analyticsCache.set(String(outletId), {
+    cacheFor(analyticsCaches, db).set(String(outletId), {
         generatedAt: new Date().toISOString(),
         data
     });
@@ -211,6 +219,8 @@ async function refreshOutletAnalytics(db, outletId) {
 }
 async function getOrBuildOutletAnalytics(db, outletId) {
     const key = String(outletId);
+    const analyticsCache = cacheFor(analyticsCaches, db);
+    const inFlight = cacheFor(inFlightByDb, db);
     const cached = analyticsCache.get(key);
     if (cached?.data) {
         return cached.data;

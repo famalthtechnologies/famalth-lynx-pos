@@ -9,7 +9,7 @@ exports.updateSyncSuccess = updateSyncSuccess;
 exports.toggleCloudBackup = toggleCloudBackup;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const rootDir = process.pkg ? path_1.default.dirname(process.execPath) : process.cwd();
+const rootDir = require('./runtimeDataRoot')();
 const STATUS_FILE = path_1.default.join(rootDir, 'backup_status.json');
 function isCloudEnvironment() {
     return (process.env.RENDER === 'true' ||

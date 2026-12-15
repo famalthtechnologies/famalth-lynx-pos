@@ -95,14 +95,6 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
 
   Future<void> _exportGstr1Json() async {
     try {
-      String gstin = '27AABCR1234A1Z5';
-      final cfg = _data?['config'];
-      if (cfg is Map && cfg['gstin'] != null && cfg['gstin'].toString().isNotEmpty) {
-        gstin = cfg['gstin'].toString();
-      } else if (cfg is List && cfg.isNotEmpty && cfg[0] is Map && cfg[0]['gstin'] != null) {
-        gstin = cfg[0]['gstin'].toString();
-      }
-
       String period = '${_selectedMonth.toString().padLeft(2, '0')}$_selectedYear';
       final p = _data?['period'];
       if (p is Map && p['fp'] != null) {
@@ -115,9 +107,16 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           'outlet_id': widget.outletId,
           'from_date': p is Map ? p['from_date'] : null,
           'to_date': p is Map ? p['to_date'] : null,
-          'gstin': gstin,
         },
       );
+
+      if (res == null || res['success'] == false) {
+        throw StateError(res?['error']?.toString() ?? 'Unable to export the GSTR-1 draft.');
+      }
+      final gstin = res['gstin']?.toString();
+      if (gstin == null || gstin.isEmpty) {
+        throw StateError('The GSTR-1 draft is missing the outlet GSTIN.');
+      }
 
       final jsonContent = const JsonEncoder.withIndent('  ').convert(res);
       Directory? dir;
@@ -157,166 +156,26 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
     }
   }
 
-  void _showFileViaGspDialog() {
-    final cfg = _data?['config'];
-    String gstin = '27AABCR1234A1Z5';
-    String provider = 'SANDBOX';
-    if (cfg is Map) {
-      gstin = (cfg['gstin'] ?? gstin).toString();
-      provider = (cfg['gsp_provider'] ?? provider).toString();
-    } else if (cfg is List && cfg.isNotEmpty && cfg[0] is Map) {
-      gstin = (cfg[0]['gstin'] ?? gstin).toString();
-      provider = (cfg[0]['gsp_provider'] ?? provider).toString();
-    }
-    final otpCtrl = TextEditingController(text: '123456');
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: const Color(0xFF0B5CAD).withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.cloud_upload, color: Color(0xFF0B5CAD)),
-            ),
-            const SizedBox(width: 12),
-            const Text('1-Click Direct GSTN Filing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Filing return for GSTIN: $gstin', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(height: 6),
-            Text('Connected GSP Gateway: $provider', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(8)),
-              child: const Text(
-                'A secure OTP has been generated for your registered GST mobile/email or session token.',
-                style: TextStyle(fontSize: 12, color: Color(0xFF1E3A8A)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: otpCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'GSTN Portal 6-Digit OTP / EVC Token',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.lock_clock),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B5CAD), foregroundColor: Colors.white),
-            icon: const Icon(Icons.send, size: 16),
-            label: const Text('Submit & Transmit to GSTN'),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              _executeGspFiling(otpCtrl.text.trim());
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _executeGspFiling(String otp) async {
-    setState(() => _isLoading = true);
-    try {
-      final period = _data?['period']?['fp'] ?? '${_selectedMonth.toString().padLeft(2, '0')}$_selectedYear';
-      final gstin = _data?['config']?['gstin'] ?? '27AABCR1234A1Z5';
-
-      final res = await ApiClient.post(ApiEndpoints.taxGspFileGstr1, {
-        'outlet_id': widget.outletId,
-        'return_period': period,
-        'gstin': gstin,
-        'provider': _data?['config']?['gsp_provider'] ?? 'SANDBOX',
-        'otp': otp,
-      });
-
-      if (res != null && res['success'] == true) {
-        await _loadFilingHistory();
-        if (mounted) {
-          showDialog(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
-                children: [
-                  Icon(Icons.verified, color: Colors.green, size: 28),
-                  SizedBox(width: 10),
-                  Text('GST Return Filed Successfully!'),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Application Reference Number (ARN):\n${res['ack_number']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0B5CAD))),
-                  const SizedBox(height: 12),
-                  Text('Return Period: $period'),
-                  Text('GSTIN: $gstin'),
-                  Text('Status: ${res['status']}'),
-                  const SizedBox(height: 10),
-                  const Text('GSTN acknowledgement receipt logged into system audit trail.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey)),
-                ],
-              ),
-              actions: [
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('OK'),
-                ),
-              ],
-            ),
-          );
-        }
-      } else {
-        throw Exception(res?['error'] ?? 'Submission failed');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: Colors.red, content: Text('Filing failed: $e')),
-        );
-      }
-    } finally {
-      _loadGstSummary();
-    }
-  }
-
-  void _showGatewayConfigDialog() {
+  void _showRegistrationDetailsDialog() {
     final cfg = _data?['config'];
     final currentConfig = (cfg is Map)
         ? cfg
         : (cfg is List && cfg.isNotEmpty && cfg[0] is Map)
             ? cfg[0]
             : <String, dynamic>{};
-    final gstinCtrl = TextEditingController(text: (currentConfig['gstin'] ?? '27AABCR1234A1Z5').toString());
-    final legalNameCtrl = TextEditingController(text: (currentConfig['legal_name'] ?? 'RetailSale Supermarket Enterprises').toString());
-    final panCtrl = TextEditingController(text: (currentConfig['pan_number'] ?? 'AABCR1234A').toString());
-    String selectedGsp = (currentConfig['gsp_provider'] ?? 'SANDBOX').toString();
+    final gstinCtrl = TextEditingController(text: (currentConfig['gstin'] ?? '').toString());
+    final legalNameCtrl = TextEditingController(text: (currentConfig['legal_name'] ?? '').toString());
+    final panCtrl = TextEditingController(text: (currentConfig['pan_number'] ?? '').toString());
 
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
+      builder: (ctx) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: const Row(
             children: [
               Icon(Icons.settings_suggest, color: Color(0xFF0B5CAD)),
               SizedBox(width: 10),
-              Text('GSP & E-Filing API Settings', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              Text('GST Registration Details', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ],
           ),
           content: SingleChildScrollView(
@@ -337,20 +196,6 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
                   controller: panCtrl,
                   decoration: const InputDecoration(labelText: 'Company PAN', border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: selectedGsp,
-                  decoration: const InputDecoration(labelText: 'Authorized GSP / ASP Provider', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'SANDBOX', child: Text('Sandbox.co.in API (High-Speed)')),
-                    DropdownMenuItem(value: 'MASTERS_INDIA', child: Text('Masters India GSP')),
-                    DropdownMenuItem(value: 'CLEARTAX', child: Text('Clear (ClearTax Enterprise API)')),
-                    DropdownMenuItem(value: 'IRIS_GST', child: Text('IRIS GST Suvidha Provider')),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) setDlgState(() => selectedGsp = val);
-                  },
-                ),
               ],
             ),
           ),
@@ -364,14 +209,12 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
                   'gstin': gstinCtrl.text.trim(),
                   'legal_name': legalNameCtrl.text.trim(),
                   'pan_number': panCtrl.text.trim(),
-                  'gsp_provider': selectedGsp,
                 });
                 _loadGstSummary();
               },
-              child: const Text('Save Gateway Credentials'),
+              child: const Text('Save GST Details'),
             ),
           ],
-        ),
       ),
     );
   }
@@ -417,9 +260,9 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
         ),
         actions: [
           IconButton(
-            tooltip: 'GSP Gateway Settings',
+            tooltip: 'GST Registration Details',
             icon: const Icon(Icons.settings, color: primaryColor),
-            onPressed: _showGatewayConfigDialog,
+            onPressed: _showRegistrationDetailsDialog,
           ),
           IconButton(
             tooltip: 'Refresh',
@@ -496,7 +339,6 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
                             ),
                           ),
                           const Spacer(),
-                          // Action 1: Export Gov JSON
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: tealColor,
@@ -504,20 +346,8 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
                             icon: const Icon(Icons.file_download, size: 16),
-                            label: const Text('Export Gov JSON'),
+                            label: const Text('Export GSTR-1 Draft'),
                             onPressed: _exportGstr1Json,
-                          ),
-                          const SizedBox(width: 10),
-                          // Action 2: 1-Click File via GSP
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryColor,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            ),
-                            icon: const Icon(Icons.cloud_upload, size: 16),
-                            label: const Text('1-Click File via GSP'),
-                            onPressed: _showFileViaGspDialog,
                           ),
                         ],
                       ),
@@ -826,7 +656,7 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
           _buildSectionHeader('Statutory Return Filing History & Audit Logs'),
           const SizedBox(height: 10),
           _filingLogs.isEmpty
-              ? _buildEmptyPlaceholder('No return filing history yet. Click "1-Click File via GSP" to submit your return.')
+              ? _buildEmptyPlaceholder('No return filing history yet.')
               : _buildTable(
                   headers: ['Date & Time', 'Return Type', 'Period', 'Filing Mode', 'Status', 'Acknowledgement / ARN'],
                   rows: _filingLogs.map((log) => [
@@ -834,8 +664,8 @@ class _GstComplianceScreenState extends State<GstComplianceScreen> with SingleTi
                     log['filing_type']?.toString() ?? '',
                     log['return_period']?.toString() ?? '',
                     log['filing_mode']?.toString() ?? '',
-                    log['status']?.toString() ?? '',
-                    log['ack_number']?.toString() ?? '-',
+                    log['status'] == 'SIMULATED' ? 'Simulation only' : log['status']?.toString() ?? '',
+                    log['status'] == 'SIMULATED' ? '-' : log['ack_number']?.toString() ?? '-',
                   ]).toList(),
                 ),
         ],

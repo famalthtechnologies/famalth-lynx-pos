@@ -1935,7 +1935,7 @@ class _RetailerConsoleScreenState extends State<RetailerConsoleScreen>
     );
 
     final settings = context.read<SystemSettingsController>().settings;
-    final country = record['billing_country']?.toString() ?? settings?.billingCountry ?? 'India';
+    final country = record['billing_country']?.toString() ?? settings?.billingCountry ?? CurrencyService.billingCountry;
     final taxMode = record['billing_tax_mode']?.toString() ?? settings?.billingTaxMode ?? (CountryTaxHelper.isIndiaCountry(country) ? 'CGST_SGST' : 'VAT');
     final bool isIndia = CountryTaxHelper.isIndiaCountry(country);
     final double cgstAmt = isIndia && taxMode == 'CGST_SGST' ? taxAmt / 2 : 0.0;
@@ -1950,6 +1950,7 @@ class _RetailerConsoleScreenState extends State<RetailerConsoleScreen>
       status: record['status']?.toString() ?? 'COMPLETED',
       orderType: 'B2C',
       billingCountry: country,
+      currencyCode: record['currency_code']?.toString(),
       billingTaxMode: taxMode,
       billFormat: _billFormat,
       customerName: record['customer_name']?.toString(),

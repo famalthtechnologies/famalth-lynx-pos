@@ -3,14 +3,18 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
 const express_1 = __importDefault(require("express"));
+const clientPartner_routes_1 = __importDefault(require("./clientPartner.routes"));
 const router = express_1.default.Router();
+router.use('/client-partner', clientPartner_routes_1.default);
 const ctrl = require('../controllers/public/propertyInfo.controller');
 const { verifyOutletForRecovery, executeFullSystemRecovery, requestRecoveryOtp, verifyRecoveryOtp, verifyAndRecoverConfig, triggerAutoReinstall } = require('../controllers/public/recoveryController');
 const outletCtrl = require('../controllers/public/outlet.controller');
 const { checkSystemUpdate } = require('../controllers/public/updateController');
 const { requestPasswordResetOtp, resetPasswordWithOtp, recoverUsername } = require('../modules/passwordRecoveryController');
 const { requestSetupOtp, verifySetupOtp } = require('../modules/verificationController');
+const { requestBackupKeyOtp, verifyBackupKeyOtp } = require('../controllers/public/backupKeyRecovery');
 router.post('/outlet/check', outletCtrl.checkOutlet);
 router.post('/outlet/heartbeat', outletCtrl.heartbeat);
 router.post('/outlet', outletCtrl.createOutlet);
@@ -52,12 +56,18 @@ router.post('/recovery/verify-pin', verifyOutletForRecovery);
 router.post('/recovery/execute', executeFullSystemRecovery);
 router.post('/recovery/request-otp', requestRecoveryOtp);
 router.post('/recovery/verify-otp', verifyRecoveryOtp);
+router.post('/backup-key/request-otp', requestBackupKeyOtp);
+router.post('/backup-key/verify-otp', verifyBackupKeyOtp);
 router.post('/system/check-update', checkSystemUpdate);
 router.post('/emergency-reset/recover-username', recoverUsername);
 router.post('/emergency-reset/request-otp', requestPasswordResetOtp);
 router.post('/emergency-reset/verify-and-reset', resetPasswordWithOtp);
-router.post('/setup/request-otp', requestSetupOtp);
-router.post('/setup/verify-otp', verifySetupOtp);
+const setupVerificationLimit = (0, express_rate_limit_1.default)({
+    windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false,
+    message: { success: false, message: 'Too many setup verification requests. Try again later.' },
+});
+router.post('/setup/request-otp', setupVerificationLimit, requestSetupOtp);
+router.post('/setup/verify-otp', setupVerificationLimit, verifySetupOtp);
 router.post('/verify-and-download', verifyAndRecoverConfig);
 router.post('/trigger-reinstall', triggerAutoReinstall);
 // Expose public sales invoice PDF downloads for Meta's servers

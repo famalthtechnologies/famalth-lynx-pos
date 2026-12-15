@@ -343,6 +343,29 @@ const SHARED_MASTER_TABLES = new Set([
     'hr_offices',
     'hr_departments'
 ]);
+function secureOutletWhere(options, outletId, model = options.model) {
+    if (model?.rawAttributes?.outlet_id) {
+        const restriction = { outlet_id: outletId };
+        options.where = options.where ? { [sequelize_1.Op.and]: [options.where, restriction] } : restriction;
+    }
+    for (const include of Array.isArray(options.include) ? options.include : [options.include]) {
+        if (include && typeof include === 'object')
+            secureOutletWhere(include, outletId);
+    }
+}
+function assertOutletWrite(instance, outletId, creating = false) {
+    if (!instance.constructor.rawAttributes?.outlet_id)
+        return;
+    const value = instance.getDataValue('outlet_id');
+    if (creating && value == null) {
+        instance.setDataValue('outlet_id', outletId);
+        return;
+    }
+    if (Number(value) !== outletId ||
+        (!creating && instance.changed('outlet_id') && Number(instance.previous('outlet_id')) !== outletId)) {
+        throw new Error('Cross-outlet write denied.');
+    }
+}
 function applyOutletFilter(options, outletId, isInclude = false) {
     if (!options)
         return;
@@ -400,6 +423,11 @@ function applyOutletFilter(options, outletId, isInclude = false) {
     }
 }
 propertyDb_1.default.addHook('beforeFind', (options) => {
+    const activeOutlet = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (activeOutlet) {
+        secureOutletWhere(options, activeOutlet);
+        return;
+    }
     if (options.bypassOutletFilter)
         return;
     const store = contextStorage.getStore();
@@ -409,6 +437,11 @@ propertyDb_1.default.addHook('beforeFind', (options) => {
     }
 });
 propertyDb_1.default.addHook('beforeCreate', (instance, options) => {
+    const activeOutlet = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (activeOutlet) {
+        assertOutletWrite(instance, activeOutlet, true);
+        return;
+    }
     if (options.bypassOutletFilter)
         return;
     const store = contextStorage.getStore();
@@ -420,6 +453,11 @@ propertyDb_1.default.addHook('beforeCreate', (instance, options) => {
     }
 });
 propertyDb_1.default.addHook('beforeBulkCreate', (instances, options) => {
+    const activeOutlet = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (activeOutlet) {
+        instances.forEach(instance => assertOutletWrite(instance, activeOutlet, true));
+        return;
+    }
     if (options.bypassOutletFilter)
         return;
     const store = contextStorage.getStore();
@@ -435,6 +473,14 @@ propertyDb_1.default.addHook('beforeBulkCreate', (instances, options) => {
     }
 });
 propertyDb_1.default.addHook('beforeBulkUpdate', (options) => {
+    const activeOutlet = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (activeOutlet) {
+        secureOutletWhere(options, activeOutlet);
+        if (options.attributes && Object.hasOwnProperty.call(options.attributes, 'outlet_id') &&
+            Number(options.attributes.outlet_id) !== activeOutlet)
+            throw new Error('Cross-outlet write denied.');
+        return;
+    }
     if (options.bypassOutletFilter)
         return;
     const store = contextStorage.getStore();
@@ -452,6 +498,11 @@ propertyDb_1.default.addHook('beforeBulkUpdate', (options) => {
     }
 });
 propertyDb_1.default.addHook('beforeBulkDestroy', (options) => {
+    const activeOutlet = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (activeOutlet) {
+        secureOutletWhere(options, activeOutlet);
+        return;
+    }
     if (options.bypassOutletFilter)
         return;
     const store = contextStorage.getStore();
@@ -468,5 +519,31 @@ propertyDb_1.default.addHook('beforeBulkDestroy', (options) => {
         }
     }
 });
+propertyDb_1.default.addHook('beforeFindAfterOptions', function (options) {
+    const outletId = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (outletId)
+        secureOutletWhere(options, outletId, options.model || this);
+});
+propertyDb_1.default.addHook('beforeUpsert', function (values) {
+    const outletId = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (outletId && this.rawAttributes?.outlet_id) {
+        // Upsert conflict targets may be global IDs. Use scoped find/update instead.
+        throw new Error('Outlet-scoped upserts require a scoped create or update.');
+    }
+});
+propertyDb_1.default.addHook('beforeCount', function (options) {
+    const outletId = contextStorage.getStore()?.get('authenticated_outlet_id');
+    if (outletId)
+        secureOutletWhere(options, outletId, options.model || this);
+});
+for (const hook of ['beforeUpdate', 'beforeDestroy', 'beforeRestore']) {
+    propertyDb_1.default.addHook(hook, (instance, options) => {
+        const outletId = contextStorage.getStore()?.get('authenticated_outlet_id');
+        if (outletId) {
+            assertOutletWrite(instance, outletId);
+            secureOutletWhere(options, outletId, instance.constructor);
+        }
+    });
+}
 module.exports = propertyDb_1.default;
 exports.default = propertyDb_1.default;

@@ -1,4 +1,9 @@
+import { billingReleased } from '../services/billingMode';
+import propertyDb from '../db/propertyDb';
+import { QueryTypes } from 'sequelize';
 import express from 'express';
+import partnerClaims from './partnerClaims.routes';
+import partnerOnboarding from './partnerOnboarding.routes';
 import ControlPlaneController from '../controllers/control_plane/controlPlane.controller';
 import SupportConsoleController from '../controllers/control_plane/supportConsole.controller';
 import StaffManagementController from '../controllers/control_plane/staffManagement.controller';
@@ -6,6 +11,8 @@ import MaintenanceController from '../controllers/system/maintenance.controller'
 import { requireControlPlaneAuth, requireStaffRole } from '../middlewares/controlPlaneAuth.middleware';
 
 const router = express.Router();
+router.use('/partner-claims', partnerClaims);
+router.use('/partner-onboarding', partnerOnboarding);
 
 /* ==========================================================================
    AUTHENTICATION & IAM (Exclusively for Developers, Resellers, and Master Admins)
@@ -68,7 +75,52 @@ router.get('/license-and-rm-status', ControlPlaneController.getLicenseAndRMStatu
 // 8. Invoices, Payments & Bulk Subscriptions
 router.post('/check-expiry-notices', requireControlPlaneAuth, ControlPlaneController.triggerExpiryAndRenewalNotices);
 router.post('/licenses/bulk-extend', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.bulkExtendSubscriptions);
+router.get('/tenants/:tenantId/renewals', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.getRenewalHistory);
+router.get('/tenants/:tenantId/renewals/invoices/:invoiceId/pdf', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.reprintRenewalInvoice);
 router.post('/licenses/approve-payment/:tenantId', requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN', 'RESELLER_ADMIN']), ControlPlaneController.approvePaymentAndExtend);
+router.use('/invoices', async (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (!(await billingReleased())) {
+    return res.status(404).json({ success: false, message: 'Client invoices are unavailable.' });
+  }
+  next();
+});
+
+router.route('/billing-mode')
+  .all(requireControlPlaneAuth, requireStaffRole(['SUPER_ADMIN']), async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const [owner] = await propertyDb.query(
+        `SELECT id FROM master_staff_users WHERE id = :id AND is_active
+         AND role = 'SUPER_ADMIN' AND reseller_id IS NULL`,
+        { replacements: { id: req.masterStaff.staff_id }, type: QueryTypes.SELECT });
+      if (!owner) return res.status(403).json({ success: false, message: 'Software owner required.' });
+      next();
+    } catch (error) { next(error); }
+  })
+  .get(async (_req, res, next) => {
+    try {
+      const [row] = await propertyDb.query<{released: boolean}>(
+        'SELECT released FROM master_billing_mode WHERE singleton', { type: QueryTypes.SELECT });
+      if (!row) return res.status(503).json({ success: false, message: 'Billing mode unavailable.' });
+      return res.json({ success: true, data: { mode: row.released ? 'RELEASED' : 'BETA' } });
+    } catch (error) { next(error); }
+  })
+  .post(async (req, res, next) => {
+    const mode = req.body?.mode;
+    if (mode !== 'BETA' && mode !== 'RELEASED') {
+      return res.status(400).json({ success: false, message: 'Choose Beta or Released.' });
+    }
+    try {
+      const [row] = await propertyDb.query(
+        `UPDATE master_billing_mode SET released = :released, updated_by = :id,
+          updated_at = now() WHERE singleton RETURNING released`,
+        { replacements: { released: mode === 'RELEASED', id: req.masterStaff.staff_id }, type: QueryTypes.SELECT });
+      if (!row) return res.status(503).json({ success: false, message: 'Billing mode unavailable.' });
+      return res.json({ success: true, data: { mode } });
+    } catch (error) { next(error); }
+  });
+
 router.get('/invoices/download/:tenantId', ControlPlaneController.downloadInvoicePdf);
 router.get('/invoices/download-by-id/:invoiceId', ControlPlaneController.downloadInvoicePdf);
 router.get('/invoices/latest/:tenantId', ControlPlaneController.getLatestInvoice);

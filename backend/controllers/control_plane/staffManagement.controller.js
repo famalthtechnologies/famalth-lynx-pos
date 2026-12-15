@@ -254,12 +254,17 @@ class StaffManagementController {
             });
             const needs_setup = totalStaff === 0 || !!defaultAdmin;
             const is_initialized = !needs_setup;
+            const activeOwner = is_initialized && await MasterStaffUser.findOne({
+                where: { role: 'SUPER_ADMIN', reseller_id: null, is_active: true },
+                attributes: ['id'],
+            });
             return res.json({
                 success: true,
                 data: {
                     total_operators: totalStaff,
                     needs_setup,
                     is_initialized,
+                    partner_registration_open: Boolean(activeOwner),
                     can_claim_default: !!defaultAdmin,
                 },
             });
@@ -524,6 +529,12 @@ class StaffManagementController {
                     message: 'Username, Email, Password, and Full Name are required.',
                 });
             }
+            const caller = req.masterStaff;
+            if (caller?.role === 'RESELLER_ADMIN' &&
+                (!caller.reseller_id || (reseller_id != null && reseller_id !== caller.reseller_id) ||
+                    (role != null && !['RM', 'SUPPORT_AGENT'].includes(role)) || permissions !== undefined)) {
+                return res.status(403).json({ success: false, message: 'Resellers can create only their own RM and support staff.' });
+            }
             const cleanUsername = String(username).trim().toLowerCase();
             const cleanEmail = String(email).trim().toLowerCase();
             // Check unique
@@ -547,7 +558,7 @@ class StaffManagementController {
                 password_hash,
                 full_name,
                 role: targetRole,
-                reseller_id: reseller_id || null,
+                reseller_id: caller?.role === 'RESELLER_ADMIN' ? caller.reseller_id : reseller_id || null,
                 permissions: permissions || (targetRole === 'SUPER_ADMIN' ? ['*'] : (targetRole === 'RM' ? ['tenants:read', 'support:read', 'support:write', 'rms:read'] : [])),
                 phone: phone || null,
                 is_active: true,
@@ -608,6 +619,14 @@ class StaffManagementController {
             if (!staff) {
                 return res.status(404).json({ success: false, message: 'Staff user not found.' });
             }
+            const caller = req.masterStaff;
+            if (caller?.role === 'RESELLER_ADMIN' &&
+                (!caller.reseller_id || staff.reseller_id !== caller.reseller_id ||
+                    (role != null && !['RM', 'SUPPORT_AGENT'].includes(role)) || permissions !== undefined ||
+                    (reseller_id !== undefined && reseller_id !== caller.reseller_id) ||
+                    !['RM', 'SUPPORT_AGENT'].includes(staff.role))) {
+                return res.status(403).json({ success: false, message: 'Resellers can manage only their own RM and support staff.' });
+            }
             const updates = {};
             if (role)
                 updates.role = role;
@@ -650,6 +669,12 @@ class StaffManagementController {
             const staff = await MasterStaffUser.findByPk(id);
             if (!staff) {
                 return res.status(404).json({ success: false, message: 'Staff member not found.' });
+            }
+            const caller = req.masterStaff;
+            if (caller?.role === 'RESELLER_ADMIN' &&
+                (!caller.reseller_id || staff.reseller_id !== caller.reseller_id ||
+                    !['RM', 'SUPPORT_AGENT'].includes(staff.role))) {
+                return res.status(403).json({ success: false, message: 'Resellers can manage only their own RM and support staff.' });
             }
             // Prevent deactivating own account
             if (staff.id === req.masterStaff?.staff_id && is_active === false) {
@@ -899,6 +924,12 @@ class StaffManagementController {
             const staff = await MasterStaffUser.findByPk(id);
             if (!staff) {
                 return res.status(404).json({ success: false, message: 'Staff user not found.' });
+            }
+            const caller = req.masterStaff;
+            if (caller?.role === 'RESELLER_ADMIN' &&
+                (!caller.reseller_id || staff.reseller_id !== caller.reseller_id ||
+                    !['RM', 'SUPPORT_AGENT'].includes(staff.role))) {
+                return res.status(403).json({ success: false, message: 'Resellers can manage only their own RM and support staff.' });
             }
             const salt = await bcryptjs_1.default.genSalt(10);
             const password_hash = await bcryptjs_1.default.hash(newPassword, salt);

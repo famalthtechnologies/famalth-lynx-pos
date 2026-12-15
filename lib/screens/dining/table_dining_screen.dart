@@ -391,9 +391,10 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       List<dynamic> loadedItems = [];
       final Set<String> catSet = {};
 
-      try {
-        final itemsRes = await ApiClient.get('/api/inventory/items');
-        if (itemsRes['success'] == true && itemsRes['data'] != null) {
+      if (_isLoggedIn) {
+        try {
+          final itemsRes = await ApiClient.get('/api/inventory/items?outlet_id=$targetOutlet');
+          if (itemsRes['success'] == true && itemsRes['data'] != null) {
           final rawItems = itemsRes['data'] as List;
           for (final item in rawItems) {
             final cat = (item['category'] ?? item['item_group'] ?? item['category_name'] ?? 'Main Course').toString();
@@ -445,94 +446,10 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
             });
           }
         }
-      } catch (_) {}
-
-      // If no inventory items in DB yet, load demo dining catalog
-      if (loadedItems.isEmpty) {
-        catSet.addAll(['Starters', 'Main Course', 'Breads & Rice', 'Beverages', 'Desserts']);
-        loadedItems = [
-          {
-            'id': 101,
-            'item_name': 'Paneer Butter Masala',
-            'category': 'Main Course',
-            'selling_price': 240.0,
-            'is_veg': true,
-            'description': 'Rich cottage cheese in a velvety butter-tomato gravy with aromatic fenugreek.',
-            'rating': 4.8,
-            'prep_time_minutes': 15,
-          },
-          {
-            'id': 102,
-            'item_name': 'Butter Chicken (Murgh Makhani)',
-            'category': 'Main Course',
-            'selling_price': 320.0,
-            'is_veg': false,
-            'description': 'Tender roasted chicken in silky rich butter-tomato curry.',
-            'rating': 4.9,
-            'prep_time_minutes': 20,
-          },
-          {
-            'id': 103,
-            'item_name': 'Hyderabadi Dum Biryani',
-            'category': 'Breads & Rice',
-            'selling_price': 280.0,
-            'is_veg': false,
-            'description': 'Aromatic basmati rice layered with spiced meat & slow-cooked on dum.',
-            'rating': 4.9,
-            'prep_time_minutes': 20,
-          },
-          {
-            'id': 104,
-            'item_name': 'Crispy Veg Spring Rolls',
-            'category': 'Starters',
-            'selling_price': 160.0,
-            'is_veg': true,
-            'description': 'Golden fried rolls loaded with seasoned crunchy Asian vegetables.',
-            'rating': 4.5,
-            'prep_time_minutes': 12,
-          },
-          {
-            'id': 105,
-            'item_name': 'Chicken Tikka Kebab',
-            'category': 'Starters',
-            'selling_price': 260.0,
-            'is_veg': false,
-            'description': 'Smoky char-grilled chicken marinated in rich yogurt and tandoori spices.',
-            'rating': 4.7,
-            'prep_time_minutes': 15,
-          },
-          {
-            'id': 106,
-            'item_name': 'Butter Garlic Naan',
-            'category': 'Breads & Rice',
-            'selling_price': 60.0,
-            'is_veg': true,
-            'description': 'Freshly baked tandoori bread brushed with melted roasted garlic butter.',
-            'rating': 4.6,
-            'prep_time_minutes': 8,
-          },
-          {
-            'id': 107,
-            'item_name': 'Classic Cold Coffee with Ice Cream',
-            'category': 'Beverages',
-            'selling_price': 110.0,
-            'is_veg': true,
-            'description': 'Rich blended espresso shake topped with a scoop of vanilla ice cream.',
-            'rating': 4.7,
-            'prep_time_minutes': 5,
-          },
-          {
-            'id': 108,
-            'item_name': 'Hot Gulab Jamun with Rabri (2 Pcs)',
-            'category': 'Desserts',
-            'selling_price': 90.0,
-            'is_veg': true,
-            'description': 'Warm milk dumplings soaked in cardamom sugar syrup with creamy rabri.',
-            'rating': 4.9,
-            'prep_time_minutes': 5,
-          },
-        ];
+        } catch (_) {}
       }
+
+      // Do not load dummy/demo items when the selected outlet has 0 items
 
       // Fetch active and session orders ONLY for this logged-in customer on this table
       List<dynamic> activeOrdersList = [];
@@ -1433,6 +1350,7 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
         }),
       );
 
+      if (!mounted) return;
       final json = jsonDecode(res.body);
       if (json['success'] == true) {
         final orderData = json['data'] ?? {};
@@ -1462,57 +1380,14 @@ class _TableDiningScreenState extends State<TableDiningScreen> with SingleTicker
       debugPrint('[ORDER PLACEMENT ERR] $e');
     }
 
-    // Resilient Fallback: Dispatch KOT via POS ApiClient
-    try {
-      final kotRes = await ApiClient.post('/api/restaurant/kots', {
-        'table_id': int.tryParse(_selectedTableId) ?? 1,
-        'client_tag': _currentClientTag ?? 'Bill 1',
-        'sub_table': _currentSeat != null && _currentSeat!.isNotEmpty ? 'Seat $_currentSeat' : null,
-        'customer_name': _customerProfile?['name'] ?? _customerProfile?['customer_name'] ?? 'Dining Guest',
-        'customer_phone': _customerProfile?['phone'] ?? _customerProfile?['customer_phone'] ?? '',
-        'customer_email': _customerProfile?['email'] ?? _customerProfile?['customer_email'] ?? '',
-        'notes': _specialInstructionsCtrl.text.trim(),
-        'payment_status': isPaidOnline ? 'PAID' : 'UNPAID',
-        'payment_mode': isPaidOnline ? (paymentMode ?? 'UPI') : 'PAY_AT_COUNTER',
-        'transaction_id': txnId,
-        'items': orderItems.map((it) => {
-          'item_id': it['item_id'],
-          'item_name': it['item_name'],
-          'quantity': it['qty'],
-          'rate': it['price'],
-          'item_remark': it['special_note'],
-        }).toList(),
-      });
-
-      final dynamic data = kotRes['data'] ?? {
-        'kot_number': '#KOT-${DateTime.now().millisecondsSinceEpoch % 10000}',
-        'created_at': DateTime.now().toIso8601String(),
-      };
-
-      setState(() {
-        _cart.clear();
-        _specialInstructionsCtrl.clear();
-        _submittingOrder = false;
-      });
-
-      if (Navigator.canPop(context)) Navigator.pop(context);
-      _showOrderSuccessDialog(data, isPaidOnline, txnId, paymentMode);
-      _fetchTableDiningCatalog();
-    } catch (_) {
-      // Demo simulation fallback
-      final simData = {
-        'kot_number': '#KOT-${DateTime.now().millisecondsSinceEpoch % 10000}',
-        'created_at': DateTime.now().toIso8601String(),
-      };
-      setState(() {
-        _cart.clear();
-        _specialInstructionsCtrl.clear();
-        _submittingOrder = false;
-      });
-      if (Navigator.canPop(context)) Navigator.pop(context);
-      _showOrderSuccessDialog(simData, isPaidOnline, txnId, paymentMode);
-      _fetchTableDiningCatalog();
-    }
+    if (!mounted) return;
+    setState(() => _submittingOrder = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Could not confirm your order. Check the order history before trying again.'),
+        backgroundColor: Colors.red.shade700,
+      ),
+    );
   }
 
   void _onCheckoutTapped(double grandTotal) {

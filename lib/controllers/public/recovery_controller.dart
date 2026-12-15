@@ -31,6 +31,7 @@ class RecoveryController {
     String? outletCode,
     String? contactStr,
     bool isResend = false,
+    bool provisionBackupKey = false,
   }) async {
     try {
       final res = await ApiClient.post(
@@ -41,6 +42,7 @@ class RecoveryController {
           if (contactStr != null && contactStr.isNotEmpty)
             'contactStr': contactStr,
           'isResend': isResend,
+          if (provisionBackupKey) 'provisionBackupKey': true,
         },
         timeout: const Duration(minutes: 5),
       );
@@ -90,13 +92,12 @@ class RecoveryController {
   // 4. EXECUTE FULL RECOVERY
   // ==========================================
   Future<void> executeRecovery(
-      String folderId, Map<String, dynamic> clientData, {bool skipRestore = false}) async {
+      String recoveryToken, {bool skipRestore = false}) async {
     try {
       final res = await ApiClient.post(
         ApiEndpoints.executeRecovery,
         {
-          'folderId': folderId,
-          'clientData': clientData,
+          'recovery_token': recoveryToken,
           'skipRestore': skipRestore,
         },
         timeout: const Duration(minutes: 15),

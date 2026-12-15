@@ -5,14 +5,8 @@ class CountryTaxHelper {
 
   static String normalizeCountryCode(String? country) {
     if (country == null || country.trim().isEmpty) {
-      if (CurrencyService.code == 'INR' || CurrencyService.symbol == '₹') return 'IN';
-      if (CurrencyService.code == 'KES' || CurrencyService.symbol == 'KSh') return 'KE';
-      if (CurrencyService.code == 'GBP' || CurrencyService.symbol == '£') return 'GB';
-      if (CurrencyService.code == 'AED') return 'AE';
-      if (CurrencyService.code == 'CAD') return 'CA';
-      if (CurrencyService.code == 'AUD') return 'AU';
-      if (CurrencyService.code == 'EUR' || CurrencyService.symbol == '€') return 'EU';
-      return 'US'; // Global default when USD or other international currencies
+      final configured = CurrencyService.billingCountry.trim();
+      return configured.isEmpty ? '' : normalizeCountryCode(configured);
     }
     final c = country.trim().toUpperCase();
     if (c == 'US' || c == 'USA' || c == 'UNITED STATES' || c == 'UNITED STATES OF AMERICA') return 'US';
@@ -27,6 +21,12 @@ class CountryTaxHelper {
     if (c == 'RW' || c == 'RWA' || c == 'RWANDA') return 'RW';
     if (c == 'ZA' || c == 'ZAF' || c == 'SOUTH AFRICA') return 'ZA';
     if (c == 'NG' || c == 'NGA' || c == 'NIGERIA') return 'NG';
+    const names = {
+      'CHINA': 'CN', 'GERMANY': 'DE', 'JAPAN': 'JP', 'FRANCE': 'FR',
+      'RUSSIA': 'RU', 'RUSSIAN FEDERATION': 'RU', 'ITALY': 'IT',
+      'EUROZONE': 'EU',
+    };
+    if (names.containsKey(c)) return names[c]!;
     if (c.length == 2) return c;
     return c;
   }
@@ -46,8 +46,14 @@ class CountryTaxHelper {
       if (mode == 'IGST') return 'IGST';
       return 'GST';
     }
-    if (mode == 'VAT' || mode == 'VAT_ONLY' || mode == 'VAT_CTL') return 'Sales Tax';
-    return 'Sales Tax';
+    final code = normalizeCountryCode(country);
+    if (code == 'US') return 'Sales Tax';
+    if (code == 'CA') return 'GST/HST';
+    if (code == 'JP') return 'Consumption Tax';
+    if (['CN', 'DE', 'GB', 'FR', 'RU', 'IT', 'EU', 'KE', 'AE'].contains(code)) {
+      return 'VAT';
+    }
+    return 'Tax';
   }
 
   static String taxPercentLabel([String? country, String? taxMode]) {
@@ -65,6 +71,9 @@ class CountryTaxHelper {
     if (norm == 'GB') return 'VAT Reg No';
     if (norm == 'AE') return 'TRN';
     if (norm == 'IN') return 'GSTIN';
+    if (norm == 'CA') return 'GST/HST Registration No.';
+    if (norm == 'JP') return 'Issuer Registration No.';
+    if (['DE', 'FR', 'IT', 'EU'].contains(norm)) return 'VAT ID';
     return 'Tax ID';
   }
 
@@ -75,6 +84,6 @@ class CountryTaxHelper {
     if (norm == 'GB') return 'CRN';
     if (norm == 'AE') return 'Trade License';
     if (norm == 'IN') return 'PAN';
-    return 'State Tax ID';
+    return 'Business Registration No.';
   }
 }

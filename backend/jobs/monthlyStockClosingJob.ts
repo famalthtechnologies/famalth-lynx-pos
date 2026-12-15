@@ -161,10 +161,7 @@ export async function runMonthlyStockClosingAllOutlets(propertyDb: any): Promise
 
   for (const o of outlets) {
     try {
-      const closed = await closeCompletedMonthsForOutlet(activeDb, Number(o.id));
-      if (closed > 0) {
-        console.log(`📦 [MONTHLY STOCK CLOSING] Closed ${closed} completed month(s) for outlet_id=${o.id}`);
-      }
+      await closeCompletedMonthsForOutlet(activeDb, Number(o.id));
     } catch (err: any) {
       console.warn(`⚠️ [MONTHLY STOCK CLOSING] Failed for outlet_id=${o.id}: ${err.message}`);
     }

@@ -13,7 +13,7 @@ COPY . .
 
 # Run typecheck and compile typescript
 RUN npm run typecheck
-RUN npm run build || true
+RUN npm run build
 
 FROM node:20-alpine AS runner
 

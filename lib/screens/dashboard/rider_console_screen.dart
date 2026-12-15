@@ -506,7 +506,7 @@ class _RiderConsoleScreenState extends State<RiderConsoleScreen> with WidgetsBin
     final int? orderId = record['id'] == null ? null : int.tryParse(record['id'].toString());
 
     final settings = context.read<SystemSettingsController>().settings;
-    final country = record['billing_country']?.toString() ?? settings?.billingCountry ?? 'India';
+    final country = record['billing_country']?.toString() ?? settings?.billingCountry ?? CurrencyService.billingCountry;
     final taxMode = record['billing_tax_mode']?.toString() ?? settings?.billingTaxMode ?? (CountryTaxHelper.isIndiaCountry(country) ? 'CGST_SGST' : 'VAT');
     final bool isIndia = CountryTaxHelper.isIndiaCountry(country);
     final double cgstAmt = isIndia && taxMode == 'CGST_SGST' ? taxAmt / 2 : 0.0;
@@ -528,6 +528,7 @@ class _RiderConsoleScreenState extends State<RiderConsoleScreen> with WidgetsBin
       status: status,
       orderType: 'B2C',
       billingCountry: country,
+      currencyCode: record['currency_code']?.toString(),
       billingTaxMode: taxMode,
       billFormat: _billFormat,
       customerName: record['customer_name']?.toString(),

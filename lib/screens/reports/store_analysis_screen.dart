@@ -12,7 +12,6 @@ import 'package:syncfusion_flutter_charts/charts.dart';
 import '../../controllers/reports/sales_report_controller.dart';
 import '../../controllers/reports/stock_balance_controller.dart';
 import '../../controllers/reports/store_analysis_controller.dart';
-import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/printing/pos_invoice_printer.dart';
 import '../../models/reports/sales_report_model.dart';
@@ -29,9 +28,6 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
   final StoreAnalysisController _controller = StoreAnalysisController();
   final SalesReportController _salesController = SalesReportController();
   final StockBalanceController _stockBalanceController = StockBalanceController();
-  final StockTransferController _transferCtrl = StockTransferController();
-  Map<String, dynamic>? _hierarchyData;
-  int? _selectedOutletId;
 
   DateTime fromDate = DateTime.now().subtract(const Duration(days: 29));
   DateTime toDate = DateTime.now();
@@ -61,10 +57,10 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
     zoomMode: ZoomMode.x,
   );
 
-  final List<String> _tabNames = [
+  List<String> get _tabNames => [
     'Marketing & Growth',
     'Financial & Accounting',
-    'GST Compliance',
+    '${CountryTaxHelper.taxName()} Summary',
     'Inventory Velocity',
   ];
 
@@ -74,99 +70,11 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
     _fromCtrl.text = DateFormat('dd-MMM-yyyy').format(fromDate);
     _toCtrl.text = DateFormat('dd-MMM-yyyy').format(toDate);
     _reload();
-    _initData();
-  }
-
-  Future<void> _initData() async {
-    await _loadOutletHierarchy();
-    if (_selectedOutletId != null) {
-      _controller.outletId = _selectedOutletId;
-    }
     _reload();
-  }
-
-  Future<void> _loadOutletHierarchy() async {
-    final data = await _transferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _hierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedOutletId == null && currentOutletId != null) {
-          _selectedOutletId = currentOutletId;
-          _controller.outletId = _selectedOutletId;
-        }
-      });
-    }
-  }
-
-  Widget _buildOutletScopeSelector() {
-    final outlets = (_hierarchyData?['all_outlets'] as List?) ?? [];
-    final seenOutletIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in outlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenOutletIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Store View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: (_selectedOutletId == -1 || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
-                      ? _selectedOutletId
-                      : -1,
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: -1,
-                      child: Text('🌐 All Linked Outlets (Combined Store Analytics)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                    ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-                      return DropdownMenuItem<int?>(
-                        value: o['id'],
-                        child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-                      );
-                    }).toList(),
-                  ],
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedOutletId = val;
-                    });
-                    _reload();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   void _reload() {
     setState(() => _isLoading = true);
-    _controller.outletId = _selectedOutletId;
-    _salesController.outletId = _selectedOutletId;
-    _stockBalanceController.outletId = _selectedOutletId;
     _salesController.fromDate = fromDate;
     _salesController.toDate = toDate;
     _rfmFuture = _controller.fetchRfmSegments();
@@ -266,17 +174,17 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
   double get _totalDiscount => _sales.fold(0.0, (s, sale) => s + sale.totalDiscount);
   double get _subTotal => _taxableAmount + _totalDiscount;
 
-  Map<int, ({double taxableValue, double taxAmount})> get _realTaxBands {
-    final Map<int, ({double taxableValue, double taxAmount})> bands = {};
+  Map<double, ({double taxableValue, double taxAmount})> get _realTaxBands {
+    final Map<double, ({double taxableValue, double taxAmount})> bands = {};
     for (final sale in _sales) {
       for (final item in sale.items) {
         double itemRate = 0;
         if (item.taxBreakup.isNotEmpty) {
           itemRate = item.taxBreakup.fold<double>(0, (sum, t) => sum + t.rate);
         } else if (item.taxableAmount > 0) {
-          itemRate = (item.taxAmount / item.taxableAmount * 100).roundToDouble();
+          itemRate = item.taxAmount / item.taxableAmount * 100;
         }
-        final key = itemRate.round();
+        final key = double.parse(itemRate.toStringAsFixed(4));
         final current = bands[key] ?? (taxableValue: 0.0, taxAmount: 0.0);
         bands[key] = (
           taxableValue: current.taxableValue + item.taxableAmount,
@@ -319,8 +227,8 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
     ]);
 
     sheet.appendRow([
-      exc.TextCellValue('GST Collected'),
-      exc.TextCellValue('CGST + SGST + IGST'),
+      exc.TextCellValue('${CountryTaxHelper.taxName()} Collected'),
+      exc.TextCellValue('Tax collected'),
       exc.IntCellValue(0),
       exc.DoubleCellValue(_totalGst),
     ]);
@@ -372,7 +280,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
                 children: [
                   _pdfBlock('Total Revenue', _pdfMoney(_totalRevenue)),
                   _pdfBlock('Taxable Value', _pdfMoney(_taxableAmount)),
-                  _pdfBlock('Total GST Collected', _pdfMoney(_totalGst)),
+                  _pdfBlock('Total ${CountryTaxHelper.taxName()} Collected', _pdfMoney(_totalGst)),
                   _pdfBlock('Total Bills', '${_sales.length}'),
                 ],
               ),
@@ -383,7 +291,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
               data: [
                 ['Total Gross Revenue', 'Sales Revenue', '${_sales.length}', _pdfMoney(_totalRevenue)],
                 ['Pre-Tax Taxable Value', 'Taxable Amount', '${_sales.length}', _pdfMoney(_taxableAmount)],
-                ['Total GST Liability', 'CGST/SGST/IGST', '-', _pdfMoney(_totalGst)],
+                ['Total ${CountryTaxHelper.taxName()} Liability', 'Tax', '-', _pdfMoney(_totalGst)],
                 ['Total Discounts Given', 'Discounts', '-', _pdfMoney(_totalDiscount)],
               ],
               headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey100),
@@ -604,7 +512,6 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildOutletScopeSelector(),
                   _filterCard(),
 
                   // Top Executive Metric Cards
@@ -614,7 +521,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
                     children: [
                       SizedBox(width: 230, child: _kpiCard('Gross Revenue', _inr.format(_totalRevenue), Icons.account_balance_wallet, const Color(0xFF2563EB))),
                       SizedBox(width: 230, child: _kpiCard('Taxable Value', _inr.format(_taxableAmount), Icons.pie_chart_outline, const Color(0xFF0F766E))),
-                      SizedBox(width: 230, child: _kpiCard('GST Collected', _inr.format(_totalGst), Icons.receipt_long, const Color(0xFF16A34A))),
+                      SizedBox(width: 230, child: _kpiCard('${CountryTaxHelper.taxName()} Collected', _inr.format(_totalGst), Icons.receipt_long, const Color(0xFF16A34A))),
                       SizedBox(width: 230, child: _kpiCard('Total Discounts', _inr.format(_totalDiscount), Icons.local_offer_outlined, const Color(0xFFEA580C))),
                     ],
                   ),
@@ -824,7 +731,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
               ]),
               DataRow(cells: [
                 DataCell(Text('Total ${CountryTaxHelper.taxName()} Liability Collected', style: const TextStyle(fontWeight: FontWeight.w700))),
-                const DataCell(Text('CGST + SGST + IGST collected from buyers')),
+                const DataCell(Text('Tax collected from buyers')),
                 DataCell(Text(_inr.format(_totalGst), style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w700))),
               ]),
               DataRow(cells: [
@@ -847,7 +754,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
   // --- Tab 2: GST Compliance ---
   Widget _buildGstTab() {
     final bands = _realTaxBands;
-    final rates = [0, 5, 12, 18, 28];
+    final rates = bands.keys.toList()..sort();
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -859,7 +766,7 @@ class _StoreAnalysisScreenState extends State<StoreAnalysisScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${CountryTaxHelper.taxName()} Compliance & Tax Breakdown Summary', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          Text('${CountryTaxHelper.taxName()} Breakdown Summary', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
           DataTable(
             headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),

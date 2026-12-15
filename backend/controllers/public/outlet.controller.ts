@@ -1,15 +1,18 @@
+import { clearVerifiedSetupEmail, hasVerifiedSetupEmail } from '../../modules/verificationController';
+import { normalizeOutletCountry } from '../../utils/outletCountry';
+import { getSyncState } from '../../utils/syncTracker';
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const loadConfig = require("../../utils/decryptConfig");
 const { resolveBusinessModule } = require('../../utils/moduleHelper');
 const { initClient } = require("../../modules/clientSetup");
-const { syncSingleOutletToMaster } = require('../../services/masterSync.service');
+const { provisionRegistrationLicense, RegistrationReferralUnavailable } = require('../../services/masterSync.service');
 const { verifyLicenseOnline, invalidateLicenseCache } = require('./licenseManager');
 const propertyDb = require('../../db/propertyDb').default || require('../../db/propertyDb');
 const initMasterModels = require('../../models/master').default || require('../../models/master');
 const fs = require("fs");
 const path = require("path");
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('../../utils/runtimeDataRoot')();
 
 exports.internalCheckOutlet = async (outlet_code, propertyDb) => {
 
@@ -115,7 +118,8 @@ exports.createOutlet = async (req, res) => {
             contact_email,
             contact_phone,
             recovery_pin,
-            tax_id
+            tax_id,
+            country: countryInput
         } = req.body;
 
 
@@ -127,11 +131,31 @@ exports.createOutlet = async (req, res) => {
         }
 
 
+        const country = normalizeOutletCountry(countryInput);
+        if (countryInput != null && (typeof countryInput !== 'string' || countryInput.trim() !== '') && !country) {
+            return res.status(400).json({ success: false, message: 'Enter a valid outlet country.' });
+        }
+
         if (!recovery_pin || recovery_pin.toString().length < 4) {
             return res.status(400).json({
                 success: false,
                 message: "A recovery PIN (minimum 4 characters) is required for secure account recovery."
             });
+        }
+
+        const referralCode = typeof req.body.referral_code === 'string' ? req.body.referral_code.trim().toUpperCase() : '';
+        if (req.body.referral_code != null && typeof req.body.referral_code !== 'string' ||
+            referralCode && !/^[A-Z0-9-]{1,50}$/.test(referralCode)) {
+            return res.status(400).json({ success: false, message: 'Enter a valid partner referral code.' });
+        }
+        const inviteToken = typeof req.body.partner_activation_code === 'string'
+            ? req.body.partner_activation_code.trim().toLowerCase() : '';
+        if (req.body.partner_activation_code != null && typeof req.body.partner_activation_code !== 'string' ||
+            inviteToken && (!/^[a-f0-9]{64}$/.test(inviteToken) || referralCode)) {
+            return res.status(400).json({ success: false, message: 'Enter one valid partner referral or activation code.' });
+        }
+        if ((referralCode || inviteToken) && !hasVerifiedSetupEmail(contact_email, req.body.setup_token)) {
+            return res.status(403).json({ success: false, message: 'Verify the outlet owner email before using a partner referral code.' });
         }
 
         const exists = await req.propertyDb.models.outlets.findOne({
@@ -149,20 +173,53 @@ exports.createOutlet = async (req, res) => {
         const pinHash = await bcrypt.hash(recovery_pin.toString(), 10);
         const resolvedModule = resolveBusinessModule(business_module, outlet_type);
 
-        const outlet = await req.propertyDb.models.outlets.create({
-            outlet_code,
-            outlet_name,
-            outlet_type: outlet_type || 'RETAIL',
-            business_module: resolvedModule,
-            contact_email,
-            contact_phone,
-            parent_outlet_id: req.body.parent_outlet_id || null,
-            is_master: req.body.is_master || false,
-            outlet_role: req.body.outlet_role || (req.body.is_master ? 'MASTER' : 'BRANCH'),
-            recovery_pin_hash: pinHash,
-            tax_id: tax_id || 'TAX_DEFAULT',
-            is_active: true
+        const { Op } = require('sequelize');
+        const adminUsername = (req.body.admin_username || `admin_${outlet_code}`).toString().trim();
+        const existingGlobalUser = await req.propertyDb.models.users.findOne({
+            where: { username: { [Op.iLike]: adminUsername } }
         });
+        if (existingGlobalUser) {
+            return res.status(400).json({
+                success: false,
+                message: `Username '${adminUsername}' is already taken in our system. Please choose a unique username.`
+            });
+        }
+
+        const adminPassword = String(req.body.admin_password || generateEnterprisePassword());
+        const hash = await bcrypt.hash(adminPassword, 10);
+        const { outlet, expiryDate } = await req.propertyDb.transaction(async (transaction) => {
+            const outlet = await req.propertyDb.models.outlets.create({
+                outlet_code,
+                outlet_name,
+                country,
+                outlet_type: outlet_type || 'RETAIL',
+                business_module: resolvedModule,
+                contact_email,
+                contact_phone,
+                parent_outlet_id: req.body.parent_outlet_id || null,
+                is_master: req.body.is_master || false,
+                outlet_role: req.body.outlet_role || (req.body.is_master ? 'MASTER' : 'BRANCH'),
+                recovery_pin_hash: pinHash,
+                tax_id: tax_id || 'TAX_DEFAULT',
+                is_active: true
+            }, { transaction });
+            await req.propertyDb.models.users.create({
+                outlet_id: outlet.id,
+                username: adminUsername,
+                full_name: 'System Admin',
+                role: 'ADMIN',
+                password_hash: hash,
+                contact_email,
+                mobile: contact_phone,
+                show_in_quick_login: false,
+                is_active: true
+            }, { transaction });
+            const expiryDate = await provisionRegistrationLicense(req.propertyDb, outlet, transaction, referralCode, inviteToken);
+            return { outlet, expiryDate };
+        });
+        if (referralCode || inviteToken) clearVerifiedSetupEmail(contact_email, req.body.setup_token);
+        invalidateLicenseCache(outlet.outlet_code);
+        const adminCredentials = { username: adminUsername, password: adminPassword };
 
         if (req.propertyDb.models.property_info) {
             await req.propertyDb.models.property_info.findOrCreate({
@@ -180,66 +237,15 @@ exports.createOutlet = async (req, res) => {
             }).catch(() => null);
         }
 
-        const userCount = await req.propertyDb.models.users.count({
-            where: { outlet_id: outlet.id }
-        });
-
-        let adminCredentials = null;
-
-        if (userCount === 0) {
-            const { Op } = require('sequelize');
-            const adminUsername = (req.body.admin_username || `admin_${outlet_code}`).toString().trim();
-            const existingGlobalUser = await req.propertyDb.models.users.findOne({
-                where: { username: { [Op.iLike]: adminUsername } }
-            });
-            if (existingGlobalUser) {
-                return res.status(400).json({
-                    success: false,
-                    message: `Username '${adminUsername}' is already taken in our system. Please choose a unique username.`
-                });
+        if (contact_email) {
+            try {
+                const { sendOutletRegistrationEmail } = require('../../modules/emailService');
+                await sendOutletRegistrationEmail(
+                    contact_email, outlet_code, outlet_name, adminUsername, adminPassword, recovery_pin
+                );
+            } catch (emailErr: any) {
+                console.warn('[OUTLET REGISTRATION] Could not send credentials email:', emailErr.message);
             }
-            const adminPassword = req.body.admin_password || generateEnterprisePassword();
-            const hash = await bcrypt.hash(adminPassword.toString(), 10);
-
-            await req.propertyDb.models.users.create({
-                outlet_id: outlet.id,
-                username: adminUsername,
-                full_name: 'System Admin',
-                role: 'ADMIN',
-                password_hash: hash,
-                contact_email: contact_email,
-                mobile: contact_phone,
-                show_in_quick_login: false,
-                is_active: true
-            });
-
-            adminCredentials = {
-                username: adminUsername,
-                password: adminPassword.toString()
-            };
-
-            if (contact_email) {
-                try {
-                    const { sendOutletRegistrationEmail } = require('../../modules/emailService');
-                    await sendOutletRegistrationEmail(
-                        contact_email,
-                        outlet_code,
-                        outlet_name,
-                        adminUsername,
-                        adminPassword.toString(),
-                        recovery_pin
-                    );
-                } catch (emailErr: any) {
-                    console.warn('[OUTLET REGISTRATION] Could not send credentials email:', emailErr.message);
-                }
-            }
-        }
-
-        // Automatically provision newly registered outlet into Master Enterprise models (Tenant, Outlet, License)
-        try {
-            await syncSingleOutletToMaster(req.propertyDb, outlet, pinHash);
-        } catch (syncErr: any) {
-            console.warn('[OUTLET REGISTRATION] Master tenant/outlet sync warning:', syncErr.message);
         }
 
         // Automatically allocate 15 GB baseline Famalth Lynx Cloud & Offline Storage quota and isolated directories
@@ -253,7 +259,7 @@ exports.createOutlet = async (req, res) => {
         }
 
         const config = loadConfig();
-        await initClient(config, outlet);
+        await initClient(config, outlet, expiryDate);
 
         res.json({
             success: true,
@@ -261,8 +267,11 @@ exports.createOutlet = async (req, res) => {
             admin_username: adminCredentials ? adminCredentials.username : `admin_${outlet_code}`,
             admin_password: adminCredentials ? adminCredentials.password : '',
             data: {
+                license_valid_till: expiryDate,
                 outlet_id: outlet.id,
                 outlet_code: outlet.outlet_code,
+                country,
+                sheet_synced: getSyncState(outlet.outlet_code).sheet_synced === true,
                 admin_credentials: adminCredentials,
                 admin_username: adminCredentials ? adminCredentials.username : `admin_${outlet_code}`,
                 admin_password: adminCredentials ? adminCredentials.password : ''
@@ -270,6 +279,9 @@ exports.createOutlet = async (req, res) => {
         });
 
     } catch (err) {
+        if (err instanceof RegistrationReferralUnavailable) {
+            return res.status(422).json({ success: false, message: err.message });
+        }
         res.status(500).json({
             success: false,
             message: err.message

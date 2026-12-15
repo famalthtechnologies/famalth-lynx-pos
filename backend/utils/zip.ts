@@ -5,8 +5,7 @@ import path from "path";
 
 const ALGORITHM = "aes-256-cbc";
 const SECRET = process.env.BACKUP_SECRET || "my_super_secret_key";
-const isCompiled = typeof (process as any).pkg !== "undefined";
-const baseDir = isCompiled ? path.dirname(process.execPath) : path.join(__dirname, "..");
+const baseDir = require('./runtimeDataRoot')(path.join(__dirname, ".."));
 
 function getKey(): Buffer {
     return crypto.createHash("sha256").update(SECRET).digest();

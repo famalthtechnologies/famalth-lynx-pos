@@ -55,25 +55,17 @@ export interface McpOutletScope {
 }
 
 export function normalizeOutletScope(ctxOrId: any): McpOutletScope {
-    if (ctxOrId && typeof ctxOrId === 'object' && Array.isArray(ctxOrId.allowedOutletIds)) {
-        const pId = Number(ctxOrId.primaryOutletId) || 1;
-        const allowed = ctxOrId.allowedOutletIds.map(Number).filter((n: number) => n > 0);
-        if (!allowed.includes(pId)) allowed.push(pId);
-        return {
-            primaryOutletId: pId,
-            primaryOutletName: ctxOrId.primaryOutletName || `Outlet #${pId}`,
-            isMaster: Boolean(ctxOrId.isMaster),
-            allowedOutletIds: allowed.length > 0 ? allowed : [pId],
-            linkedOutlets: ctxOrId.linkedOutlets || []
-        };
+    const context = typeof ctxOrId === 'object' && ctxOrId ? ctxOrId : null;
+    const outletId = Number(context ? context.primaryOutletId : ctxOrId);
+    if (!Number.isSafeInteger(outletId) || outletId <= 0) {
+        throw new Error('An authenticated MCP outlet is required.');
     }
-    const numId = Number(ctxOrId) || 1;
     return {
-        primaryOutletId: numId,
-        primaryOutletName: `Outlet #${numId}`,
-        isMaster: false,
-        allowedOutletIds: [numId],
-        linkedOutlets: []
+        primaryOutletId: outletId,
+        primaryOutletName: context?.primaryOutletName || `Outlet #${outletId}`,
+        isMaster: Boolean(context?.isMaster),
+        allowedOutletIds: [outletId],
+        linkedOutlets: (context?.linkedOutlets || []).filter(outlet => Number(outlet.id) === outletId),
     };
 }
 
@@ -419,7 +411,7 @@ function resolveDb(dbOrReq: any) {
  * 1. Tool Implementation: analyze_sales
  * Strictly restricted to authorized outlet cluster.
  */
-export async function toolAnalyzeSales(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolAnalyzeSales(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const timeframe = args.timeframe || 'today';
@@ -591,7 +583,7 @@ ${topItemSummary}
  * 2. Tool Implementation: create_order_bill
  * Strictly creates bill on authorized target outlet only.
  */
-export async function toolCreateOrderBill(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolCreateOrderBill(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
 
@@ -836,7 +828,7 @@ Notes: ${notes}
  * 3. Tool Implementation: get_inventory_status
  * Strictly restricted to authorized outlet cluster.
  */
-export async function toolGetInventoryStatus(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolGetInventoryStatus(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const filter = args.filter || 'all';
@@ -967,7 +959,7 @@ ${mappedItems.slice(0, 10).map(i => `• [${i.status}] ${i.name} — Stock: ${i.
     };
 }
 
-export async function toolGetStockBalanceReport(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolGetStockBalanceReport(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const filter = String(args.filter || 'all').toLowerCase();
@@ -1170,7 +1162,7 @@ ${items.slice(0, 15).map(i => `• [${i.status}] ${i.name} (${i.code}${i.brand ?
     };
 }
 
-export async function toolGetMonthlyStockClosingReport(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolGetMonthlyStockClosingReport(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const filter = String(args.filter || 'all').toLowerCase();
@@ -1309,7 +1301,7 @@ ${items.slice(0, 15).map(i => `• [${i.monthKey}] ${i.name} (${i.code}) — Ope
  * 4. Tool Implementation: search_products
  * Strictly restricted to authorized outlet cluster.
  */
-export async function toolSearchProducts(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolSearchProducts(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const query = (args.query || '').trim();
@@ -1384,7 +1376,7 @@ export async function toolSearchProducts(db: any, outletContext: any = 1, args: 
  * 5. Tool Implementation: get_order_details
  * Strictly restricted to authorized outlet cluster.
  */
-export async function toolGetOrderDetails(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolGetOrderDetails(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const billNumber = args.billNumber;
@@ -1455,7 +1447,7 @@ export async function toolGetOrderDetails(db: any, outletContext: any = 1, args:
  * 6. Tool Implementation: get_customer_insights
  * Strictly restricted to authorized outlet cluster.
  */
-export async function toolGetCustomerInsights(db: any, outletContext: any = 1, args: any = {}) {
+export async function toolGetCustomerInsights(db: any, outletContext: any, args: any = {}) {
     const rawDb = resolveDb(db);
     const scope = normalizeOutletScope(outletContext);
     const phone = (args.phone || '').trim();
@@ -1538,7 +1530,13 @@ export async function toolGetCustomerInsights(db: any, outletContext: any = 1, a
 /**
  * Unified Tool Dispatcher with Strict Outlet Scoping
  */
-export async function executeTool(db: any, outletContext: any = 1, toolName: string, args: any = {}) {
+export async function executeTool(db: any, outletContext: any, toolName: string, args: any = {}) {
+    const scope = normalizeOutletScope(outletContext);
+    for (const requested of [args?.outletId, args?.outlet_id]) {
+        if (requested != null && requested !== '' && Number(requested) !== scope.primaryOutletId) {
+            throw new Error('MCP tool access is limited to the authenticated outlet.');
+        }
+    }
     switch (toolName) {
         case 'analyze_sales':
             return await toolAnalyzeSales(db, outletContext, args);
@@ -1628,7 +1626,7 @@ export async function executeTool(db: any, outletContext: any = 1, toolName: str
 /**
  * Standard MCP JSON-RPC 2.0 Protocol Handler with Multi-Tenant Enforcement
  */
-export async function handleJsonRpc(db: any, outletContext: any = 1, request: any) {
+export async function handleJsonRpc(db: any, outletContext: any, request: any) {
     const { jsonrpc, id, method, params } = request;
 
     if (jsonrpc !== '2.0') {

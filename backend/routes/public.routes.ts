@@ -1,5 +1,8 @@
+import rateLimit from 'express-rate-limit';
 import express, { Request, Response } from 'express';
+import clientPartner from './clientPartner.routes';
 const router = express.Router();
+router.use('/client-partner', clientPartner);
 const ctrl = require('../controllers/public/propertyInfo.controller');
 const {
   verifyOutletForRecovery,
@@ -17,6 +20,7 @@ const {
   recoverUsername
 } = require('../modules/passwordRecoveryController');
 const { requestSetupOtp, verifySetupOtp } = require('../modules/verificationController');
+const { requestBackupKeyOtp, verifyBackupKeyOtp } = require('../controllers/public/backupKeyRecovery');
 
 router.post('/outlet/check', outletCtrl.checkOutlet);
 router.post('/outlet/heartbeat', outletCtrl.heartbeat);
@@ -59,12 +63,18 @@ router.post('/recovery/verify-pin', verifyOutletForRecovery);
 router.post('/recovery/execute', executeFullSystemRecovery);
 router.post('/recovery/request-otp', requestRecoveryOtp);
 router.post('/recovery/verify-otp', verifyRecoveryOtp);
+router.post('/backup-key/request-otp', requestBackupKeyOtp);
+router.post('/backup-key/verify-otp', verifyBackupKeyOtp);
 router.post('/system/check-update', checkSystemUpdate);
 router.post('/emergency-reset/recover-username', recoverUsername);
 router.post('/emergency-reset/request-otp', requestPasswordResetOtp);
 router.post('/emergency-reset/verify-and-reset', resetPasswordWithOtp);
-router.post('/setup/request-otp', requestSetupOtp);
-router.post('/setup/verify-otp', verifySetupOtp);
+const setupVerificationLimit = rateLimit({
+  windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: 'Too many setup verification requests. Try again later.' },
+});
+router.post('/setup/request-otp', setupVerificationLimit, requestSetupOtp);
+router.post('/setup/verify-otp', setupVerificationLimit, verifySetupOtp);
 router.post('/verify-and-download', verifyAndRecoverConfig);
 router.post('/trigger-reinstall', triggerAutoReinstall);
 

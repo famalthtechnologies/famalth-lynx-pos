@@ -41,7 +41,7 @@ class OutletController {
     }
   }
 
-  Future<void> verifySetupOtp(String email, String otp) async {
+  Future<String?> verifySetupOtp(String email, String otp) async {
     try {
       final res = await ApiClient.post(
           ApiEndpoints.verifySetpOtp, {
@@ -52,6 +52,7 @@ class OutletController {
       if (res['success'] != true) {
         throw Exception(res['message'] ?? 'Invalid OTP code.');
       }
+      return res['setup_token']?.toString();
     } catch (e) {
       throw Exception(e.toString().replaceAll("Exception: ", ""));
     }

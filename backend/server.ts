@@ -47,16 +47,18 @@ import dotenv from 'dotenv';
 import { apiLimiter, ddosBurstLimiter, reportQueryLimiter } from './middlewares/rateLimit.middleware';
 import { contextMiddleware } from './middlewares/context.middleware';
 
-const rootDir = (process as any).pkg ? path.dirname(process.execPath) : process.cwd();
+const rootDir = require('./utils/runtimeDataRoot')();
 
 dotenv.config({
     path: path.join(rootDir, '.env')
 });
-if (fs.existsSync(path.join(rootDir, 'backend', '.env'))) {
-    dotenv.config({ path: path.join(rootDir, 'backend', '.env'), override: true });
-}
-if (fs.existsSync(path.join(__dirname, '.env'))) {
-    dotenv.config({ path: path.join(__dirname, '.env'), override: true });
+if (!process.env.FAMALTH_SERVER_DATA_DIR) {
+    const backendEnv = path.join(rootDir, 'backend', '.env');
+    if (fs.existsSync(backendEnv)) dotenv.config({ path: backendEnv, override: true });
+    if (!(process as any).pkg) {
+        const sourceEnv = path.join(module.path, '.env');
+        if (fs.existsSync(sourceEnv)) dotenv.config({ path: sourceEnv, override: true });
+    }
 }
 
 import { securityHeadersMiddleware } from './middlewares/security.middleware';
@@ -71,8 +73,6 @@ app.use(contextMiddleware);
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Powered-By', 'Famalth Business Solutions - FAMALTH LYNX');
     res.setHeader('X-Platform-Vendor', 'Famalth Ecosystem');
-    const reqId = (req as any).id || '-';
-    console.log(`[REQUEST] [${reqId}] ${req.method} ${req.originalUrl || req.url}`);
     next();
 });
 
@@ -122,10 +122,17 @@ app.use(cors({
 app.use('/uploads', express.static(path.join(rootDir, 'uploads')));
 app.use('/storage', express.static(path.join(rootDir, 'storage')));
 
+let schemaReady = false;
+const bundledPostgres = process.env.FAMALTH_BUNDLED_POSTGRES === 'true' && Boolean(process.env.DB_DATABASE);
+const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
+
+app.get('/readyz', (_req, res) => {
+    return res.status(schemaReady ? 200 : 503).json({ ready: schemaReady });
+});
+
 // health
 app.get('/health', async (req: Request, res: Response) => {
     try {
-        const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
         // In cloud mode, skip local file checks (license.key / sysConfig.enc not present in cloud)
         if (!isCloudMode) {
             const licensePath = path.join(rootDir, 'license.key');
@@ -146,10 +153,13 @@ app.get('/health', async (req: Request, res: Response) => {
             const configPath = path.join(rootDir, 'config.enc');
             const sysConfigPath = path.join(rootDir, 'sysConfig.enc');
 
-            if (!fs.existsSync(configPath)) {
+            if (!bundledPostgres && !fs.existsSync(configPath)) {
                 return res.json({ success: false, action: 'RECOVER_CONFIG', message: "Configuration missing." });
             }
 
+            if (!schemaReady) {
+                return res.json({ success: false, action: 'STARTING', message: 'The server is preparing the database.' });
+            }
             try {
                 const config = loadConfig();
                 const testDb = new Sequelize(config.db_database, config.db_user, config.db_password, {
@@ -170,6 +180,9 @@ app.get('/health', async (req: Request, res: Response) => {
                 return res.json({ success: false, action: 'AUTO_REINSTALL', message: "System files missing." });
             }
         } else {
+            if (!schemaReady) {
+                return res.json({ success: false, action: 'STARTING', message: 'The server is preparing the database.' });
+            }
             try {
                 await propertyDb.authenticate();
             } catch (dbError) {
@@ -184,12 +197,19 @@ app.get('/health', async (req: Request, res: Response) => {
     }
 });
 
+// Reject cloud API calls while migrations run, including services using the old Render health URL.
+app.use('/api', (_req, res, next) => {
+    if (isCloudMode && !schemaReady) {
+        return res.status(503).json({ success: false, message: 'The server is preparing the database. Please try again shortly.' });
+    }
+    next();
+});
+
 app.use(dbMiddleware);
 app.use(timezoneMiddleware);
 app.use('/api', apiLimiter);
 
 const licensePath = path.join(rootDir, 'license.key');
-const isCloudMode = !!(process.env.IS_CLOUD === 'true' || process.env.DATABASE_URL || process.env.DB_HOST);
 let license: any = { allowed_mode: isCloudMode ? 'ONLINE' : 'OFFLINE' };
 
 if (isCloudMode) {
@@ -213,7 +233,7 @@ if (isCloudMode) {
     try {
         const configPath = path.join(rootDir, 'config.enc');
 
-        if (!process.env.DATABASE_URL && !process.env.DB_HOST && !fs.existsSync(configPath)) {
+        if (!bundledPostgres && !process.env.DATABASE_URL && !process.env.DB_HOST && !fs.existsSync(configPath)) {
             console.log('⚠️ [SYSTEM] config.enc is missing and cloud DB not set. Skipping database boot.');
             console.log('🛡️ [SYSTEM] Server entering Recovery Mode.');
             return;
@@ -640,7 +660,8 @@ if (isCloudMode) {
             console.warn('⚠️ Failed to verify accounting tables:', accErr.message);
         }
 
-        await runMigrations(propertyDb);
+        await runMigrations(propertyDb, { strict: isCloudMode });
+        schemaReady = true;
 
         console.log('✅ Database migrations complete');
         // Note: Model sync disabled to prevent duplicate PostgreSQL constraint index generation. Database migrations manage table schema.
@@ -960,6 +981,8 @@ function gracefulShutdown(signal: string) {
         }
         process.exit(0);
     });
+    // Node 18 leaves idle keep-alive sockets open when the HTTP listener closes.
+    server.closeIdleConnections?.();
 
     // Force exit after 10 seconds if shutdown hangs
     setTimeout(() => {
@@ -970,5 +993,13 @@ function gracefulShutdown(signal: string) {
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+if (process.env.FAMALTH_SERVER_LAUNCHER === 'true') {
+    const commands = require('readline').createInterface({ input: process.stdin });
+    commands.on('line', (line: string) => {
+        if (line !== 'stop') return;
+        commands.close();
+        gracefulShutdown('launcher');
+    });
+}
 
 export default app;

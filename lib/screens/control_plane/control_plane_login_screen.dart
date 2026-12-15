@@ -4,6 +4,7 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/control_plane_storage.dart';
 import '../settings/master_control_plane_screen.dart';
 import 'control_plane_server_dialog.dart';
+import 'partner_onboarding_dialog.dart';
 
 class ControlPlaneLoginScreen extends StatefulWidget {
   const ControlPlaneLoginScreen({super.key});
@@ -22,6 +23,7 @@ class _ControlPlaneLoginScreenState extends State<ControlPlaneLoginScreen> {
   String? _errorMessage;
 
   bool _needsSetup = false;
+  bool _partnerRegistrationOpen = false;
 
   // Two-Step Verification state
   bool _requiresOtp = false;
@@ -54,9 +56,12 @@ class _ControlPlaneLoginScreenState extends State<ControlPlaneLoginScreen> {
       if (res != null && res['success'] == true && mounted) {
         setState(() {
           _needsSetup = res['data']?['needs_setup'] == true;
+          _partnerRegistrationOpen = res['data']?['partner_registration_open'] == true;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _partnerRegistrationOpen = false);
+    }
   }
 
   @override
@@ -1512,6 +1517,18 @@ class _ControlPlaneLoginScreenState extends State<ControlPlaneLoginScreen> {
                                     ),
                                   ],
                                 ),
+                        ),
+                      ],
+
+                      if (_partnerRegistrationOpen && !_requiresOtp) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: _isLoading ? null : () => showDialog<void>(
+                            context: context,
+                            builder: (_) => const PartnerRegistrationDialog(),
+                          ),
+                          icon: const Icon(Icons.person_add_alt_1_outlined),
+                          label: const Text('Register as a Partner'),
                         ),
                       ],
 

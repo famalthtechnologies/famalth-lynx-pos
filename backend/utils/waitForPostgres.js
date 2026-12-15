@@ -12,11 +12,10 @@ async function waitForPostgres() {
     const host = config.db_host || "127.0.0.1";
     const user = config.db_user || "postgres";
     const password = config.db_password;
-    const portsToTry = [
-        Number(config.db_port) || 5432,
-        5432,
-        5433
-    ];
+    const configuredPort = Number(config.db_port) || 5432;
+    const portsToTry = process.env.FAMALTH_BUNDLED_POSTGRES === 'true'
+        ? [configuredPort]
+        : [configuredPort, 5432, 5433];
     let retries = 30;
     while (retries > 0) {
         for (const port of portsToTry) {

@@ -11,6 +11,7 @@ exports.uploadBackupViaScript = uploadBackupViaScript;
 exports.cleanOldBackups = cleanOldBackups;
 exports.restoreLatestBackup = restoreLatestBackup;
 exports.uploadFambakToDrive = uploadFambakToDrive;
+const outletCountry_1 = require("../utils/outletCountry");
 const fs_1 = __importDefault(require("fs"));
 const crypto_1 = __importDefault(require("crypto"));
 const child_process_1 = require("child_process");
@@ -36,12 +37,13 @@ async function isOnline() {
         return false;
     }
 }
-async function sendToGoogleScript(payload) {
+async function sendToGoogleScript(payload, timeoutMs = 45_000) {
     try {
         const response = await fetch(WEB_APP_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -61,6 +63,9 @@ async function sendToGoogleScript(payload) {
         return data;
     }
     catch (error) {
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+            throw new Error('Google backup service timed out. Check the server’s connection to Google and retry.', { cause: error });
+        }
         console.error(`[DRIVE_SERVICE] Cloud communication failed: ${error.message}`);
         throw error;
     }
@@ -71,7 +76,7 @@ async function sendToGoogleScript(payload) {
 async function upsertClient(client) {
     if (!client || !client.outlet_code) {
         console.error("[DRIVE_SERVICE] upsertClient called with invalid client object.");
-        return;
+        return false;
     }
     const newRow = [
         client.client_id || "",
@@ -89,17 +94,23 @@ async function upsertClient(client) {
         client.tax_id || "",
         client.pin || ""
     ];
+    const country = (0, outletCountry_1.normalizeOutletCountry)(client.country);
+    const headers = country ? [...HEADERS, 'country'] : HEADERS;
+    if (country)
+        newRow.push(country);
     try {
         await sendToGoogleScript({
             action: 'upsert_client',
             sheetId: SHEET_ID,
-            headers: HEADERS,
+            headers,
             newRow: newRow
         });
         log(`Client ${client.outlet_code} upserted in Google Sheets successfully`);
+        return true;
     }
     catch (err) {
         console.error(`[DRIVE_SERVICE] Sheet upsert failed for ${client.outlet_code}:`, err.message);
+        return false;
     }
 }
 // ---------------------------------------------------------
@@ -134,7 +145,7 @@ async function uploadBackupViaScript(filePath, fileName, targetFolderId) {
             filename: fileName,
             mimeType: "application/octet-stream",
             base64: base64Data
-        });
+        }, 5 * 60_000);
         log(`Upload success! File ID: ${res.fileId}`);
     }
     catch (error) {
@@ -193,17 +204,9 @@ async function restoreLatestBackup(folderId, db_name) {
 }
 async function uploadFambakToDrive(filePath, fileName, outletCode) {
     try {
-        if (!(await isOnline())) {
-            return { success: false, message: 'No internet connection detected; Google Drive sync skipped.' };
-        }
         let folderId = ROOT_FOLDER_ID;
         if (outletCode && outletCode !== 'ALL' && outletCode !== 'ENTERPRISE_ALL') {
-            try {
-                folderId = await createClientFolder(outletCode);
-            }
-            catch (_) {
-                folderId = ROOT_FOLDER_ID;
-            }
+            folderId = await createClientFolder(outletCode);
         }
         if (!folderId) {
             return { success: false, message: 'Google Drive folder ID not configured in system credentials.' };
@@ -215,7 +218,7 @@ async function uploadFambakToDrive(filePath, fileName, outletCode) {
             filename: fileName,
             mimeType: 'application/octet-stream',
             base64: base64Data
-        });
+        }, 5 * 60_000);
         await cleanOldBackups(folderId).catch(() => { });
         log('Fambak archive ' + fileName + ' stored on Google Drive (File ID: ' + (res?.fileId || 'ok') + ')');
         return { success: true, message: 'Backup successfully stored on Google Drive!', fileId: res?.fileId };
