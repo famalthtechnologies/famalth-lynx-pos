@@ -17,7 +17,6 @@ import '../../controllers/reports/stock_in_report_controller.dart';
 import '../../controllers/sales/sales_controller.dart';
 import '../../controllers/settings/property_info_controller.dart';
 import '../../controllers/settings/system_settings_controller.dart';
-import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/printing/pos_invoice_printer.dart';
 import '../../models/reports/sales_report_model.dart';
@@ -129,9 +128,6 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
   final ctrl = SalesReportController();
   final purchaseCtrl = StockInReportController();
   final propertyCtrl = PropertyInfoController();
-  final _transferCtrl = StockTransferController();
-  Map<String, dynamic>? _hierarchyData;
-  int? _selectedOutletId;
   final _fromCtrl = TextEditingController();
   final _toCtrl = TextEditingController();
   final _itemSearchCtrl = TextEditingController();
@@ -270,94 +266,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     }).catchError((_) => null);
     propertyCtrl.load();
     _syncDates();
-    _initData();
-  }
-
-  Future<void> _initData() async {
-    await _loadOutletHierarchy();
-    if (_selectedOutletId != null) {
-      ctrl.outletId = _selectedOutletId;
-    }
-    await _loadReports();
-  }
-
-  Future<void> _loadOutletHierarchy() async {
-    final data = await _transferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _hierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedOutletId == null && currentOutletId != null) {
-          _selectedOutletId = currentOutletId;
-          ctrl.outletId = currentOutletId;
-        }
-      });
-    }
-  }
-
-  Widget _buildOutletScopeSelector() {
-    final outlets = (_hierarchyData?['all_outlets'] as List?) ?? [];
-    final seenOutletIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in outlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenOutletIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Report View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: (_selectedOutletId == -1 || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
-                      ? _selectedOutletId
-                      : -1,
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: -1,
-                      child: Text('🌐 All Linked Outlets (Combined Report)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                    ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-                      return DropdownMenuItem<int?>(
-                        value: o['id'],
-                        child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-                      );
-                    }).toList(),
-                  ],
-                  onChanged: (val) async {
-                    setState(() {
-                      _selectedOutletId = val;
-                      ctrl.outletId = val;
-                    });
-                    await ctrl.load();
-                    setState(() {});
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    _loadReports();
   }
 
   @override
@@ -3220,7 +3129,6 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _buildOutletScopeSelector(),
               _buildTopFilters(),
               const SizedBox(height: 16),
               _buildSummaryRow(),

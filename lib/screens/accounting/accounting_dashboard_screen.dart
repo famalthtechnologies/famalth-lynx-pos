@@ -22,34 +22,19 @@ class AccountingDashboardScreen extends StatefulWidget {
 class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
   final StockTransferController _transferCtrl = StockTransferController();
 
-  int? _selectedOutletId; // null means ALL combined
-  List<dynamic> _allOutlets = [];
-  bool _isLoadingOutlets = true;
+  Map<String, dynamic>? _currentOutlet;
 
   @override
   void initState() {
     super.initState();
-    _loadOutlets();
+    _loadCurrentOutlet();
   }
 
-  Future<void> _loadOutlets() async {
+  Future<void> _loadCurrentOutlet() async {
     final hierarchy = await _transferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _isLoadingOutlets = false;
-        if (hierarchy != null) {
-          final current = hierarchy['current_outlet'];
-          final children = (hierarchy['child_outlets'] as List?) ?? [];
-          final list = <dynamic>[];
-          if (current != null) list.add(current);
-          list.addAll(children);
-          _allOutlets = list;
-          if (_selectedOutletId == null && current != null && current['id'] != null) {
-            _selectedOutletId = current['id'];
-          }
-        }
-      });
-    }
+    final currentOutlet = hierarchy?['current_outlet'];
+    if (!mounted || currentOutlet is! Map<String, dynamic>) return;
+    setState(() => _currentOutlet = currentOutlet);
   }
 
   @override
@@ -58,12 +43,10 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
     const tealColor = Color(0xFF0F766E);
     const bgColor = Color(0xFFF4F6F9);
 
-    final selectedOutlet = _allOutlets.firstWhere(
-      (o) => o['id'] == _selectedOutletId,
-      orElse: () => _allOutlets.isNotEmpty ? _allOutlets.first : null,
-    );
-    final rawOutletCountry = selectedOutlet?['country']?.toString().trim() ?? '';
-    final isIndia = rawOutletCountry.isNotEmpty && CountryTaxHelper.isIndiaCountry(rawOutletCountry);
+    final outletName = _currentOutlet?['outlet_name']?.toString().trim() ?? '';
+    final outletId = _currentOutlet?['id']?.toString();
+    final outletCountry = _currentOutlet?['country']?.toString().trim() ?? '';
+    final isIndia = outletCountry.isNotEmpty && CountryTaxHelper.isIndiaCountry(outletCountry);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -132,71 +115,6 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Accounting Outlet Scope Filter Bar
-              Builder(
-                builder: (_) {
-                  final seenOutletIds = <int>{};
-                  final uniqueOutlets = <Map<String, dynamic>>[];
-                  for (final raw in _allOutlets) {
-                    if (raw is Map) {
-                      final m = Map<String, dynamic>.from(raw);
-                      final id = int.tryParse('${m['id']}');
-                      if (id != null && seenOutletIds.add(id)) {
-                        uniqueOutlets.add(m);
-                      }
-                    }
-                  }
-
-                  if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-                  return Card(
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    color: Colors.white,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.storefront_outlined, color: primaryColor),
-                          const SizedBox(width: 12),
-                          const Text(
-                            'Accounting Scope:',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<int?>(
-                                isExpanded: true,
-                                value: (_selectedOutletId == null || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
-                                    ? _selectedOutletId
-                                    : null,
-                                hint: const Text('All Linked Outlets (Combined Accounting)'),
-                                items: [
-                                  const DropdownMenuItem<int?>(
-                                    value: null,
-                                    child: Text('🌐 All Outlets (Combined Enterprise Accounting)', style: TextStyle(fontWeight: FontWeight.bold)),
-                                  ),
-                                  ...uniqueOutlets.map<DropdownMenuItem<int?>>((outlet) {
-                                    return DropdownMenuItem<int?>(
-                                      value: outlet['id'],
-                                      child: Text('🏬 ${outlet['outlet_name']} (${outlet['outlet_code']})'),
-                                    );
-                                  }).toList(),
-                                ],
-                                onChanged: (val) {
-                                  setState(() => _selectedOutletId = val);
-                                },
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-
               // Welcome Banner
               Container(
                 width: double.infinity,
@@ -215,28 +133,8 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            selectedOutlet == null
-                                ? 'SCOPE: ALL LINKED OUTLETS (COMBINED)'
-                                : 'SCOPE: ${selectedOutlet['outlet_name'].toString().toUpperCase()}',
-                            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
                     Text(
-                      selectedOutlet == null
-                          ? 'Combined Financial Ledger & Enterprise Accounting'
-                          : '${selectedOutlet['outlet_name']} Financial Ledger',
+                      outletName.isEmpty ? 'Financial Ledger' : '$outletName Financial Ledger',
                       style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 4),
@@ -263,7 +161,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                           : 'Configure company bank accounts & track live balances',
                       icon: Icons.account_balance,
                       color: primaryColor,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BankAccountsScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BankAccountsScreen())),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -274,7 +172,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       subtitle: 'View double-entry ledger accounts hierarchy and opening balances',
                       icon: Icons.account_tree,
                       color: tealColor,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChartOfAccountsScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChartOfAccountsScreen())),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -285,7 +183,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       subtitle: 'Manage loans, capital asset investments, and auto-debit EMI schedules',
                       icon: Icons.domain,
                       color: Colors.indigo,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LoanEmiScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoanEmiScreen())),
                     ),
                   ),
                 ],
@@ -302,7 +200,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                 icon: Icons.receipt_long,
                 color: const Color(0xFF0B5CAD),
                 isFullWidth: true,
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AccountingVouchersScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountingVouchersScreen())),
               ),
               const SizedBox(height: 24),
 
@@ -318,7 +216,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       subtitle: 'Verify double-entry arithmetic accuracy across all debit & credit ledgers',
                       icon: Icons.balance,
                       color: Colors.indigo,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TrialBalanceScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrialBalanceScreen())),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -329,7 +227,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       subtitle: 'Real-time Trading revenue, Cost of Goods Sold, and Net Income statement',
                       icon: Icons.show_chart,
                       color: Colors.green.shade800,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfitLossScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfitLossScreen())),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -340,12 +238,12 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                       subtitle: 'Comprehensive financial position report (Assets = Liabilities + Equity)',
                       icon: Icons.assessment,
                       color: Colors.purple.shade800,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BalanceSheetScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceSheetScreen())),
                     ),
                   ),
                 ],
               ),
-              if (isIndia) ...[
+              if (isIndia && outletId != null) ...[
                 const SizedBox(height: 24),
 
                 // Section 4: Statutory Tax Compliance & Filing (GST & ITR)
@@ -360,7 +258,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                         subtitle: 'B2B and B2CS tax breakdowns, HSN register, and GSTR-1 draft export',
                         icon: Icons.account_balance_wallet,
                         color: tealColor,
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => GstComplianceScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => GstComplianceScreen(outletId: outletId))),
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -371,7 +269,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                         subtitle: 'Section 44AD Presumptive Taxation (6% digital / 8% cash deemed profit), Advance Tax schedule, and ITR-4 JSON exporter',
                         icon: Icons.assignment_turned_in,
                         color: const Color(0xFF1E3A8A),
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ItrFilingScreen(outletId: _selectedOutletId?.toString() ?? 'ALL'))),
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ItrFilingScreen(outletId: outletId))),
                       ),
                     ),
                   ],

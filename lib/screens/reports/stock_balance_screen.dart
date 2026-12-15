@@ -12,7 +12,6 @@ import 'package:syncfusion_flutter_charts/charts.dart';
 import 'package:intl/intl.dart';
 import 'expiry_tracker_screen.dart';
 import '../../controllers/reports/stock_balance_controller.dart';
-import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../../core/currency/currency_service.dart';
 import '../../models/reports/stock_item_model.dart';
 import '../../utils/pdf_report_builder.dart';
@@ -26,9 +25,6 @@ class StockBalanceScreen extends StatefulWidget {
 
 class _StockBalanceScreenState extends State<StockBalanceScreen> {
   final ctrl = StockBalanceController();
-  final _transferCtrl = StockTransferController();
-  Map<String, dynamic>? _hierarchyData;
-  int? _selectedOutletId;
   final searchCtrl = TextEditingController();
   final ScrollController _horizontalScrollController = ScrollController();
 
@@ -38,93 +34,7 @@ class _StockBalanceScreenState extends State<StockBalanceScreen> {
   @override
   void initState() {
     super.initState();
-    _initData();
-  }
-
-  Future<void> _initData() async {
-    await _loadOutletHierarchy();
-    if (_selectedOutletId != null) {
-      ctrl.outletId = _selectedOutletId;
-    }
-    await ctrl.load();
-  }
-
-  Future<void> _loadOutletHierarchy() async {
-    final data = await _transferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _hierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedOutletId == null && currentOutletId != null) {
-          _selectedOutletId = currentOutletId;
-          ctrl.outletId = _selectedOutletId;
-        }
-      });
-    }
-  }
-
-  Widget _buildOutletScopeSelector() {
-    final outlets = (_hierarchyData?['all_outlets'] as List?) ?? [];
-    final seenOutletIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in outlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenOutletIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Stock View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: (_selectedOutletId == -1 || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
-                      ? _selectedOutletId
-                      : -1,
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: -1,
-                      child: Text('🌐 All Linked Outlets (Combined Inventory Stock)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                    ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-                      return DropdownMenuItem<int?>(
-                        value: o['id'],
-                        child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-                      );
-                    }).toList(),
-                  ],
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedOutletId = val;
-                      ctrl.outletId = val;
-                    });
-                    ctrl.load();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    ctrl.load();
   }
 
   @override
@@ -436,7 +346,6 @@ class _StockBalanceScreenState extends State<StockBalanceScreen> {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                _buildOutletScopeSelector(),
                 _filterBar(),
                 const SizedBox(height: 12),
                 _kpiWrap(),

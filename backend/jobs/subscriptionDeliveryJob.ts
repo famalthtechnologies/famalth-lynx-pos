@@ -1,7 +1,10 @@
 import cron from 'node-cron';
 import { Op } from 'sequelize';
 import { Request, Response } from 'express';
-const { createLedgerEntry } = require('../services/cashLedger.service');
+import { outletTaxLabel, registeredOutletProfile } from '../utils/outletCountry';
+import {
+    findSubscriptionQuantityAdvance, subscriptionConsumedQtyForDay, subscriptionTotalConsumedQty
+} from '../services/subscriptionUsage.service';
 
 const lastRunDateByOutlet = new Map<string | number, string>();
 let globalLastRunDate: string | null = null;
@@ -24,7 +27,7 @@ function log(msg: string, isError: boolean = false): void {
 }
 
 async function nextSubscriptionSaleNumber(db: any, outletId: string | number, today: string, transaction: any) {
-    const prefix = 'SUB-' + today.replace(/-/g, '') + '-';
+    const prefix = 'DRAFT-SUB-' + today.replace(/-/g, '') + '-';
     const [row] = await db.query(
         "SELECT COALESCE(MAX(substring(sale_no FROM '[0-9]+$')::bigint), 0) + 1 AS n " +
         "FROM sales_headers WHERE outlet_id = :outletId AND sale_no ~ :pattern",
@@ -48,17 +51,20 @@ function salesQuantity(value: unknown, itemId: number): number {
     return rounded;
 }
 
-export async function createDraftForSubscription(db: any, sub: any, outletId: string | number, today: string): Promise<number | null> {
-    if (!recurringDeliverySubscription(sub)) return null;
+export async function createDraftForSubscription(
+    db: any, sub: any, outletId: string | number, today: string
+): Promise<number | null | undefined> {
+    if (!recurringDeliverySubscription(sub) || sub.active_subscription === false
+        || (sub.status && sub.status !== 'ACTIVE')
+        || sub.start_date > today || sub.end_date < today) return undefined;
+
     let transaction;
     try {
         transaction = await db.transaction();
-        const saleNo = await nextSubscriptionSaleNumber(db, outletId, today, transaction);
-
-        // Check if there are multi-item mappings
         const subItems = await db.models.milk_subscription_items.findAll({
             where: { subscription_id: sub.id },
             include: [{ model: db.models.item_master, as: 'item', where: { outlet_id: outletId }, required: false }],
+            order: [['id', 'ASC']],
             transaction
         });
 
@@ -66,44 +72,69 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
         let totalQty = 0;
         let subTotal = 0;
 
-        if (subItems && subItems.length > 0) {
-            for (const sItem of subItems) {
-                const qty = salesQuantity(sItem.daily_qty, sItem.item_id);
-                if (qty === 0) continue;
-                if (!sItem.item) throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
-                const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
-                const lineAmt = rate * qty;
-                totalQty += qty;
-                subTotal += lineAmt;
-                lines.push({
-                    item_id: sItem.item_id,
-                    item_master: sItem.item,
-                    qty,
-                    rate,
-                    amount: lineAmt
-                });
+        const configuredItems = subItems.length > 0 ? subItems : [{
+            item_id: sub.item_id,
+            daily_qty: sub.daily_allowed_qty,
+            item: sub.item || sub.item_master
+        }];
+        const balances = new Map<number, { usedToday: number; remainingQty: number }>();
+        let positiveLimit = false;
+        for (const configured of configuredItems) {
+            const dailyQty = salesQuantity(configured.daily_qty, configured.item_id);
+            if (dailyQty === 0) continue;
+            positiveLimit = true;
+            if (!configured.item) {
+                throw new Error('Subscription item ' + configured.item_id + ' is missing for outlet ' + outletId);
             }
-        } else if (sub.item || sub.item_master) {
-            const itemMaster = sub.item || sub.item_master;
-            const rate = parseFloat(itemMaster.retail_sale_price ?? itemMaster.rate ?? 0);
-            const qty = salesQuantity(sub.daily_allowed_qty, sub.item_id);
-            if (qty === 0) throw new Error('No positive daily delivery quantity is configured.');
-            const lineAmt = rate * qty;
-            totalQty = qty;
-            subTotal = lineAmt;
+            let balance = balances.get(configured.item_id);
+            if (!balance) {
+                const usedToday = await subscriptionConsumedQtyForDay(
+                    db, outletId, sub.id, today, transaction, configured.item_id
+                );
+                const advance = await findSubscriptionQuantityAdvance(
+                    db, outletId, sub.id, configured.item_id, transaction
+                );
+                let remainingQty = advance ? Number(advance.available_qty) : Infinity;
+                const bonusQty = configured.item_id === sub.item_id ? Number(sub.bonus_qty || 0) : 0;
+                if (advance && bonusQty > 0) {
+                    const totalUsed = await subscriptionTotalConsumedQty(
+                        db, outletId, sub.id, configured.item_id, transaction
+                    );
+                    remainingQty = Math.min(remainingQty + bonusQty, Number(advance.original_qty) + bonusQty - totalUsed);
+                }
+                balance = { usedToday, remainingQty };
+                balances.set(configured.item_id, balance);
+            }
+            const qty = Number(Math.max(0, Math.min(
+                dailyQty - balance.usedToday, balance.remainingQty
+            )).toFixed(2));
+            balance.usedToday = Math.max(0, balance.usedToday - dailyQty);
+            balance.remainingQty -= qty;
+            if (qty === 0) continue;
+
+            const rate = parseFloat(configured.rate_override ?? configured.item.retail_sale_price ?? configured.item.rate ?? 0);
+            const amount = rate * qty;
+            totalQty += qty;
+            subTotal += amount;
             lines.push({
-                item_id: sub.item_id,
-                item_master: itemMaster,
+                item_id: configured.item_id,
+                item_master: configured.item,
                 qty,
                 rate,
-                amount: lineAmt
+                amount
             });
         }
 
-        if (lines.length === 0) {
+        if (!positiveLimit) {
             throw new Error('No items with a positive daily delivery quantity are configured.');
         }
+        if (lines.length === 0) {
+            await transaction.rollback();
+            return undefined;
+        }
 
+        const saleNo = await nextSubscriptionSaleNumber(db, outletId, today, transaction);
+        const profile = await registeredOutletProfile(db, Number(outletId), transaction);
         const dailyDeliveryCharge = parseFloat(sub.delivery_charge_amount || 0.0);
         const dailyDeliveryGstPercent = parseFloat(sub.delivery_charge_gst_percent || 0.0);
         const dailyDeliveryTaxAmount = parseFloat(sub.delivery_charge_tax_amount || 0.0);
@@ -117,7 +148,7 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
                 taxable: dailyDeliveryGstPercent > 0,
                 autoApply: true,
                 isEnabled: true,
-                taxType: 'GST',
+                taxType: outletTaxLabel(profile.billing_country),
                 taxPercent: dailyDeliveryGstPercent,
                 taxAmount: dailyDeliveryTaxAmount
             }
@@ -130,10 +161,11 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
             outlet_id: outletId, sale_no: saleNo, sale_date: new Date(today),
             customer_name: sub.customer_name || 'Subscription Customer',
             customer_phone: sub.customer_phone || '', customer_address: sub.customer_address || '',
-            customer_gstin: sub.customer_gstin || null, payment_mode: 'CASH',
+            customer_gstin: sub.customer_gstin || null, payment_mode: 'UNSETTLED',
             payment_reference: null, initial_amount_paid: 0, amount_paid: 0,
             change_amount: 0, balance_due: totalPayable, order_type: 'B2C',
-            billing_country: 'India', billing_tax_mode: 'CGST_SGST', bill_format: 'A4',
+            billing_country: profile.billing_country, billing_tax_mode: profile.billing_tax_mode,
+            currency_code: profile.base_currency_code, bill_format: 'A4',
             tax_percent: 0, total_qty: totalQty, sub_total: subTotal, taxable_amount: subTotal,
             cgst_amount: 0, sgst_amount: 0, igst_amount: 0, total_tax: 0,
             tax_breakup: [], charges: charges, charge_total: dailyDeliveryCharge, charge_tax_total: dailyDeliveryTaxAmount,
@@ -144,19 +176,18 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
             status: 'DRAFT', version_no: 1, is_latest: true, is_deleted: false,
         }, { transaction });
 
-        if (db.models.sales_items) {
-            for (const ln of lines) {
-                await db.models.sales_items.create({
-                    outlet_id: outletId, sale_id: header.id, item_id: ln.item_id,
-                    item_code: ln.item_master.item_code||'', item_name: ln.item_master.item_name||'',
-                    hsn_sac_code: ln.item_master.hsn_sac_code || '', batch_no: null, expiry_date: null,
-                    qty: ln.qty, original_qty: ln.qty, unit: ln.item_master.unit||'PCS', rate: ln.rate, amount: ln.amount,
-                    tax_percent: 0, cgst_percent: 0, sgst_percent: 0, igst_percent: 0, cess_percent: 0,
-                    taxable_amount: ln.amount, cgst_amount: 0, sgst_amount: 0, igst_amount: 0,
-                    cess_amount: 0, tax_amount: 0, discount_percent: 0, discount_amount: 0,
-                    scheme_id: null, scheme_name: null, is_scheme_free: true, is_advance_free: false,
-                }, { transaction });
-            }
+        for (const ln of lines) {
+            await db.models.sales_items.create({
+                sale_id: header.id, item_id: ln.item_id,
+                item_code: ln.item_master.item_code||'', item_name: ln.item_master.item_name||'',
+                hsn_sac_code: ln.item_master.hsn_sac_code || '',
+                qty: ln.qty, original_qty: ln.qty, unit: ln.item_master.unit||'PCS', rate: ln.rate, amount: ln.amount,
+                tax_type: ln.item_master.tax_type || outletTaxLabel(profile.billing_country),
+                tax_percent: ln.item_master.tax_percent || 0,
+                taxable_amount: ln.amount, tax_amount: 0, line_discount: 0,
+                line_total: ln.amount, net_amount: ln.amount,
+                is_scheme_free: false, is_advance_free: false,
+            }, { transaction });
         }
         await transaction.commit();
         log('Draft created sub=' + sub.id + ' sale=' + saleNo + ' outlet=' + outletId);
@@ -164,317 +195,6 @@ export async function createDraftForSubscription(db: any, sub: any, outletId: st
     } catch (err: any) {
         if (transaction && !transaction.finished) await transaction.rollback();
         log('Draft create failed sub=' + sub.id + ': ' + err.message, true);
-        return null;
-    }
-}
-
-export async function createAcceptedSaleForSubscription(db: any, sub: any, outletId: string | number, today: string): Promise<number | null> {
-    if (!recurringDeliverySubscription(sub)) return null;
-    let transaction;
-    try {
-        transaction = await db.transaction();
-        const saleNo = await nextSubscriptionSaleNumber(db, outletId, today, transaction);
-
-        // Check if there are multi-item mappings
-        const subItems = await db.models.milk_subscription_items.findAll({
-            where: { subscription_id: sub.id },
-            include: [{ model: db.models.item_master, as: 'item', where: { outlet_id: outletId }, required: false }],
-            transaction
-        });
-
-        const lines: any[] = [];
-        let totalQty = 0;
-        let subTotal = 0;
-        let totalTax = 0;
-        let totalCgst = 0;
-        let totalSgst = 0;
-
-        if (subItems && subItems.length > 0) {
-            for (const sItem of subItems) {
-                const qty = salesQuantity(sItem.daily_qty, sItem.item_id);
-                if (qty === 0) continue;
-                if (!sItem.item) throw new Error('Subscription item ' + sItem.item_id + ' is missing for outlet ' + outletId);
-                const isTaxInclusive = String(sItem.item.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || sItem.item.is_tax_inclusive === true;
-                const rate = parseFloat(sItem.rate_override ?? sItem.item.retail_sale_price ?? sItem.item.rate ?? 0);
-                const amt = rate * qty;
-                totalQty += qty;
-                subTotal += amt;
-
-                const taxPercent = parseFloat(sItem.item.tax_percent || 0.0);
-                let taxableAmount = amt;
-                let taxAmount = 0;
-                let lineTotal = amt;
-
-                if (isTaxInclusive) {
-                    if (taxPercent > 0) {
-                        taxableAmount = parseFloat((amt / (1 + taxPercent / 100)).toFixed(2));
-                        taxAmount = parseFloat((amt - taxableAmount).toFixed(2));
-                    } else {
-                        taxableAmount = amt;
-                        taxAmount = 0;
-                    }
-                    lineTotal = amt;
-                } else {
-                    taxableAmount = amt;
-                    taxAmount = parseFloat(((amt * taxPercent) / 100).toFixed(2));
-                    lineTotal = amt + taxAmount;
-                }
-
-                totalTax += taxAmount;
-                const halfRate = taxPercent / 2;
-                const halfAmount = parseFloat((taxAmount / 2).toFixed(2));
-                const sgstAmount = parseFloat((taxAmount - halfAmount).toFixed(2));
-                totalCgst += halfAmount;
-                totalSgst += sgstAmount;
-
-                const taxBreakup = taxPercent > 0 ? [
-                    {
-                        code: 'CGST',
-                        label: `CGST ${halfRate % 1 === 0 ? halfRate.toFixed(0) : halfRate.toFixed(2)}%`,
-                        taxType: 'GST',
-                        tax_type: 'GST',
-                        rate: halfRate,
-                        taxableAmount: taxableAmount,
-                        taxable_amount: taxableAmount,
-                        taxAmount: halfAmount,
-                        tax_amount: halfAmount
-                    },
-                    {
-                        code: 'SGST',
-                        label: `SGST ${halfRate % 1 === 0 ? halfRate.toFixed(0) : halfRate.toFixed(2)}%`,
-                        taxType: 'GST',
-                        tax_type: 'GST',
-                        rate: halfRate,
-                        taxableAmount: taxableAmount,
-                        taxable_amount: taxableAmount,
-                        taxAmount: sgstAmount,
-                        tax_amount: sgstAmount
-                    }
-                ] : [];
-
-                lines.push({
-                    item_id: sItem.item_id,
-                    item_master: sItem.item,
-                    qty,
-                    rate,
-                    amount: amt,
-                    taxableAmount,
-                    taxPercent,
-                    taxAmount,
-                    halfRate,
-                    halfAmount,
-                    lineTotal,
-                    taxBreakup
-                });
-            }
-        } else if (sub.item || sub.item_master) {
-            const itemMaster = sub.item || sub.item_master;
-            const isTaxInclusive = String(itemMaster?.tax_type || '').toUpperCase() === 'GST_INCLUSIVE' || itemMaster?.is_tax_inclusive === true;
-            const rate = parseFloat(itemMaster.retail_sale_price ?? itemMaster.rate ?? 0);
-            const qty = salesQuantity(sub.daily_allowed_qty, sub.item_id);
-            if (qty === 0) throw new Error('No positive daily delivery quantity is configured.');
-            const amt = rate * qty;
-            totalQty = qty;
-            subTotal = amt;
-
-            const taxPercent = parseFloat(itemMaster.tax_percent || 0.0);
-            let taxableAmount = amt;
-            let taxAmount = 0;
-            let lineTotal = amt;
-
-            if (isTaxInclusive) {
-                if (taxPercent > 0) {
-                    taxableAmount = parseFloat((amt / (1 + taxPercent / 100)).toFixed(2));
-                    taxAmount = parseFloat((amt - taxableAmount).toFixed(2));
-                } else {
-                    taxableAmount = amt;
-                    taxAmount = 0;
-                }
-                lineTotal = amt;
-            } else {
-                taxableAmount = amt;
-                taxAmount = parseFloat(((amt * taxPercent) / 100).toFixed(2));
-                lineTotal = amt + taxAmount;
-            }
-
-            totalTax = taxAmount;
-            const halfRate = taxPercent / 2;
-            const halfAmount = parseFloat((taxAmount / 2).toFixed(2));
-            totalCgst = halfAmount;
-            totalSgst = parseFloat((taxAmount - halfAmount).toFixed(2));
-
-            const taxBreakup = taxPercent > 0 ? [
-                {
-                    code: 'CGST',
-                    label: `CGST ${halfRate % 1 === 0 ? halfRate.toFixed(0) : halfRate.toFixed(2)}%`,
-                    taxType: 'GST',
-                    tax_type: 'GST',
-                    rate: halfRate,
-                    taxableAmount: taxableAmount,
-                    taxable_amount: taxableAmount,
-                    taxAmount: halfAmount,
-                    tax_amount: halfAmount
-                },
-                {
-                    code: 'SGST',
-                    label: `SGST ${halfRate % 1 === 0 ? halfRate.toFixed(0) : halfRate.toFixed(2)}%`,
-                    taxType: 'GST',
-                    tax_type: 'GST',
-                    rate: halfRate,
-                    taxableAmount: taxableAmount,
-                    taxable_amount: taxableAmount,
-                    taxAmount: totalSgst,
-                    tax_amount: totalSgst
-                }
-            ] : [];
-
-            lines.push({
-                item_id: sub.item_id,
-                item_master: itemMaster,
-                qty,
-                rate,
-                amount: amt,
-                taxableAmount,
-                taxPercent,
-                taxAmount,
-                halfRate,
-                halfAmount,
-                lineTotal,
-                taxBreakup
-            });
-        }
-
-        if (lines.length === 0) {
-            throw new Error('No items with a positive daily delivery quantity are configured.');
-        }
-
-        const dailyDeliveryCharge = parseFloat(sub.delivery_charge_amount || 0.0);
-        const dailyDeliveryGstPercent = parseFloat(sub.delivery_charge_gst_percent || 0.0);
-        const dailyDeliveryTaxAmount = parseFloat(sub.delivery_charge_tax_amount || 0.0);
-
-        const charges = dailyDeliveryCharge > 0 ? [
-            {
-                name: 'Subscription Delivery',
-                code: 'DELIVERY',
-                amount: dailyDeliveryCharge,
-                calculationValue: dailyDeliveryCharge,
-                taxable: dailyDeliveryGstPercent > 0,
-                autoApply: true,
-                isEnabled: true,
-                taxType: 'GST',
-                taxPercent: dailyDeliveryGstPercent,
-                taxAmount: dailyDeliveryTaxAmount
-            }
-        ] : [];
-
-        const totalChargesAmount = dailyDeliveryCharge + dailyDeliveryTaxAmount;
-        const netAmount = totalChargesAmount;
-        const totalLineTotals = lines.reduce((sum, ln) => sum + ln.lineTotal, 0);
-        const deductionAmount = totalLineTotals + totalChargesAmount;
-
-        const combinedTaxBreakups: any[] = [];
-        for (const ln of lines) {
-            combinedTaxBreakups.push(...ln.taxBreakup);
-        }
-
-        const header = await db.models.sales_headers.create({
-            outlet_id: outletId, sale_no: saleNo, sale_date: new Date(today),
-            customer_name: sub.customer_name || 'Subscription Customer',
-            customer_phone: sub.customer_phone || '', customer_address: sub.customer_address || '',
-            customer_gstin: sub.customer_gstin || null, payment_mode: 'CASH',
-            payment_reference: null, initial_amount_paid: netAmount, amount_paid: netAmount,
-            change_amount: 0, balance_due: 0, order_type: 'B2C',
-            billing_country: 'India', billing_tax_mode: 'CGST_SGST', bill_format: 'A4',
-            tax_percent: 0, total_qty: totalQty, sub_total: subTotal, taxable_amount: subTotal,
-            cgst_amount: totalCgst, sgst_amount: totalSgst, igst_amount: 0, total_tax: totalTax,
-            tax_breakup: combinedTaxBreakups, charges: charges, charge_total: dailyDeliveryCharge, charge_tax_total: dailyDeliveryTaxAmount,
-            total_discount: totalLineTotals, round_off_amount: 0, net_amount: netAmount,
-            notes: '[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + ' | ' + (sub.customer_name||''),
-            status: 'COMPLETED', version_no: 1, is_latest: true, is_deleted: false,
-        }, { transaction });
-
-        for (const ln of lines) {
-            if (db.models.sales_items) {
-                await db.models.sales_items.create({
-                    outlet_id: outletId, sale_id: header.id, item_id: ln.item_id,
-                    item_code: ln.item_master.item_code||'', item_name: ln.item_master.item_name||'',
-                    hsn_sac_code: ln.item_master.hsn_sac_code || '', batch_no: null, expiry_date: null,
-                    qty: ln.qty, original_qty: ln.qty, unit: ln.item_master.unit||'PCS', rate: ln.rate, amount: ln.amount,
-                    tax_percent: ln.taxPercent, cgst_percent: ln.halfRate, sgst_percent: ln.halfRate, igst_percent: 0, cess_percent: 0,
-                    taxable_amount: ln.amount, cgst_amount: ln.halfAmount, sgst_amount: ln.halfAmount, igst_amount: 0,
-                    cess_amount: 0, tax_amount: ln.taxAmount, discount_percent: 0, discount_amount: 0,
-                    scheme_id: null, scheme_name: null, is_scheme_free: false, is_advance_free: true,
-                    line_total: ln.lineTotal, net_amount: ln.lineTotal, tax_breakup: ln.taxBreakup
-                }, { transaction });
-            }
-
-            if (db.models.milk_subscription_consumptions) {
-                await db.models.milk_subscription_consumptions.create({
-                    outlet_id: outletId, subscription_id: sub.id, sale_id: header.id,
-                    item_id: ln.item_id, txn_date: new Date(today),
-                    cart_qty: ln.qty, covered_qty: ln.qty, excess_qty: 0, source: 'AUTO_JOB',
-                    rate: parseFloat((ln.lineTotal / ln.qty).toString()).toFixed(2),
-                    covered_amount: parseFloat(ln.lineTotal.toString()).toFixed(2),
-                }, { transaction });
-            }
-
-            const advance = await db.models.customer_item_advances.findOne({
-                where: {
-                    outlet_id: outletId,
-                    item_id: ln.item_id,
-                    [Op.or]: [
-                        { source_sale_id: sub.id },
-                        { note: { [Op.iLike]: `%Subscription #${sub.id}%` } }
-                    ]
-                },
-                transaction,
-                lock: transaction.LOCK.UPDATE
-            });
-            if (advance) {
-                const currentAvailable = parseFloat(advance.available_qty ?? 0);
-                const nextAvailable = Math.max(currentAvailable - ln.qty, 0);
-                await advance.update({ available_qty: nextAvailable }, { transaction });
-            }
-        }
-
-        const cashAdvance = await db.models.customer_advances.findOne({
-            where: {
-                outlet_id: outletId,
-                [Op.or]: [
-                    { source_sale_id: sub.id },
-                    { reference_no: `SUBSCRIPTION-${sub.id}` }
-                ]
-            },
-            transaction,
-            lock: transaction.LOCK.UPDATE
-        });
-        if (cashAdvance) {
-            const currentCashAvailable = parseFloat(cashAdvance.available_amount ?? 0);
-            const nextCashAvailable = Math.max(currentCashAvailable - deductionAmount, 0);
-            await cashAdvance.update({ available_amount: nextCashAvailable }, { transaction });
-        }
-
-        await createLedgerEntry({
-            db,
-            outlet_id: outletId,
-            txn_date: new Date(today),
-            transaction_type: 'ADVANCE_APPLY',
-            reference_type: 'SUBSCRIPTION',
-            reference_id: sub.id,
-            reference_no: saleNo,
-            party_name: sub.customer_name || sub.customer_phone || 'Subscription Customer',
-            payment_method: 'SUBSCRIPTION',
-            amount_out: deductionAmount,
-            notes: `Advance adjusted for subscription items consumption in ${saleNo}`,
-            created_by: sub.created_by || null,
-            transaction
-        });
-        await transaction.commit();
-        log('Accepted sale created sub=' + sub.id + ' sale=' + saleNo + ' outlet=' + outletId);
-        return header.id;
-    } catch (err: any) {
-        if (transaction && !transaction.finished) await transaction.rollback();
-        log('Accepted create failed sub=' + sub.id + ': ' + err.message, true);
         return null;
     }
 }
@@ -527,7 +247,8 @@ export async function runSubscriptionDelivery(db: any): Promise<boolean> {
                 let alreadyDone = false;
                 try {
                     const ex: any[] = await db.query(
-                        'SELECT id FROM sales_headers WHERE outlet_id=:oid AND left(notes, length(:tag))=:tag AND sale_date::date=:today AND is_deleted=FALSE LIMIT 1',
+                        // Keep cancelled and superseded drafts in the daily deduplication check.
+                        'SELECT id FROM sales_headers WHERE outlet_id=:oid AND left(notes, length(:tag))=:tag AND sale_date::date=:today LIMIT 1',
                         { replacements: { oid: outletId, tag: '[SUBSCRIPTION_AUTO] subscription_id=' + sub.id + ' | ', today }, type: db.QueryTypes.SELECT }
                     );
                     alreadyDone = ex && ex.length > 0;
@@ -537,9 +258,10 @@ export async function runSubscriptionDelivery(db: any): Promise<boolean> {
                     continue;
                 }
                 if (alreadyDone) { skipped++; continue; }
-                const saleId = await createAcceptedSaleForSubscription(db, sub, outletId, today);
-                if (saleId !== null) processed++;
-                else failed++;
+                const saleId = await createDraftForSubscription(db, sub, outletId, today);
+                if (saleId === undefined) skipped++;
+                else if (saleId === null) failed++;
+                else processed++;
             }
             log('Outlet ' + outletId + ': processed=' + processed + ' skipped=' + skipped + ' failed=' + failed, failed > 0);
             if (failed === 0) lastRunDateByOutlet.set(outletId, today);

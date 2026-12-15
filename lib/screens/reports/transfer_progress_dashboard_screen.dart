@@ -1,3 +1,4 @@
+import '../../core/auth/token_storage.dart';
 import '../../core/currency/currency_service.dart';
 import 'package:flutter/material.dart';
 import '../../controllers/inventory/stock_transfer_controller.dart';
@@ -16,16 +17,15 @@ class _TransferProgressDashboardScreenState extends State<TransferProgressDashbo
   bool _isLoadingOverall = true;
   Map<String, dynamic>? _overallData;
 
-  bool _isLoadingIndividual = false;
+  bool _isLoadingIndividual = true;
   Map<String, dynamic>? _individualData;
-  int? _selectedOutletId;
-  List<dynamic> _allOutlets = [];
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _loadOverallData();
+    _loadIndividualData();
   }
 
   @override
@@ -41,23 +41,17 @@ class _TransferProgressDashboardScreenState extends State<TransferProgressDashbo
       setState(() {
         _overallData = data;
         _isLoadingOverall = false;
-        if (data != null && data['outlets_progress'] != null) {
-          _allOutlets = data['outlets_progress'];
-          if (_allOutlets.isNotEmpty) {
-            final exists = _allOutlets.any((o) => o['outlet_id'] == _selectedOutletId);
-            if (!exists || _selectedOutletId == null) {
-              _selectedOutletId = _allOutlets.first['outlet_id'];
-            }
-            _loadIndividualData(_selectedOutletId!);
-          }
-        }
       });
     }
   }
 
-  Future<void> _loadIndividualData(int outletId) async {
+  Future<void> _loadIndividualData() async {
     setState(() => _isLoadingIndividual = true);
-    final data = await _transferCtrl.fetchIndividualOutletProgress(outletId);
+    final user = await TokenStorage.getUser();
+    final outletId = int.tryParse(user?['outlet_id']?.toString() ?? '');
+    final data = outletId != null && outletId > 0
+        ? await _transferCtrl.fetchIndividualOutletProgress(outletId)
+        : null;
     if (mounted) {
       setState(() {
         _individualData = data;
@@ -98,9 +92,7 @@ class _TransferProgressDashboardScreenState extends State<TransferProgressDashbo
           SnackBar(content: Text(res['message'] ?? 'Stock transfer completed & credited!')),
         );
         _loadOverallData();
-        if (_selectedOutletId != null) {
-          _loadIndividualData(_selectedOutletId!);
-        }
+        _loadIndividualData();
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(res?['message'] ?? 'Failed to receive stock transfer')),
@@ -120,7 +112,7 @@ class _TransferProgressDashboardScreenState extends State<TransferProgressDashbo
           controller: _tabController,
           tabs: const [
             Tab(icon: Icon(Icons.analytics), text: 'Overall Progress (All Outlets)'),
-            Tab(icon: Icon(Icons.store), text: 'Individual Outlet Progress'),
+            Tab(icon: Icon(Icons.store), text: 'Current Outlet Progress'),
           ],
         ),
       ),
@@ -279,115 +271,73 @@ class _TransferProgressDashboardScreenState extends State<TransferProgressDashbo
   }
 
   Widget _buildIndividualProgressTab() {
-    final bool hasValidSelectedOutlet = _allOutlets.any((o) => o['outlet_id'] == _selectedOutletId);
-
-    return Column(
-      children: [
-        // Top Filter Card
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              const Icon(Icons.storefront, color: Colors.blue),
-              const SizedBox(width: 12),
-              const Text('Select Outlet:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(width: 16),
-              Expanded(
-                child: DropdownButton<int>(
-                  isExpanded: true,
-                  value: hasValidSelectedOutlet ? _selectedOutletId : null,
-                  items: _allOutlets.map<DropdownMenuItem<int>>((outlet) {
-                    return DropdownMenuItem<int>(
-                      value: outlet['outlet_id'],
-                      child: Text('${outlet['outlet_name']} (${outlet['outlet_code']})'),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedOutletId = val);
-                      _loadIndividualData(val);
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-
-        // Outlet Content
-        Expanded(
-          child: _isLoadingIndividual
-              ? const Center(child: CircularProgressIndicator())
-              : _individualData == null
-                  ? const Center(child: Text('Select an outlet to view individual progress.'))
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+    return _isLoadingIndividual
+      ? const Center(child: CircularProgressIndicator())
+      : _individualData == null
+          ? const Center(child: Text('Unable to load transfer progress for this outlet.'))
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Outlet Overview Banner
+                  Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    color: const Color(0xFFEFF6FF),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Row(
                         children: [
-                          // Outlet Overview Banner
-                          Card(
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                            color: const Color(0xFFEFF6FF),
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Row(
-                                children: [
-                                  const CircleAvatar(
-                                    radius: 28,
-                                    backgroundColor: Colors.blue,
-                                    child: Icon(Icons.business, color: Colors.white, size: 28),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          _individualData!['outlet']['outlet_name'] ?? '',
-                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                                        ),
-                                        Text('Code: ${_individualData!['outlet']['outlet_code']} | Role: ${(_individualData!['outlet']['is_master'] == true || _individualData!['outlet']['is_master'] == 1 || _individualData!['outlet']['is_master'] == '1' || _individualData!['outlet']['outlet_role'] == 'MASTER' || _individualData!['outlet']['parent_outlet_id'] == null) ? 'MASTER' : 'BRANCH'}'),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
+                          const CircleAvatar(
+                            radius: 28,
+                            backgroundColor: Colors.blue,
+                            child: Icon(Icons.business, color: Colors.white, size: 28),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _individualData!['outlet']['outlet_name'] ?? '',
+                                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                                ),
+                                Text('Code: ${_individualData!['outlet']['outlet_code']} | Role: ${(_individualData!['outlet']['is_master'] == true || _individualData!['outlet']['is_master'] == 1 || _individualData!['outlet']['is_master'] == '1' || _individualData!['outlet']['outlet_role'] == 'MASTER' || _individualData!['outlet']['parent_outlet_id'] == null) ? 'MASTER' : 'BRANCH'}'),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 16),
-
-                          // Individual Summary Cards
-                          Wrap(
-                            spacing: 16,
-                            runSpacing: 16,
-                            children: [
-                              _buildMetricCard('Dispatched Out Qty', '${_individualData!['summary']['total_dispatched_qty']}', Icons.upload, Colors.orange),
-                              _buildMetricCard('Received In Qty', '${_individualData!['summary']['total_received_qty']}', Icons.download, Colors.green),
-                              _buildMetricCard('In-Transit Incoming Qty', '${_individualData!['summary']['total_in_transit_qty']}', Icons.alt_route, Colors.purple),
-                            ],
-                          ),
-                          const SizedBox(height: 24),
-
-                          // Incoming Shipments Timeline
-                          const Text('Incoming Stock Transfers to this Outlet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 12),
-                          _buildTransferList(_individualData!['incoming_transfers'] as List? ?? []),
-                          const SizedBox(height: 24),
-
-                          // Outgoing Shipments Timeline
-                          const Text('Outgoing Stock Transfers from this Outlet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 12),
-                          _buildTransferList(_individualData!['outgoing_transfers'] as List? ?? []),
                         ],
                       ),
                     ),
-        ),
-      ],
-    );
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Individual Summary Cards
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      _buildMetricCard('Dispatched Out Qty', '${_individualData!['summary']['total_dispatched_qty']}', Icons.upload, Colors.orange),
+                      _buildMetricCard('Received In Qty', '${_individualData!['summary']['total_received_qty']}', Icons.download, Colors.green),
+                      _buildMetricCard('In-Transit Incoming Qty', '${_individualData!['summary']['total_in_transit_qty']}', Icons.alt_route, Colors.purple),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Incoming Shipments Timeline
+                  const Text('Incoming Stock Transfers to this Outlet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  _buildTransferList(_individualData!['incoming_transfers'] as List? ?? []),
+                  const SizedBox(height: 24),
+
+                  // Outgoing Shipments Timeline
+                  const Text('Outgoing Stock Transfers from this Outlet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  _buildTransferList(_individualData!['outgoing_transfers'] as List? ?? []),
+                ],
+              ),
+            );
   }
 
   Widget _buildTransferList(List<dynamic> transfers) {

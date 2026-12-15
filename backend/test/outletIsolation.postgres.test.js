@@ -4,7 +4,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { Sequelize, QueryTypes } = require('sequelize');
+const { Op, Sequelize, QueryTypes } = require('sequelize');
 const { injectReplacements } = require('sequelize/lib/utils/sql');
 const dist = process.env.PGLITE_DIST || path.dirname(require.resolve('@electric-sql/pglite'));
 const { PGlite } = require(path.join(dist, 'index.cjs'));
@@ -227,6 +227,111 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         assert.equal((await invoke(getOnboardingStatus, fixture, a.id)).data.data.property_configured, true);
         property.contact_person = ' ';
         assert.equal((await invoke(getOnboardingStatus, fixture, a.id)).data.data.property_configured, false);
+    });
+
+    await t.test('a subscription draft saves against the migrated schema and can be cancelled', async () => {
+        const { createDraftForSubscription, getSubscriptionDraftOrdersToday } =
+            require('../jobs/subscriptionDeliveryJob');
+        const { deleteDraft } = require('../controllers/sales/sales.controller');
+        const { subscriptionConsumedQtyForDay } = require('../services/subscriptionUsage.service');
+        const today = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const [[item]] = await db.query(`
+            INSERT INTO item_master(outlet_id, item_code, item_name, item_group, sub_category, unit)
+            VALUES ($1, 'SUB-DRAFT-MILK', 'Milk', 'Fixture', 'Fixture', 'EA') RETURNING id, item_code, item_name
+        `, { bind: [a.id] });
+        const insert = table => async (values, { transaction }) => {
+            const keys = Object.keys(values);
+            const bind = Object.values(values).map(value => Array.isArray(value) ? JSON.stringify(value) : value);
+            const placeholders = keys.map((_, index) => '$' + (index + 1)).join(', ');
+            const [[row]] = await db.query(
+                `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${placeholders}) RETURNING id`,
+                { bind, transaction },
+            );
+            return row;
+        };
+        const selectDraft = async ({ where }) => (await db.query(`
+            SELECT * FROM sales_headers
+            WHERE id = :id AND outlet_id = :outlet_id AND status = :status AND is_latest AND NOT is_deleted
+        `, { replacements: where, type: QueryTypes.SELECT }))[0];
+        const draftDb = {
+            ...db,
+            async transaction() {
+                await pg.exec('BEGIN');
+                return {
+                    query: (...args) => pg.query(...args),
+                    exec: sql => pg.exec(sql),
+                    async commit() { await pg.exec('COMMIT'); },
+                    async rollback() { await pg.exec('ROLLBACK'); },
+                };
+            },
+            models: {
+                outlets: { findByPk: async () => ({ country: 'India' }) },
+                milk_subscription_items: { findAll: async () => [] },
+                customer_item_advances: {
+                    async findOne({ where, transaction }) {
+                        const rows = await db.query(`
+                            SELECT available_qty FROM customer_item_advances
+                            WHERE outlet_id = :outletId AND item_id = :itemId
+                              AND ${where.note ? 'note ILIKE :match' : 'source_sale_id = :match'}
+                        `, { replacements: { outletId: where.outlet_id, itemId: where.item_id,
+                            match: where.note?.[Op.iLike] ?? where.source_sale_id }, transaction, type: QueryTypes.SELECT });
+                        return rows[0];
+                    },
+                },
+                sales_items: { create: insert('sales_items') },
+                sales_headers: {
+                    create: insert('sales_headers'),
+                    findOne: selectDraft,
+                    async update(values, { where }) {
+                        const [, result] = await db.query(`
+                            UPDATE sales_headers SET status = :newStatus, is_deleted = :isDeleted, notes = :notes
+                            WHERE id = :id AND outlet_id = :outlet_id AND status = :status AND is_latest AND NOT is_deleted
+                        `, { replacements: { ...where, newStatus: values.status, isDeleted: values.is_deleted, notes: values.notes } });
+                        return [result.affectedRows];
+                    },
+                },
+            },
+        };
+        const [[subscription]] = await db.query(`
+            INSERT INTO milk_subscriptions(outlet_id, item_id, start_date, end_date, daily_allowed_qty)
+            VALUES ($1, $2, $3, $3, 2) RETURNING *
+        `, { bind: [a.id, item.id, today] });
+        const setup = { ...subscription, item: { ...item, retail_sale_price: 40 } };
+        const saleId = await createDraftForSubscription(draftDb, setup, a.id, today);
+        assert.ok(saleId);
+        const [[saved]] = await db.query(`
+            SELECT h.status, h.amount_paid, i.qty, i.net_amount, i.is_scheme_free
+            FROM sales_headers h JOIN sales_items i ON i.sale_id = h.id WHERE h.id = $1
+        `, { bind: [saleId] });
+        assert.equal(saved.status, 'DRAFT');
+        assert.equal(Number(saved.amount_paid), 0);
+        assert.equal(Number(saved.qty), 2);
+        assert.equal(Number(saved.net_amount), 80);
+        assert.equal(await subscriptionConsumedQtyForDay(draftDb, a.id, subscription.id, today, undefined, item.id), 0);
+        assert.equal(saved.is_scheme_free, false);
+        assert.equal((await invoke(getSubscriptionDraftOrdersToday, draftDb, a.id)).data.count, 1);
+        const options = { params: { id: saleId }, body: { reason: 'Delivery skipped' } };
+        assert.equal((await invoke(deleteDraft, draftDb, b.id, options)).code, 404);
+        assert.equal((await invoke(deleteDraft, draftDb, a.id, options)).code, 200);
+        assert.equal((await invoke(getSubscriptionDraftOrdersToday, draftDb, a.id)).data.count, 0);
+        const [[cancelled]] = await db.query('SELECT status, notes FROM sales_headers WHERE id = $1', { bind: [saleId] });
+        assert.equal(cancelled.status, 'CANCELLED');
+        assert.match(cancelled.notes, /SUBSCRIPTION_AUTO.*Delivery skipped/);
+
+        await db.query(`
+            INSERT INTO milk_subscription_consumptions(outlet_id, subscription_id, item_id, txn_date, covered_qty, status)
+            VALUES ($1, $2, $3, $4, 2, 'PENDING'), ($1, $2, $3, $4, 5, 'CANCELLED')
+        `, { bind: [a.id, subscription.id, item.id, today] });
+        assert.equal(await subscriptionConsumedQtyForDay(draftDb, a.id, subscription.id, today, undefined, item.id), 2);
+        assert.equal(await createDraftForSubscription(draftDb, setup, a.id, today), undefined);
+
+        await db.query("UPDATE milk_subscription_consumptions SET status = 'CANCELLED' WHERE subscription_id = $1",
+            { bind: [subscription.id] });
+        await db.query(`
+            INSERT INTO customer_item_advances(outlet_id, item_id, advance_date, original_qty, available_qty, note)
+            VALUES ($1, $2, $3, 2, 0, $4)
+        `, { bind: [a.id, item.id, today, `Subscription #${subscription.id} prepaid qty for Milk`] });
+        assert.equal(await createDraftForSubscription(draftDb, setup, a.id, today), undefined);
     });
 
     await t.test('outlet tax settings, sale snapshots and credit note reporting are scoped', async () => {

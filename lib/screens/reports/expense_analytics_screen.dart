@@ -22,7 +22,6 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
   final TextEditingController _toCtrl = TextEditingController();
   DateTime fromDate = DateTime.now().subtract(const Duration(days: 30));
   DateTime toDate = DateTime.now();
-  bool allOutlets = false;
   bool loading = true;
   final ScrollController _tableScrollController = ScrollController();
 
@@ -56,7 +55,6 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
       await widget.ctrl.loadExpenseAnalytics(
         fromDate: fromDate,
         toDate: toDate,
-        allOutlets: allOutlets,
       );
     } catch (e) {
       if (mounted) {

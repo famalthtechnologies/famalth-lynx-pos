@@ -21,7 +21,6 @@ import 'credit_analysis_screen.dart';
 import 'expense_analytics_screen.dart';
 import '../../controllers/settings/property_info_controller.dart';
 import '../../controllers/settings/system_settings_controller.dart';
-import '../../controllers/inventory/stock_transfer_controller.dart';
 import '../../core/printing/pos_invoice_printer.dart';
 import '../../utils/branding_storage.dart';
 import '../../utils/pdf_report_builder.dart';
@@ -58,9 +57,6 @@ class _FinanceTabDef {
 class _CashLedgerScreenState extends State<CashLedgerScreen>
     with TickerProviderStateMixin {
   final ctrl = FinanceHubController();
-  final _transferCtrl = StockTransferController();
-  Map<String, dynamic>? _hierarchyData;
-  int? _selectedOutletId;
   late TabController _tabController;
   String _businessModule = 'ALL';
 
@@ -267,95 +263,14 @@ class _CashLedgerScreenState extends State<CashLedgerScreen>
 
   Future<void> _initData() async {
     final mod = await TokenStorage.getBusinessModule();
-    if (mounted && mod.isNotEmpty && mod != _businessModule) {
+    if (!mounted) return;
+    if (mod.isNotEmpty && mod != _businessModule) {
       setState(() {
         _businessModule = mod;
         _initTabController();
       });
     }
-    await _loadOutletHierarchy();
-    if (_selectedOutletId != null) {
-      ctrl.outletId = _selectedOutletId;
-    }
     _loadCurrentTab();
-  }
-
-  Future<void> _loadOutletHierarchy() async {
-    final data = await _transferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _hierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedOutletId == null && currentOutletId != null) {
-          _selectedOutletId = currentOutletId;
-          ctrl.outletId = _selectedOutletId;
-        } 
-      });
-    }
-  }
-
-  Widget _buildOutletScopeSelector() {
-    final outlets = (_hierarchyData?['all_outlets'] as List?) ?? [];
-    if (outlets.length <= 1) return const SizedBox.shrink();
-
-    final seenOutletIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in outlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenOutletIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Finance View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: (_selectedOutletId == -1 || uniqueOutlets.any((o) => o['id'] == _selectedOutletId))
-                      ? _selectedOutletId
-                      : -1,
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: -1,
-                      child: Text('🌐 All Linked Outlets (Combined Finance)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                    ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-                      return DropdownMenuItem<int?>(
-                        value: o['id'],
-                        child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-                      );
-                    }).toList(),
-                  ],
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedOutletId = val;
-                      ctrl.outletId = val;
-                    });
-                    _loadCurrentTab();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   @override
@@ -3757,7 +3672,6 @@ class _CashLedgerScreenState extends State<CashLedgerScreen>
             return const Center(child: CircularProgressIndicator());
           return Column(
             children: [
-              _buildOutletScopeSelector(),
               if (_currentTabId != 'credit') _filterCard(),
               Expanded(
                 child: TabBarView(

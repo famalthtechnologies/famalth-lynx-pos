@@ -173,7 +173,6 @@ class MainDashboardScreen extends StatefulWidget {
 class _MainDashboardScreenState extends State<MainDashboardScreen>
     with WidgetsBindingObserver {
   // OUTLET HIERARCHY & CONTACT DIRECTORY
-  int? _selectedDashboardOutletId;
   Map<String, dynamic>? _dashboardHierarchyData;
   final StockTransferController _dashboardTransferCtrl = StockTransferController();
 
@@ -526,6 +525,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     _loadPropertyInfo();
 
     _loadDashboardHierarchy();
+    _loadDashboard();
 
     _verifyDataProtection();
     _dataProtectionTimer = Timer.periodic(const Duration(hours: 1), (timer) {
@@ -2255,88 +2255,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
 
   Future<void> _loadDashboardHierarchy() async {
     final data = await _dashboardTransferCtrl.fetchHierarchy();
-    if (mounted) {
-      setState(() {
-        _dashboardHierarchyData = data;
-        final currentOutletId = data?['current_outlet']?['id'];
-        if (_selectedDashboardOutletId == null && currentOutletId != null) {
-          _selectedDashboardOutletId = currentOutletId;
-          _loadDashboard();
-        }
-      });
-    }
-  }
-
-  Widget _buildDashboardOutletScopeSelector() {
-    final rawOutlets = (_dashboardHierarchyData?['all_outlets'] as List?) ?? [];
-
-    // Strictly deduplicate outlets by integer ID to prevent duplicate DropdownMenuItem entries
-    final seenIds = <int>{};
-    final uniqueOutlets = <Map<String, dynamic>>[];
-    for (final raw in rawOutlets) {
-      if (raw is Map) {
-        final m = Map<String, dynamic>.from(raw);
-        final id = int.tryParse('${m['id']}');
-        if (id != null && seenIds.add(id)) {
-          uniqueOutlets.add(m);
-        }
-      }
-    }
-
-    if (uniqueOutlets.length <= 1) return const SizedBox.shrink();
-
-    final dropdownItems = <DropdownMenuItem<int?>>[
-      const DropdownMenuItem<int?>(
-        value: -1,
-        child: Text('🌐 All Linked Outlets (Combined Enterprise Metrics)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-      ),
-      ...uniqueOutlets.map<DropdownMenuItem<int?>>((o) {
-        final id = int.tryParse('${o['id']}');
-        return DropdownMenuItem<int?>(
-          value: id,
-          child: Text('🏬 ${o['outlet_name']} (${o['outlet_code']})', style: const TextStyle(fontSize: 13)),
-        );
-      }),
-    ];
-
-    // Guarantee that value matches exactly one item in dropdownItems
-    final hasValidValue = dropdownItems.any((item) => item.value == _selectedDashboardOutletId);
-    final effectiveValue = hasValidValue
-        ? _selectedDashboardOutletId
-        : (dropdownItems.isNotEmpty ? dropdownItems.first.value : null);
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            const Icon(Icons.storefront, color: Colors.blue),
-            const SizedBox(width: 10),
-            const Text('Dashboard View Scope:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int?>(
-                  isExpanded: true,
-                  value: effectiveValue,
-                  items: dropdownItems,
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedDashboardOutletId = val;
-                    });
-                    _loadDashboard();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    if (!mounted) return;
+    setState(() => _dashboardHierarchyData = data);
   }
 
   Future<void> _handleDirectOutletLogin(Map<String, dynamic> targetOutlet) async {
@@ -3107,9 +3027,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
     try {
       _checkNotifications();
       Future.delayed(const Duration(seconds: 1));
-      final data = await dashboardCtrl.load(
-        outletId: _selectedDashboardOutletId != null ? _selectedDashboardOutletId.toString() : 'ALL',
-      );
+      final data = await dashboardCtrl.load();
 
       int safeInt(dynamic value) {
         if (value is int) return value;
@@ -3718,7 +3636,6 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
                         },
                       ),
                     _buildBackupStatusBanner(),
-                    _buildDashboardOutletScopeSelector(),
                     _buildLinkedOutletsDirectoryCard(),
                     if (_hasPendingDraw && ModuleCapability.isLuckyDrawAllowed(_businessModule)) ...[
                       _buildLuckyDrawPendingBanner(),
@@ -5900,16 +5817,20 @@ class _MainDashboardScreenState extends State<MainDashboardScreen>
         'subLabel': 'Swiggy/Zomato style customer self-ordering, cart & digital bill self-pay',
         'isBeta': true,
         'permission': 'RESTAURANT_CONSOLE',
-        'onTap': () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TableDiningScreen(
-              tableName: 'Table 1',
-              tableId: '1',
-              outletId: _selectedDashboardOutletId != null ? _selectedDashboardOutletId.toString() : (user?.outletId.toString() ?? '1'),
+        'onTap': () {
+          final outletId = user?.outletId;
+          if (outletId == null || outletId <= 0) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TableDiningScreen(
+                tableName: 'Table 1',
+                tableId: '1',
+                outletId: outletId.toString(),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       },
       {
         'category': 'Restaurant (Beta)',

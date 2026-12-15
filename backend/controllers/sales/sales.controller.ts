@@ -1,3 +1,4 @@
+import { findSubscriptionQuantityAdvance, subscriptionConsumedQtyForDay } from '../../services/subscriptionUsage.service';
 import { outletCountryProfile, localizeSaleTax, registeredOutletProfile } from '../../utils/outletCountry';
 import { deliveryTaxRegion, loadLocalTaxSettings, localChargeLines, localTaxSnapshot, prorateRecordedMoney } from '../../services/localTax.service';
 import { loadCurrency } from '../../utils/currency';
@@ -732,69 +733,10 @@ async function getActiveMilkSubscriptions(req, identity, itemId = null, asOfDate
     });
 }
 
-async function getSubscriptionConsumedQtyForDay(
-    req,
-    subscriptionId,
-    txnDate,
-    transaction = undefined,
-    itemId = null
-) {
-    const outlet_id = req.user?.outlet_id;
-    const formattedYmd = formatDateLocalYmd(txnDate);
-    const [rows] = await req.propertyDb.query(
-        `
-SELECT COALESCE(SUM(covered_qty), 0) AS covered_qty
-FROM milk_subscription_consumptions
-WHERE subscription_id = :subscription_id
-  ${outlet_id ? 'AND outlet_id = :outlet_id' : ''}
-  AND txn_date = :txn_date
-  ${Number.isFinite(Number(itemId)) && Number(itemId) > 0 ? 'AND item_id = :item_id' : ''}
-  AND status <> 'CANCELLED'
-        `,
-        {
-            replacements: {
-                subscription_id: subscriptionId,
-                outlet_id: outlet_id || undefined,
-                txn_date: formattedYmd,
-                item_id: Number.isFinite(Number(itemId)) && Number(itemId) > 0
-                    ? Number(itemId)
-                    : undefined
-            },
-            transaction
-        }
+function getSubscriptionConsumedQtyForDay(req, subscriptionId, txnDate, transaction = undefined, itemId = null) {
+    return subscriptionConsumedQtyForDay(
+        req.propertyDb, req.user?.outlet_id, subscriptionId, formatDateLocalYmd(txnDate), transaction, itemId
     );
-    const consumedQty = toRoundedAmount(rows?.[0]?.covered_qty);
-    if (consumedQty > 0 || !outlet_id) {
-        return consumedQty;
-    }
-
-    const [fallbackRows] = await req.propertyDb.query(
-        `
-SELECT COALESCE(SUM(si.qty), 0) AS covered_qty
-FROM sales_headers sh
-INNER JOIN sales_items si
-    ON si.sale_id = sh.id
-WHERE sh.outlet_id = :outlet_id
-  AND sh.sale_date >= :start_date AND sh.sale_date <= :end_date
-  AND COALESCE(sh.is_deleted, FALSE) = FALSE
-  AND sh.notes LIKE '%[SUBSCRIPTION_AUTO] subscription_id=' || :subscription_id || '%'
-  ${Number.isFinite(Number(itemId)) && Number(itemId) > 0 ? 'AND si.item_id = :item_id' : ''}
-        `,
-        {
-            replacements: {
-                outlet_id,
-                subscription_id: String(subscriptionId),
-                start_date: `${formattedYmd} 00:00:00`,
-                end_date: `${formattedYmd} 23:59:59.999`,
-                item_id: Number.isFinite(Number(itemId)) && Number(itemId) > 0
-                    ? Number(itemId)
-                    : undefined
-            },
-            transaction
-        }
-    );
-
-    return toRoundedAmount(fallbackRows?.[0]?.covered_qty);
 }
 
 async function getPendingCustomerItemReservedQtyForDay(
@@ -1553,29 +1495,8 @@ function buildManualAdvanceExclusionClause(alias = '') {
     return `AND COALESCE(${prefix}note, '') NOT ILIKE 'Subscription #% prepaid qty%'`;
 }
 
-async function findSubscriptionItemAdvance(req, subscriptionId, itemId, transaction = undefined) {
-    const outlet_id = req.user?.outlet_id;
-    const whereBase: any = { item_id: itemId };
-    if (outlet_id) whereBase.outlet_id = outlet_id;
-
-    // 1. Fast indexed lookup by source_sale_id (< 1ms)
-    const fastMatch = await req.propertyDb.models.customer_item_advances.findOne({
-        where: {
-            ...whereBase,
-            source_sale_id: subscriptionId
-        },
-        transaction
-    });
-    if (fastMatch) return fastMatch;
-
-    // 2. Fallback search by note pattern if source_sale_id was not set on older records
-    return req.propertyDb.models.customer_item_advances.findOne({
-        where: {
-            ...whereBase,
-            note: { [Op.iLike]: `%Subscription #${subscriptionId}%` }
-        },
-        transaction
-    });
+function findSubscriptionItemAdvance(req, subscriptionId, itemId, transaction = undefined) {
+    return findSubscriptionQuantityAdvance(req.propertyDb, req.user?.outlet_id, subscriptionId, itemId, transaction);
 }
 
 async function consumeSubscriptionItemAdvance(req, subscriptionId, itemId, qty, transaction = undefined, existingAdvance = null) {
@@ -4244,86 +4165,13 @@ exports.createSale = async (req, res) => {
         const referenceSale = freeSale || primarySale || createdSales[0];
 
         if (status === 'COMPLETED') {
-            await persistMilkSubscriptionConsumptions({
+            await recordSubscriptionCheckout({
                 req,
                 transaction: t,
                 sale: referenceSale,
-                consumptions: subscriptionAllocation.consumptions
+                header,
+                allocation: subscriptionAllocation
             });
-            if (subscriptionAllocation.totalCoveredAmount > 0) {
-                const subAllocAny = subscriptionAllocation as any;
-                const coverages = Array.isArray(subAllocAny.subscriptionCoverages)
-                    ? subAllocAny.subscriptionCoverages
-                    : [{
-                        subscriptionId: subAllocAny.subscriptionId,
-                        subscriptionItemId: subAllocAny.subscriptionItemId,
-                        itemId: null,
-                        totalCoveredQty: subAllocAny.totalCoveredQty,
-                        totalCoveredAmount: subAllocAny.totalCoveredAmount
-                    }];
-
-                for (const coverage of coverages) {
-                    const coverageAdvance = await findSubscriptionItemAdvance(
-                        req,
-                        coverage.subscriptionId,
-                        coverage.itemId || subAllocAny.subscriptionItemId,
-                        t
-                    );
-                    if (coverageAdvance) {
-                        await consumeSubscriptionItemAdvance(
-                            req,
-                            coverage.subscriptionId,
-                            coverage.itemId || subAllocAny.subscriptionItemId,
-                            coverage.totalCoveredQty,
-                            t,
-                            coverageAdvance
-                        );
-                    }
-
-                    console.log(`[SUBSCRIPTION ADV] Looking up advance for subscriptionId=${coverage.subscriptionId}`);
-                    const subscriptionCashAdvance = await findSubscriptionCustomerAdvance(
-                        req,
-                        coverage.subscriptionId,
-                        t
-                    );
-                    console.log(`[SUBSCRIPTION ADV] Found: ${subscriptionCashAdvance ? 'YES id='+subscriptionCashAdvance.id+' available='+subscriptionCashAdvance.available_amount : 'NO'}`);
-                    let appliedCashAdvanceAmount = 0;
-                    if (subscriptionCashAdvance) {
-                        appliedCashAdvanceAmount = Math.min(
-                            toAmount(subscriptionCashAdvance.available_amount),
-                            toAmount(coverage.totalCoveredAmount)
-                        );
-                        if (appliedCashAdvanceAmount > 0) {
-                            // Directly update the already-found advance to avoid a second SELECT inside the transaction
-                            const newAvailable = Math.max(toAmount(subscriptionCashAdvance.available_amount) - appliedCashAdvanceAmount, 0);
-                            await subscriptionCashAdvance.update(
-                                { available_amount: newAvailable, updated_by: req.user.id },
-                                { transaction: t }
-                            );
-                            console.log(`[SUBSCRIPTION] Deducted ${appliedCashAdvanceAmount} from advance id=${subscriptionCashAdvance.id}, new available=${newAvailable}`);
-                        }
-                    }
-                    if (appliedCashAdvanceAmount > 0) {
-                        await createLedgerEntry({
-                            db: req.propertyDb,
-                            outlet_id: req.user.outlet_id,
-                            txn_date: header.sale_date || referenceSale.sale_date || new Date(),
-                            transaction_type: 'ADVANCE_APPLY',
-                            reference_type: 'SUBSCRIPTION',
-                            reference_id: coverage.subscriptionId,
-                            reference_no: referenceSale.sale_no,
-                            party_name: header.customer_name || header.customer_phone || 'Subscription Customer',
-                            payment_method: 'SUBSCRIPTION',
-                            amount_in: 0,
-                            amount_out: 0,
-                            adjustment_amount: appliedCashAdvanceAmount,
-                            notes: `Advance adjusted for subscription item consumption in ${referenceSale.sale_no}`,
-                            created_by: req.user.id,
-                            transaction: t
-                        });
-                    }
-                }
-            }
             let t7 = Date.now();
             await markSingleUseSchemesAsConsumed({
                 req,
@@ -4624,6 +4472,84 @@ exports.createSale = async (req, res) => {
 };
 
 
+async function recordSubscriptionCheckout({ req, transaction, sale, header, allocation }) {
+    await persistMilkSubscriptionConsumptions({
+        req,
+        transaction,
+        sale: sale,
+        consumptions: allocation.consumptions
+    });
+    if (allocation.totalCoveredAmount > 0) {
+        const coverages = Array.isArray(allocation.subscriptionCoverages)
+            ? allocation.subscriptionCoverages
+            : [{
+                subscriptionId: allocation.subscriptionId,
+                subscriptionItemId: allocation.subscriptionItemId,
+                itemId: null,
+                totalCoveredQty: allocation.totalCoveredQty,
+                totalCoveredAmount: allocation.totalCoveredAmount
+            }];
+
+        for (const coverage of coverages) {
+            const coverageAdvance = await findSubscriptionItemAdvance(
+                req,
+                coverage.subscriptionId,
+                coverage.itemId || allocation.subscriptionItemId,
+                transaction
+            );
+            if (coverageAdvance) {
+                await consumeSubscriptionItemAdvance(
+                    req,
+                    coverage.subscriptionId,
+                    coverage.itemId || allocation.subscriptionItemId,
+                    coverage.totalCoveredQty,
+                    transaction,
+                    coverageAdvance
+                );
+            }
+
+            const subscriptionCashAdvance = await findSubscriptionCustomerAdvance(
+                req,
+                coverage.subscriptionId,
+                transaction
+            );
+            let appliedCashAdvanceAmount = 0;
+            if (subscriptionCashAdvance) {
+                appliedCashAdvanceAmount = Math.min(
+                    toAmount(subscriptionCashAdvance.available_amount),
+                    toAmount(coverage.totalCoveredAmount)
+                );
+                if (appliedCashAdvanceAmount > 0) {
+                    const newAvailable = Math.max(toAmount(subscriptionCashAdvance.available_amount) - appliedCashAdvanceAmount, 0);
+                    await subscriptionCashAdvance.update(
+                        { available_amount: newAvailable, updated_by: req.user.id },
+                        { transaction }
+                    );
+                }
+            }
+            if (appliedCashAdvanceAmount > 0) {
+                await createLedgerEntry({
+                    db: req.propertyDb,
+                    outlet_id: req.user.outlet_id,
+                    txn_date: header.sale_date || sale.sale_date || new Date(),
+                    transaction_type: 'ADVANCE_APPLY',
+                    reference_type: 'SUBSCRIPTION',
+                    reference_id: coverage.subscriptionId,
+                    reference_no: sale.sale_no,
+                    party_name: header.customer_name || header.customer_phone || 'Subscription Customer',
+                    payment_method: 'SUBSCRIPTION',
+                    amount_in: 0,
+                    amount_out: 0,
+                    adjustment_amount: appliedCashAdvanceAmount,
+                    notes: `Advance adjusted for subscription item consumption in ${sale.sale_no}`,
+                    created_by: req.user.id,
+                    transaction
+                });
+            }
+        }
+    }
+}
+
 exports.modifySale = async (req, res) => {
     const t = await req.propertyDb.transaction();
 
@@ -4639,6 +4565,7 @@ exports.modifySale = async (req, res) => {
         const affectStock = headerForModify.affect_stock !== false;
 
         if (!Number.isFinite(saleId) || saleId <= 0) {
+            await t.rollback();
             return res.status(400).json({ success: false, message: 'Invalid sale id' });
         }
 
@@ -4649,6 +4576,7 @@ exports.modifySale = async (req, res) => {
             (Number(headerForModify.scheme_id) > 0 || String(headerForModify.scheme_name || '').trim().length > 0);
 
         if (saleItemsRaw.length === 0 && !isZeroAmountSchemeBill) {
+            await t.rollback();
             return res.status(400).json({
                 success: false,
                 message: 'At least one sale item is required to modify a bill'
@@ -4677,14 +4605,17 @@ exports.modifySale = async (req, res) => {
                     as: 'items'
                 }
             ],
-            transaction: t
+            transaction: t,
+            lock: { level: t.LOCK.UPDATE, of: req.propertyDb.models.sales_headers }
         });
 
         if (!currentSale) {
+            await t.rollback();
             return res.status(404).json({ success: false, message: 'Sale not found' });
         }
 
         if (currentSale.is_latest === false) {
+            await t.rollback();
             return res.status(400).json({
                 success: false,
                 message: 'This bill has already been modified. Open the latest version to edit again.'
@@ -4702,6 +4633,7 @@ exports.modifySale = async (req, res) => {
                 transaction: t
             });
             if (!resolved || !resolved.number) {
+                await t.rollback();
                 return res.status(400).json({
                     success: false,
                     message: 'Sales numbering not configured'
@@ -4732,9 +4664,22 @@ exports.modifySale = async (req, res) => {
             headerForModify.notes = currentSale.notes;
         }
 
+        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
+        if (subscriptionMarker && !String(headerForModify.notes || '').startsWith(subscriptionMarker)) {
+            headerForModify.notes = subscriptionMarker + (headerForModify.notes || '');
+        }
+        const subscriptionAllocation = isDraftConversion && subscriptionMarker && itemsPreSplit
+            ? await collectPreSplitSubscriptionAllocation({
+                req,
+                header: headerForModify,
+                items: saleItemsRaw,
+                transaction: t
+            })
+            : null;
+
         const saleItems = status === 'COMPLETED' && !itemsPreSplit
             ? await applyItemCycleSchemesToSale({ req, header: headerForModify, items: saleItemsRaw, transaction: t })
-            : saleItemsRaw;
+            : (subscriptionAllocation?.items ?? saleItemsRaw);
         const advanceAllocation = status === 'COMPLETED' && !itemsPreSplit
             ? await allocateItemAdvanceConsumption({ req, header: headerForModify, items: saleItems, transaction: t })
             : { items: saleItems, advanceAppliedAmount: 0 };
@@ -4771,13 +4716,23 @@ exports.modifySale = async (req, res) => {
             replaced_by_sale_id: newSale.id
         }, { transaction: t });
 
-        if (status === 'COMPLETED' && affectStock) {
+        if (status === 'COMPLETED' && affectStock && !isDraftConversion) {
             await applySaleModificationStockDelta({
                 req,
                 transaction: t,
                 previousItems: currentSale.items || [],
                 nextItems: advanceAllocation.items,
                 refNo: newSale.sale_no
+            });
+        }
+
+        if (subscriptionAllocation) {
+            await recordSubscriptionCheckout({
+                req,
+                transaction: t,
+                sale: newSale,
+                header: headerForModify,
+                allocation: subscriptionAllocation
             });
         }
 
@@ -4805,12 +4760,14 @@ exports.modifySale = async (req, res) => {
             }, { transaction: t });
         }
 
-        await recordSaleModificationPayment({
-            req,
-            transaction: t,
-            previousSale: currentSale,
-            nextSale: newSale
-        });
+        if (!isDraftConversion) {
+            await recordSaleModificationPayment({
+                req,
+                transaction: t,
+                previousSale: currentSale,
+                nextSale: newSale
+            });
+        }
 
         await audit.log({
             req,
@@ -6188,13 +6145,15 @@ exports.getSaleDetails = async (req, res) => {
 exports.deleteDraft = async (req, res) => {
     try {
         const { reason } = req.body || {};
-        const draft = await req.propertyDb.models.sales_headers.findOne({
-            where: {
-                id: req.params.id,
-                outlet_id: req.user.outlet_id,
-                status: 'DRAFT'
-            }
-        });
+        const where = {
+            id: req.params.id,
+            outlet_id: req.user.outlet_id,
+            status: 'DRAFT',
+            is_deleted: false,
+            is_latest: true
+        };
+        const salesHeaders = req.propertyDb.models.sales_headers;
+        const draft = await salesHeaders.findOne({ where });
 
         if (!draft) {
             return res.status(404).json({ success: false, message: 'Draft not found or already cancelled' });
@@ -6204,14 +6163,18 @@ exports.deleteDraft = async (req, res) => {
         const auditLogNote = `[DRAFT CANCELLED] ${cancelNote} (User: ${req.user?.name || req.user?.username || req.user?.id})`;
         const updatedNotes = draft.notes ? `${draft.notes} | ${auditLogNote}` : auditLogNote;
 
-        await draft.update({
+        const [cancelled] = await salesHeaders.update({
             status: 'CANCELLED',
             is_deleted: true,
             modified_by: req.user.id,
             modified_at: new Date(),
             modification_note: cancelNote,
             notes: updatedNotes
-        });
+        }, { where });
+
+        if (!cancelled) {
+            return res.status(409).json({ success: false, message: 'This draft has already been changed' });
+        }
 
         res.json({ success: true, message: 'Draft order cancelled and audit logged successfully' });
     } catch (error) {

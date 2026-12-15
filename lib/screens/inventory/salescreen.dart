@@ -8431,6 +8431,8 @@ class _SaleScreenState extends State<SaleScreen> {
         .map((e) => BillingCharge.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
+    final notes = details['notes']?.toString() ?? '';
+    final isSubscriptionDraft = notes.startsWith('[SUBSCRIPTION_AUTO]');
     final loadedSaleNo = details['sale_no']?.toString() ?? '';
     final isDraftNo = loadedSaleNo.trim().toUpperCase().startsWith('DRAFT-');
     String displaySaleNo = loadedSaleNo;
@@ -8443,6 +8445,13 @@ class _SaleScreenState extends State<SaleScreen> {
       } catch (_) {}
     }
 
+    if (!mounted) return;
+    if (details['status'] != 'DRAFT' || details['is_deleted'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This draft is no longer available.')),
+      );
+      return;
+    }
     setState(() {
       _activeDraftId = draftId;
       _saleNo.text = displaySaleNo;
@@ -8473,7 +8482,7 @@ class _SaleScreenState extends State<SaleScreen> {
       _customerGstin.text = details['customer_gstin']?.toString() ?? '';
       _doctorName.text = details['doctor_name']?.toString() ?? '';
       _patientName.text = details['patient_name']?.toString() ?? '';
-      _notes.text = details['notes']?.toString() ?? '';
+      _notes.text = notes;
       _manualDiscountType =
           details['manual_discount_type']?.toString() ?? 'AMOUNT';
       _manualDiscountValue.text =
@@ -8481,7 +8490,12 @@ class _SaleScreenState extends State<SaleScreen> {
       _items
         ..clear()
         ..addAll(items);
-      _charges = charges.isEmpty ? _charges : charges;
+      _charges = charges.isEmpty && !isSubscriptionDraft ? _charges : charges;
+      if (isSubscriptionDraft) {
+        _customerItemAdvances = const [];
+        _customerSubscriptions = const [];
+        _itemAdvanceSummaries.clear();
+      }
       _selectedScheme = _availableSchemes.cast<SaleScheme?>().firstWhere(
             (scheme) => scheme?.id == details['scheme_id'],
             orElse: () => null,
@@ -8491,6 +8505,7 @@ class _SaleScreenState extends State<SaleScreen> {
       _voucherUsageMode = 'APPLY_NOW';
       _voucherCode.clear();
     });
+    if (isSubscriptionDraft) await _loadCustomerOutstanding();
   }
 
   Future<void> _showCashierShiftCloseDialog() async {
@@ -8717,7 +8732,11 @@ class _SaleScreenState extends State<SaleScreen> {
     );
   }
 
-  Future<void> _confirmCancelDraft(BuildContext dialogContext, Map<String, dynamic> draft) async {
+  Future<void> _confirmCancelDraft(
+    BuildContext dialogContext,
+    Map<String, dynamic> draft, {
+    Future<void> Function()? reopen,
+  }) async {
     final draftId = int.tryParse(draft['id']?.toString() ?? '') ?? 0;
     final saleNo = draft['sale_no']?.toString() ?? 'Draft';
     final reasonCtrl = TextEditingController();
@@ -8768,11 +8787,25 @@ class _SaleScreenState extends State<SaleScreen> {
 
     if (confirmed == true && mounted) {
       final reason = reasonCtrl.text.trim();
-      await ctrl.deleteDraft(draftId, reason: reason.isEmpty ? 'Cancelled by cashier' : reason);
-      _loadSubscriptionDraftCounts();
-      if (!mounted) return;
+      try {
+        await ctrl.deleteDraft(
+          draftId,
+          reason: reason.isEmpty ? 'Cancelled by cashier' : reason,
+        );
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not cancel draft. $error')),
+          );
+        }
+        return;
+      }
+      if (!mounted || !dialogContext.mounted) return;
       Navigator.of(dialogContext).pop();
-      await _showDraftsDialog();
+      if (_activeDraftId == draftId) await _resetSaleForm();
+      await _loadSubscriptionDraftCounts();
+      if (!mounted) return;
+      await (reopen ?? _showDraftsDialog)();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -10728,9 +10761,7 @@ class _SaleScreenState extends State<SaleScreen> {
   /// Shows today's auto-generated subscription delivery draft orders.
   /// Tapping an order loads it as a draft bill in the cart.
   Future<void> _showSubscriptionDraftsDialog() async {
-    if (_subscriptionDraftOrders.isEmpty) {
-      await _loadSubscriptionDraftCounts();
-    }
+    await _loadSubscriptionDraftCounts();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -10749,7 +10780,7 @@ class _SaleScreenState extends State<SaleScreen> {
             const SizedBox(width: 12),
             const Expanded(
               child: Text(
-                'Today\'s Subscription Deliveries',
+                'Today\'s Subscription Drafts',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ),
@@ -10791,27 +10822,32 @@ class _SaleScreenState extends State<SaleScreen> {
                       subtitle: Text(
                         '${order['sale_no']?.toString() ?? ''}  •  ${CurrencyService.format(amt)}',
                       ),
-                      trailing: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onPressed: draftId <= 0
-                            ? null
-                            : () async {
-                                Navigator.of(ctx).pop();
-                                final details =
-                                    await ctrl.getSaleDetails(draftId);
-                                if (!mounted) return;
-                                await _loadDraft(details);
-                                _loadSubscriptionDraftCounts();
-                              },
-                        icon: const Icon(Icons.receipt_long, size: 16),
-                        label: const Text('Load Bill'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Delete draft',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: draftId <= 0
+                                ? null
+                                : () => _confirmCancelDraft(
+                                      ctx,
+                                      order,
+                                      reopen: _showSubscriptionDraftsDialog,
+                                    ),
+                          ),
+                          FilledButton.icon(
+                            onPressed: draftId <= 0
+                                ? null
+                                : () async {
+                                    Navigator.of(ctx).pop();
+                                    await _loadDraft(order);
+                                    _loadSubscriptionDraftCounts();
+                                  },
+                            icon: const Icon(Icons.receipt_long, size: 16),
+                            label: const Text('Load Draft'),
+                          ),
+                        ],
                       ),
                     );
                   },
