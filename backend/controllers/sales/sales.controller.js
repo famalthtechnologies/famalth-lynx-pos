@@ -771,6 +771,7 @@ INNER JOIN sales_items si
     ON si.sale_id = sh.id
 WHERE sh.outlet_id = :outlet_id
   AND sh.sale_date >= :start_date AND sh.sale_date <= :end_date
+  AND sh.status = 'COMPLETED'
   AND COALESCE(sh.is_deleted, FALSE) = FALSE
   AND sh.notes LIKE :subscription_note
   AND si.item_id = :item_id
@@ -796,9 +797,10 @@ async function loadSubscriptionConsumptionRows(req, subscription, transaction = 
     const autoSales = await req.propertyDb.models.sales_headers.findAll({
         where: {
             outlet_id: req.user.outlet_id,
+            status: 'COMPLETED',
             is_deleted: false,
             notes: {
-                [Op.iLike]: `%[SUBSCRIPTION_AUTO] subscription_id=${subscription.id}%`
+                [Op.iLike]: `[SUBSCRIPTION_AUTO] subscription_id=${subscription.id} | %`
             }
         },
         include: [
@@ -1001,7 +1003,7 @@ async function allocateMilkSubscriptionCoverage({ req, header, items, transactio
         isFreeAllocation: false
     };
 }
-async function collectPreSplitSubscriptionAllocation({ req, header, items, transaction }) {
+async function collectPreSplitSubscriptionAllocation({ req, header, items, transaction, requireFullCoverage = false }) {
     const identity = normalizeCustomerIdentity(header);
     const saleDate = header.sale_date || new Date();
     const saleDateKey = formatDateLocalYmd(saleDate);
@@ -1134,6 +1136,11 @@ async function collectPreSplitSubscriptionAllocation({ req, header, items, trans
             const left = '0.00';
             const err = new Error(`${bucket.itemName || 'Subscription item'} daily free limit already used. Remaining free qty today: ${left}`);
             err.status = 400;
+            throw err;
+        }
+        if (requireFullCoverage && toRoundedAmount(coveredQty) < toRoundedAmount(bucket.freeQty)) {
+            const err = new Error('Subscription coverage changed. Reload the draft before checkout.');
+            err.status = 409;
             throw err;
         }
         const excessQty = Math.max(bucket.cartQty - coveredQty, 0);
@@ -1496,6 +1503,9 @@ async function getSubscriptionSchemeTotals(subscription) {
 async function persistMilkSubscriptionConsumptions({ req, transaction, sale, consumptions }) {
     if (!Array.isArray(consumptions) || consumptions.length === 0) {
         return;
+    }
+    if (sale.status !== 'COMPLETED') {
+        throw new Error('Subscription usage requires a completed bill.');
     }
     for (const row of consumptions) {
         await req.propertyDb.models.milk_subscription_consumptions.create({
@@ -3957,7 +3967,7 @@ async function recordSubscriptionCheckout({ req, transaction, sale, header, allo
         sale: sale,
         consumptions: allocation.consumptions
     });
-    if (allocation.totalCoveredAmount > 0) {
+    if (allocation.consumptions.length > 0) {
         const coverages = Array.isArray(allocation.subscriptionCoverages)
             ? allocation.subscriptionCoverages
             : [{
@@ -4064,7 +4074,16 @@ exports.modifySale = async (req, res) => {
                 message: 'This bill has already been modified. Open the latest version to edit again.'
             });
         }
-        const isDraftConversion = (currentSale.status || '').toUpperCase() === 'DRAFT' && status === 'COMPLETED';
+        const isDraft = (currentSale.status || '').toUpperCase() === 'DRAFT';
+        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
+        if (isDraft && subscriptionMarker && status !== 'DRAFT' && status !== 'COMPLETED') {
+            await t.rollback();
+            return res.status(409).json({
+                success: false,
+                message: 'Complete checkout to issue a subscription delivery bill.'
+            });
+        }
+        const isDraftConversion = isDraft && status === 'COMPLETED';
         if (isDraftConversion) {
             const resolved = await numberingHelper.resolveNextNumber({
                 req,
@@ -4102,7 +4121,6 @@ exports.modifySale = async (req, res) => {
         if (currentSale.notes && currentSale.notes.includes('Auto-generated from delivery order #')) {
             headerForModify.notes = currentSale.notes;
         }
-        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
         if (subscriptionMarker && !String(headerForModify.notes || '').startsWith(subscriptionMarker)) {
             headerForModify.notes = subscriptionMarker + (headerForModify.notes || '');
         }
@@ -4111,7 +4129,8 @@ exports.modifySale = async (req, res) => {
                 req,
                 header: headerForModify,
                 items: saleItemsRaw,
-                transaction: t
+                transaction: t,
+                requireFullCoverage: true
             })
             : null;
         const saleItems = status === 'COMPLETED' && !itemsPreSplit

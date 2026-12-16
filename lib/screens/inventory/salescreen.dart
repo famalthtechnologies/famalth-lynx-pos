@@ -213,6 +213,7 @@ class _SaleScreenState extends State<SaleScreen> {
   String _cashierName = 'System';
   int _customerOutstandingRequestId = 0;
   int? _activeDraftId;
+  Future<bool>? _subscriptionDraftCoverage;
   int? _editingSaleId;
   bool _affectStockOnEdit = true;
   bool _schemeManuallyRemoved = false;
@@ -5146,7 +5147,7 @@ class _SaleScreenState extends State<SaleScreen> {
     _syncAmountPaidWithInvoice();
   }
 
-  Future<void> _loadCustomerOutstanding() async {
+  Future<void> _loadCustomerOutstanding({bool requireSubscriptionCoverage = false}) async {
     final requestId = ++_customerOutstandingRequestId;
     final search = _customerPhone.text.trim().isNotEmpty
         ? _customerPhone.text.trim()
@@ -5175,7 +5176,8 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
     try {
-      final summary = await ctrl.getCustomerCreditSummary(search);
+      final summary = await ctrl.getCustomerCreditSummary(search)
+          .catchError((Object _) => <String, dynamic>{});
       final latestSearch = _customerPhone.text.trim().isNotEmpty
           ? _customerPhone.text.trim()
           : _customerName.text.trim();
@@ -5205,7 +5207,7 @@ class _SaleScreenState extends State<SaleScreen> {
         customerName: _customerName.text.trim(),
         customerPhone: _customerPhone.text.trim(),
         customerGstin: _customerGstin.text.trim(),
-      );
+      ).catchError((Object _) => <Map<String, dynamic>>[]);
       if (!mounted || requestId != _customerOutstandingRequestId) return;
       final advanceSummaryByItem = <int, Map<String, dynamic>>{};
       for (final row in advances) {
@@ -5244,7 +5246,9 @@ class _SaleScreenState extends State<SaleScreen> {
         _rebuildItemAdvanceFreeLines();
       });
       await _loadCustomerLoyaltySummary(requestId: requestId);
-    } catch (_) {}
+    } catch (_) {
+      if (requireSubscriptionCoverage) rethrow;
+    }
   }
 
   Future<void> _loadCustomerLoyaltySummary({required int requestId}) async {
@@ -6096,7 +6100,14 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     if (!_validateSchemeCustomerRequirement()) return;
 
+    if (!await _waitForSubscriptionDraftCoverage()) return;
     if (!await _prepareCheckoutTax() || !mounted) return;
+    if (_activeDraftId != null && _subscriptionDraftCoverage != null &&
+        _items.any((item) => item.isAdvanceFree) &&
+        _payableInvoiceTotal <= 0.009) {
+      await _persistSale(status: 'COMPLETED', printAfterSave: printAfterSave);
+      return;
+    }
     final result = await _showPaymentDialog();
     if (result == null) {
       if (mounted) setState(() {
@@ -6118,6 +6129,7 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<_NormalizedPaymentEntries?> _showPaymentDialog() async {
+    if (!await _waitForSubscriptionDraftCoverage()) return null;
     final previousOutstanding = _previousOutstandingAmount;
     final availableAdvance = _availableAdvanceAmount;
     final seed = _paymentDialogSeedEntries();
@@ -7708,6 +7720,11 @@ class _SaleScreenState extends State<SaleScreen> {
   }) async {
     // Prevent double-press: if already saving/printing, ignore.
     if (_isBillProcessing) return;
+    if (status == 'PRINTED' && _activeDraftId != null &&
+        _subscriptionDraftCoverage != null) {
+      await _openPaymentSheet(printAfterSave: printAfterSave);
+      return;
+    }
     setState(() {
       _isBillProcessing = true;
       _processingStopwatch
@@ -7727,6 +7744,7 @@ class _SaleScreenState extends State<SaleScreen> {
       });
     }
     try {
+      if (status == 'COMPLETED' && !await _waitForSubscriptionDraftCoverage()) return;
       if (status == 'COMPLETED' && _checkoutTaxRules == null && !await _prepareCheckoutTax()) return;
       await _persistSaleInternal(status: status, printAfterSave: printAfterSave);
     } finally {
@@ -8433,6 +8451,10 @@ class _SaleScreenState extends State<SaleScreen> {
 
     final notes = details['notes']?.toString() ?? '';
     final isSubscriptionDraft = notes.startsWith('[SUBSCRIPTION_AUTO]');
+    final storedSaleDate = details['sale_date']?.toString();
+    final deliveryDay = isSubscriptionDraft
+        ? RegExp(r'^\d{4}-\d{2}-\d{2}').stringMatch(storedSaleDate ?? '')
+        : null;
     final loadedSaleNo = details['sale_no']?.toString() ?? '';
     final isDraftNo = loadedSaleNo.trim().toUpperCase().startsWith('DRAFT-');
     String displaySaleNo = loadedSaleNo;
@@ -8454,10 +8476,10 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     setState(() {
       _activeDraftId = draftId;
+      _subscriptionDraftCoverage = null;
       _saleNo.text = displaySaleNo;
-      _saleDate = DateTimeService.instance.parseToConfiguredTimeZone(
-        details['sale_date']?.toString(),
-      );
+      _saleDate = DateTime.tryParse(deliveryDay ?? '') ??
+          DateTimeService.instance.parseToConfiguredTimeZone(storedSaleDate);
       _saleDateCtrl.text = TimeZoneUtils.formatInTimeZone(
         _saleDate,
         DateTimeService.instance.currentTimeZone,
@@ -8492,6 +8514,13 @@ class _SaleScreenState extends State<SaleScreen> {
         ..addAll(items);
       _charges = charges.isEmpty && !isSubscriptionDraft ? _charges : charges;
       if (isSubscriptionDraft) {
+        _selectedCustomer = null;
+        _checkoutSummary = null;
+        _paymentEntries = [];
+        _paymentMode = 'CASH';
+        _pendingPreviousAdjustment = 0;
+        _pendingAdvanceApplied = 0;
+        _pendingAdvanceCreated = 0;
         _customerItemAdvances = const [];
         _customerSubscriptions = const [];
         _itemAdvanceSummaries.clear();
@@ -8505,7 +8534,27 @@ class _SaleScreenState extends State<SaleScreen> {
       _voucherUsageMode = 'APPLY_NOW';
       _voucherCode.clear();
     });
-    if (isSubscriptionDraft) await _loadCustomerOutstanding();
+    if (isSubscriptionDraft) {
+      _subscriptionDraftCoverage = _loadCustomerOutstanding(requireSubscriptionCoverage: true)
+          .then((_) => true, onError: (Object _) => false);
+      await _subscriptionDraftCoverage;
+      if (mounted && _activeDraftId == draftId) _syncAmountPaidWithInvoice();
+    }
+  }
+
+  Future<bool> _waitForSubscriptionDraftCoverage() async {
+    final draftId = _activeDraftId;
+    final coverage = _subscriptionDraftCoverage;
+    if (draftId == null || coverage == null) return mounted;
+    final ready = await coverage;
+    if (!mounted || _activeDraftId != draftId ||
+        _subscriptionDraftCoverage != coverage) return false;
+    if (!ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load subscription coverage. Reload the draft before checkout.')),
+      );
+    }
+    return ready;
   }
 
   Future<void> _showCashierShiftCloseDialog() async {
