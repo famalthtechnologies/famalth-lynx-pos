@@ -3,7 +3,7 @@ import { isCloudEnvironment } from '../../utils/backupTracker';
 import { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { randomInt } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
 import { sendEmail } from '../../modules/emailService';
 import { Sequelize, QueryTypes } from 'sequelize';
 import bcrypt from 'bcryptjs';
@@ -489,7 +489,8 @@ async function insertRowsBatch(
     tableName: string,
     rows: any[],
     targetColumns: string[],
-    columnMetadataMap?: Map<string, { is_nullable: string; column_default: any; data_type: string; udt_name: string }>
+    columnMetadataMap?: Map<string, { is_nullable: string; column_default: any; data_type: string; udt_name: string }>,
+    dedupe = true
 ): Promise<number> {
     if (!rows || rows.length === 0) return 0;
     const colSet = new Set(targetColumns);
@@ -509,7 +510,7 @@ async function insertRowsBatch(
     let inserted = 0;
 
     let filteredRows = rows;
-    if (MASTER_NATURAL_KEYS[tableName]) {
+    if (dedupe && MASTER_NATURAL_KEYS[tableName]) {
         const deduped: any[] = [];
         for (const r of rows) {
             const existingId = await findExistingMasterByNaturalKey(db, tableName, r, colSet);
@@ -1733,47 +1734,47 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                                 rows.splice(index, 1);
                             }
                         }
-                        if (tCols.includes('id')) {
-                            if (!idRemap.has(tName)) idRemap.set(tName, new Map());
-                            const thisTableRemap = idRemap.get(tName)!;
-
-                            try {
-                                const existingRows = await db.query(
-                                    `SELECT "id" FROM "${tName}"`,
-                                    { type: QueryTypes.SELECT }
-                                );
-                                const occupiedIds = new Set(existingRows.map((r: any) => r.id));
-                                let currentMaxId = [...existingRows, ...rows]
-                                    .reduce((max: number, row: any) => Number.isSafeInteger(row.id) ? Math.max(max, row.id) : max, 0);
-
-                                for (const row of rows) {
-                                    if (row.id !== undefined && row.id !== null && typeof row.id === 'number') {
-                                        const origId = row.id;
-                                        if (occupiedIds.has(origId)) {
-                                            currentMaxId++;
-                                            const newId = currentMaxId;
-                                            row.id = newId;
-                                            occupiedIds.add(newId);
-                                            thisTableRemap.set(origId, newId);
-                                        } else {
-                                            occupiedIds.add(origId);
-                                            thisTableRemap.set(origId, origId);
-                                        }
-                                        if (existingParentIdsCache.has(tName.toLowerCase())) {
-                                            existingParentIdsCache.get(tName.toLowerCase())!.add(row.id);
-                                        }
-                                    }
-                                }
-                            } catch (_) {}
-                        }
-
-                        // Scope rows to targetOutletId if table has outlet_id
-                        const scopedRows = rows.map(row => ({
+                        let scopedRows = rows.map(row => ({
                             ...row,
                             ...(hasOutletId ? { outlet_id: targetOutletId } : {}),
                             ...(tCols.includes('outlet_code') ? { outlet_code: outletCode } : {})
                         }));
-                        await insertRowsBatch(db, tName, scopedRows, tCols, targetColMetaMap.get(tName));
+                        const hasId = tCols.includes('id');
+                        if (hasId) {
+                            if (!idRemap.has(tName)) idRemap.set(tName, new Map());
+                            const thisTableRemap = idRemap.get(tName)!;
+                            const existingRows = await db.query(`SELECT "id" FROM "${tName}"`, { type: QueryTypes.SELECT });
+                            const occupiedIds = new Set(existingRows.map((row: any) => row.id));
+                            const uuidId = targetColMetaMap.get(tName)?.get('id')?.udt_name === 'uuid';
+                            let currentMaxId = [...existingRows, ...scopedRows]
+                                .reduce((max: number, row: any) => Number.isSafeInteger(row.id) ? Math.max(max, row.id) : max, 0);
+                            const allowedColumns = new Set(tCols);
+                            const rowsToInsert = [];
+
+                            for (const row of scopedRows) {
+                                const sourceId = row.id;
+                                const matchedId = MASTER_NATURAL_KEYS[tName]
+                                    ? await findExistingMasterByNaturalKey(db, tName, row, allowedColumns)
+                                    : null;
+                                if (matchedId != null) {
+                                    if (sourceId != null) thisTableRemap.set(sourceId, matchedId);
+                                    continue;
+                                }
+                                if (sourceId != null) {
+                                    if (occupiedIds.has(sourceId)) {
+                                        if (uuidId) row.id = randomUUID();
+                                        else if (Number.isSafeInteger(sourceId)) row.id = ++currentMaxId;
+                                        else throw new Error(`Cannot remap a conflicting ID in ${tName}.`);
+                                    }
+                                    occupiedIds.add(row.id);
+                                    thisTableRemap.set(sourceId, row.id);
+                                }
+                                rowsToInsert.push(row);
+                            }
+                            scopedRows = rowsToInsert;
+                        }
+                        await insertRowsBatch(db, tName, scopedRows, tCols, targetColMetaMap.get(tName), !hasId);
+                        existingParentIdsCache.delete(tName.toLowerCase());
                     }
                     for (const [sourceCampaignId, sourceVoucherId] of drawWinners) {
                         const campaignId = idRemap.get('lucky_draw_campaigns')?.get(sourceCampaignId);

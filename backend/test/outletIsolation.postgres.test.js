@@ -206,6 +206,16 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             INSERT INTO customer_draw_progress(outlet_id,campaign_id,customer_phone,accumulated_spend)
             VALUES ($1,$2,'0001',300)
         `, { bind: [outlet.id, draw.campaign_id] });
+        const [[tax]] = await db.query(`
+            WITH profile AS (
+                INSERT INTO tax_profiles(outlet_id, country_code) VALUES ($1, 'US') RETURNING id
+            ), tax_group AS (
+                INSERT INTO tax_groups(outlet_id, tax_profile_id, group_name, total_rate)
+                SELECT $1, id, 'Upload tax', 7.25 FROM profile RETURNING id, tax_profile_id
+            )
+            INSERT INTO tax_group_components(tax_group_id, component_code, component_name, rate)
+            SELECT id, 'STATE', 'State tax', 7.25 FROM tax_group RETURNING id, tax_group_id
+        `, { bind: [outlet.id] });
 
         const exportParams = {
             user: { role: 'ADMIN', outlet_code: 'UPLOAD_FIXTURE' },
@@ -243,6 +253,19 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             models: { outlets: { findOne: async ({ where }) => where.outlet_code === outlet.outlet_code ? outlet : null } },
         };
         const bundle = exported.data.bundle;
+        // The cloud already uses these UUIDs for a different outlet.
+        const [otherTaxGroup] = await db.query(`
+            WITH profile AS (
+                INSERT INTO tax_profiles(outlet_id, country_code) VALUES ($1, 'CA') RETURNING id
+            )
+            INSERT INTO tax_groups(id, outlet_id, tax_profile_id, group_name)
+            SELECT '9a000000-0000-4000-8000-000000000001', $1, id, 'Other outlet tax' FROM profile
+            RETURNING id, tax_profile_id
+        `, { bind: [b.id], type: QueryTypes.SELECT });
+        bundle.tables.tax_profiles[0].id = otherTaxGroup.tax_profile_id;
+        bundle.tables.tax_groups[0].id = otherTaxGroup.id;
+        bundle.tables.tax_groups[0].tax_profile_id = otherTaxGroup.tax_profile_id;
+        bundle.tables.tax_group_components.find(row => row.id === tax.id).tax_group_id = otherTaxGroup.id;
         // Legacy source databases can export explicit nulls in columns with stricter defaults at the destination.
         const legacySale = bundle.tables.sales_headers.find(row => row.id === accountSale.id);
         legacySale.loyalty_points_earned = null;
@@ -312,6 +335,18 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
                 WHERE campaign.outlet_id = $1 AND campaign.name = 'Upload draw'
             `, { bind: [outlet.id] });
             assert.deepEqual(drawRows.map(row => [Number(row.accumulated_spend), row.voucher_code]), [[300, 'UPLOAD-DRAW']]);
+            const [taxRows] = await db.query(`
+                SELECT g.id, p.country_code, c.component_code, c.rate
+                FROM tax_groups g JOIN tax_profiles p ON p.id = g.tax_profile_id AND p.outlet_id = g.outlet_id
+                JOIN tax_group_components c ON c.tax_group_id = g.id
+                WHERE g.outlet_id = $1 AND g.group_name = 'Upload tax'
+            `, { bind: [outlet.id] });
+            assert.equal(taxRows.length, 1);
+            assert.notEqual(taxRows[0].id, otherTaxGroup.id);
+            assert.deepEqual([taxRows[0].country_code, taxRows[0].component_code, Number(taxRows[0].rate)], ['US', 'STATE', 7.25]);
+            const [[foreignGroup]] = await db.query('SELECT outlet_id, group_name FROM tax_groups WHERE id = $1',
+                { bind: [otherTaxGroup.id] });
+            assert.deepEqual(foreignGroup, { outlet_id: b.id, group_name: 'Other outlet tax' });
             assert.equal((await localRows())[0].txn_type, 'TRANSFER_DISPATCH_OUT');
             const [receiptLines] = await db.query(`
                 SELECT line.sale_rate FROM goods_receipt_items line
