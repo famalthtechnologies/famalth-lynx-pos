@@ -531,7 +531,15 @@ async function insertRowsBatch(
             const rowPlaceholders: string[] = [];
             for (const col of validCols) {
                 const meta = columnMetadataMap?.get(col) || columnMetadataMap?.get(col.toLowerCase());
-                let val = coerceValueForColumn(row[col], col, meta);
+                const sourceValue = row[col];
+                // A bound NULL bypasses the database default. Preserve explicit
+                // NULLs on nullable columns, and let PostgreSQL fill legacy omissions.
+                if (meta?.column_default != null &&
+                    (sourceValue === undefined || (sourceValue === null && meta.is_nullable === 'NO'))) {
+                    rowPlaceholders.push('DEFAULT');
+                    continue;
+                }
+                const val = coerceValueForColumn(sourceValue, col, meta);
                 bindValues.push(val === undefined ? null : val);
                 rowPlaceholders.push(`$${pIdx++}`);
             }

@@ -227,6 +227,10 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             models: { outlets: { findOne: async ({ where }) => where.outlet_code === outlet.outlet_code ? outlet : null } },
         };
         const bundle = exported.data.bundle;
+        // Legacy source databases can export explicit nulls in columns with stricter defaults at the destination.
+        const legacySale = bundle.tables.sales_headers.find(row => row.id === accountSale.id);
+        legacySale.loyalty_points_earned = null;
+        legacySale.loyalty_points_redeemed = 4;
         // Model a peer whose local numerical ID differs from its cloud ID.
         bundle.tables.stock_transfer_headers[0].destination_outlet_id = 7847;
         bundle.transfer_outlet_codes[7847] = 'UPLOAD_PEER';
@@ -279,6 +283,11 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             assert.deepEqual(await deferredRows(), []);
             assert.equal(imported.data.user.id, admins[1].id);
             assert.equal(imported.data.user.outlet_id, outlet.id);
+            const [[restoredSale]] = await db.query(`
+                SELECT loyalty_points_earned, loyalty_points_redeemed
+                FROM sales_headers WHERE outlet_id = $1 AND sale_no = 'UPLOAD-ACCOUNT'
+            `, { bind: [outlet.id] });
+            assert.deepEqual(restoredSale, { loyalty_points_earned: 0, loyalty_points_redeemed: 4 });
             assert.equal((await localRows())[0].txn_type, 'TRANSFER_DISPATCH_OUT');
             const [receiptLines] = await db.query(`
                 SELECT line.sale_rate FROM goods_receipt_items line
@@ -324,6 +333,11 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             tables: {
                 outlets: [{ id: 784, outlet_code: 'MIGRATION_FIXTURE' }],
                 stock_ledger: [{ id: 101, outlet_id: 784, item_code: 'FIXTURE', txn_type: txnType, ref_no: refNo }],
+                sales_headers: [
+                    { id: 801, outlet_id: 784, sale_no: 'LEGACY-NULL', sale_date: '2026-12-17', loyalty_points_earned: null, payment_mode: null },
+                    { id: 802, outlet_id: 784, sale_no: 'LEGACY-MISSING', sale_date: '2026-12-17' },
+                    { id: 803, outlet_id: 784, sale_no: 'NEW-SALE', sale_date: '2026-12-17', loyalty_points_earned: 18, payment_mode: 'CARD' },
+                ],
             },
         };
         const body = { cloud_url: 'https://lynx.famalth.com', outlet_code: 'MIGRATION_FIXTURE', otp: '123456' };
@@ -376,6 +390,14 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             assert.match(imported.data.message, /offline server/);
             assert.equal(imported.data.license_status, undefined);
             assert.deepEqual(await savedRows(), [{ item_code: 'FIXTURE', txn_type: txnType, ref_no: refNo }]);
+            const [sales] = await db.query(`
+                SELECT sale_no, loyalty_points_earned, payment_mode FROM sales_headers WHERE outlet_id = $1 ORDER BY id
+            `, { bind: [outlet.id] });
+            assert.deepEqual(sales, [
+                { sale_no: 'LEGACY-NULL', loyalty_points_earned: 0, payment_mode: null },
+                { sale_no: 'LEGACY-MISSING', loyalty_points_earned: 0, payment_mode: 'CASH' },
+                { sale_no: 'NEW-SALE', loyalty_points_earned: 18, payment_mode: 'CARD' },
+            ]);
         } finally {
             global.fetch = originalFetch;
         }
