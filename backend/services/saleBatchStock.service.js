@@ -52,7 +52,8 @@ async function loadSaleBatchStock(db, outletId, itemId, transaction, previousSal
         replacements: { outletId, itemId, itemCode: item.item_code },
         type: sequelize_1.QueryTypes.SELECT, transaction
     });
-    if (!rows.some(row => row.expiry_date))
+    const recordedPrices = new Set(rows.map(row => Number(row.sale_rate)).filter(rate => rate > 0));
+    if (!rows.some(row => row.expiry_date) && recordedPrices.size < 2)
         return [];
     const lastStock = await db.models.stock_ledger.findOne({
         where: { outlet_id: outletId, item_code: item.item_code },

@@ -13053,6 +13053,11 @@ class _SaleScreenState extends State<SaleScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 8),
                                   ),
+                                  if (line.grnItemId != null)
+                                    Text(
+                                      '${CurrencyService.format(line.rate)} / ${line.unit}',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
                                   if (_isRestaurantActive ||
                                       (line.modifierDetails != null &&
                                           line.modifierDetails!.isNotEmpty) ||
@@ -14428,6 +14433,11 @@ class _SaleScreenState extends State<SaleScreen> {
                     style:
                         const TextStyle(color: Color(0xFF64748B), fontSize: 12),
                   ),
+                  if (line.grnItemId != null)
+                    Text(
+                      '${CurrencyService.format(line.rate)} / ${line.unit}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
                   if (_isRestaurantActive ||
                       (line.modifierDetails != null &&
                           line.modifierDetails!.isNotEmpty) ||

@@ -262,7 +262,7 @@ const createReceiving = async (req, res) => {
                 tax_amount: taxAmount,
                 total_after_tax: amount + taxAmount,
                 department: i.department || null,
-                sale_rate: i.sale_rate !== undefined && i.sale_rate !== null ? Number(i.sale_rate) : null,
+                sale_rate: Number(i.sale_rate) > 0 ? Number(i.sale_rate) : null,
                 expiry_date: i.expiry_date,
                 remarks: i.remarks || null
             }, { transaction: t });
@@ -271,7 +271,7 @@ const createReceiving = async (req, res) => {
                 : (i.is_tax_inclusive !== undefined && i.is_tax_inclusive !== null
                     ? (i.is_tax_inclusive === true || i.is_tax_inclusive === 'true' || i.is_tax_inclusive === 1)
                     : undefined);
-            const saleRateVal = (i.sale_rate !== undefined && i.sale_rate !== null && String(i.sale_rate).trim() !== '') ? Number(i.sale_rate) : undefined;
+            const saleRateVal = Number(i.sale_rate) > 0 ? Number(i.sale_rate) : undefined;
             await syncItemPricing({
                 req,
                 itemId: i.item_id,
@@ -430,8 +430,19 @@ const updateReceivingItem = async (req, res) => {
     const t = await req.propertyDb.transaction();
     try {
         const { qty, rate, tax, expiry_date, sale_rate, remarks } = req.body;
-        const item = await req.propertyDb.models.goods_receipt_items.findByPk(req.params.id);
+        const { propertyDb, user } = req;
+        const item = await propertyDb.models.goods_receipt_items.findOne({
+            where: { id: req.params.id },
+            include: [{
+                    model: propertyDb.models.goods_receipts,
+                    as: 'grn',
+                    where: { outlet_id: user.outlet_id },
+                    attributes: []
+                }],
+            transaction: t
+        });
         if (!item) {
+            await t.rollback();
             return res.status(404).json({ success: false, message: 'Item not found' });
         }
         const oldQty = item.qty;
@@ -444,6 +455,7 @@ const updateReceivingItem = async (req, res) => {
             gst_amount: (qty * rate) * tax / 100,
             tax_amount: (qty * rate) * tax / 100,
             total_after_tax: (qty * rate) + ((qty * rate) * tax / 100),
+            ...(sale_rate !== undefined && { sale_rate: Number(sale_rate) > 0 ? Number(sale_rate) : null }),
             expiry_date,
             remarks: remarks || null
         }, { transaction: t });
@@ -457,7 +469,7 @@ const updateReceivingItem = async (req, res) => {
             itemId: item.item_id,
             itemCode: item.item_code,
             purchaseRate: (req.body.original_rate !== undefined && req.body.original_rate !== null && Number(req.body.original_rate) > 0) ? req.body.original_rate : rate,
-            saleRate: sale_rate,
+            saleRate: Number(sale_rate) > 0 ? Number(sale_rate) : undefined,
             isTaxInclusive: isSaleInclusive,
             transaction: t
         });
@@ -532,19 +544,22 @@ const modifyReceiving = async (req, res) => {
         let total = 0;
         let gst = 0;
         for (const i of items) {
-            const item = await req.propertyDb.models.goods_receipt_items.findByPk(i.id);
+            const item = await req.propertyDb.models.goods_receipt_items.findOne({
+                where: { id: i.id, grn_id: grn.id },
+                transaction: t
+            });
             if (!item)
                 continue;
             const oldQty = item.qty;
             const diffQty = i.qty - oldQty;
             const taxRate = Number(i.tax ?? item.tax ?? 0);
-            const saleRate = i.sale_rate !== undefined && i.sale_rate !== null ? Number(i.sale_rate) : null;
+            const saleRate = Number(i.sale_rate) > 0 ? Number(i.sale_rate) : null;
             const expiryDate = i.expiry_date !== undefined ? (i.expiry_date ? String(i.expiry_date).split('T')[0] : null) : item.expiry_date;
             /// UPDATE ITEM
             await item.update({
                 qty: i.qty,
                 rate: i.rate,
-                sale_rate: saleRate,
+                ...(i.sale_rate !== undefined && { sale_rate: saleRate }),
                 expiry_date: expiryDate,
                 tax: taxRate,
                 amount: i.qty * i.rate,
@@ -760,32 +775,9 @@ const getReceivingDetails = async (req, res) => {
                 message: 'GRN not found'
             });
         }
-        const grnJson = grn.toJSON();
-        if (Array.isArray(grnJson.items) && grnJson.items.length > 0) {
-            const itemCodes = grnJson.items.map((it) => it.item_code).filter(Boolean);
-            const masterItems = await req.propertyDb.models.item_master.findAll({
-                where: {
-                    outlet_id,
-                    item_code: itemCodes
-                },
-                attributes: ['item_code', 'retail_sale_price']
-            });
-            const priceMap = new Map();
-            masterItems.forEach((m) => {
-                priceMap.set(String(m.item_code), Number(m.retail_sale_price) || 0);
-            });
-            grnJson.items = grnJson.items.map((it) => {
-                const currentSaleRate = it.sale_rate !== null && it.sale_rate !== undefined ? Number(it.sale_rate) : null;
-                const fallbackRate = priceMap.get(String(it.item_code)) ?? 0;
-                return {
-                    ...it,
-                    sale_rate: (currentSaleRate !== null && currentSaleRate > 0) ? currentSaleRate : fallbackRate
-                };
-            });
-        }
         res.json({
             success: true,
-            data: grnJson
+            data: grn.toJSON()
         });
     }
     catch (err) {

@@ -383,17 +383,23 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
 
     await t.test('shared-barcode batch prices follow the selected receiving line and hide depleted batches', async () => {
         const { getSaleBatches } = require('../controllers/inventory/expiry.controller');
+        const { getStockInReport } = require('../controllers/report/stockInReport.controller');
         const { validateSaleBatchStock } = require('../services/saleBatchStock.service');
         const [[item]] = await db.query(`
             INSERT INTO item_master(outlet_id, item_code, item_name, item_group, sub_category, unit, retail_sale_price)
             VALUES ($1, 'BISCUIT-BATCH', 'Biscuit', 'Fixtures', 'Fixtures', 'EA', 18)
             RETURNING id, item_code, opening_balance, retail_sale_price, rate
         `, { bind: [a.id] });
-        const [receipts] = await db.query(`
-            INSERT INTO goods_receipts(outlet_id, grn_no, receipt_date, status)
-            VALUES ($1, 'BATCH-OLD', '2026-01-01', 'CLOSED'), ($1, 'BATCH-NEW', '2026-01-02', 'CLOSED')
-            RETURNING id
+        const [[supplier]] = await db.query(`
+            INSERT INTO supplier_master(outlet_id,supplier_code,supplier_name,address,phone)
+            VALUES ($1,'BATCH-SUP','Batch supplier','Fixture','0000000000') RETURNING id
         `, { bind: [a.id] });
+        const [receipts] = await db.query(`
+            INSERT INTO goods_receipts(outlet_id, grn_no, receipt_date, status, supplier_id)
+            VALUES ($1, 'BATCH-OLD', '2026-01-01', 'CLOSED', $2),
+                   ($1, 'BATCH-NEW', '2026-01-02', 'CLOSED', $2)
+            RETURNING id
+        `, { bind: [a.id, supplier.id] });
         const [batches] = await db.query(`
             INSERT INTO goods_receipt_items(grn_id, item_id, item_code, qty, rate, tax, amount, gst_amount, expiry_date, sale_rate)
             VALUES ($1, $3, $4, 2, 18, 0, 36, 0, '2027-01-01', 20),
@@ -413,6 +419,18 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         };
         assert.deepEqual(await options(), [[20, 2], [18, 3]]);
         assert.deepEqual(await options(b.id), []);
+        const report = await invoke(getStockInReport, db, a.id, {
+            query: { from_date: '2026-01-01', to_date: '2026-01-02' },
+        });
+        assert.equal(report.code, 200, report.data.message);
+        assert.deepEqual(report.data.data
+            .filter(row => ['BATCH-OLD', 'BATCH-NEW'].includes(row.grn_no))
+            .map(row => [row.grn_no, Number(row.rate), Number(row.sale_rate)]),
+        [['BATCH-OLD', 18, 20], ['BATCH-NEW', 15, 18]]);
+        await db.query('UPDATE goods_receipt_items SET expiry_date = NULL WHERE id IN ($1, $2)', {
+            bind: [batches[0].id, batches[1].id],
+        });
+        assert.deepEqual(await options(), [[20, 2], [18, 3]]);
         const [[sale]] = await db.query(`
             INSERT INTO sales_headers(outlet_id, sale_no, sale_date, status, is_latest, is_deleted)
             VALUES ($1, 'BATCH-BILL', '2026-01-03', 'COMPLETED', TRUE, FALSE) RETURNING id
