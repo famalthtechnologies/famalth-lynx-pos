@@ -1309,8 +1309,12 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                       AND tc.table_schema = 'public';
                 `);
                 if (Array.isArray(fkRows) && fkRows.length > 0) {
-                    dependencyEdges.push(...fkRows);
                     for (const fk of fkRows) {
+                        // The winning voucher belongs to the campaign. Restore
+                        // that back-reference after both records have been inserted.
+                        if (fk.child_table === 'lucky_draw_campaigns' &&
+                            fk.column_name === 'winner_voucher_id' && fk.parent_table === 'draw_vouchers') continue;
+                        dependencyEdges.push(fk);
                         const childT = (fk.child_table || '').toLowerCase();
                         if (!fkColMap.has(childT)) fkColMap.set(childT, []);
                         fkColMap.get(childT)!.push({
@@ -1508,6 +1512,7 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                     const validUserIds = new Set<number>(existingAllUsers.map((u: any) => u.id));
 
                     const idRemap = new Map<string, Map<any, any>>();
+                    const drawWinners = new Map<number, number>();
                     const existingTransferIds = new Set<number>();
                     const commonFkLookups: Record<string, string> = {
                         'user_id': 'users',
@@ -1559,6 +1564,10 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                         // 3a. Cascade mapped foreign keys from previously inserted parent tables
                         for (const row of rows) {
                             if (!row || typeof row !== 'object') continue;
+                            if (tName === 'lucky_draw_campaigns' && row.winner_voucher_id != null) {
+                                drawWinners.set(row.id, row.winner_voucher_id);
+                                row.winner_voucher_id = null;
+                            }
                             if (tName === 'stock_transfer_headers') {
                                 row.source_outlet_id = transferOutletIds.get(Number(row.source_outlet_id));
                                 row.destination_outlet_id = transferOutletIds.get(Number(row.destination_outlet_id));
@@ -1765,6 +1774,23 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                             ...(tCols.includes('outlet_code') ? { outlet_code: outletCode } : {})
                         }));
                         await insertRowsBatch(db, tName, scopedRows, tCols, targetColMetaMap.get(tName));
+                    }
+                    for (const [sourceCampaignId, sourceVoucherId] of drawWinners) {
+                        const campaignId = idRemap.get('lucky_draw_campaigns')?.get(sourceCampaignId);
+                        const voucherId = idRemap.get('draw_vouchers')?.get(sourceVoucherId);
+                        if (campaignId == null || voucherId == null) {
+                            throw new Error('A lucky-draw campaign is missing its winning voucher from the source outlet.');
+                        }
+                        const [linkedWinner] = await db.query(`
+                            UPDATE lucky_draw_campaigns campaign
+                            SET winner_voucher_id = voucher.id
+                            FROM draw_vouchers voucher
+                            WHERE campaign.id = $1 AND campaign.outlet_id = $2
+                              AND voucher.id = $3 AND voucher.outlet_id = campaign.outlet_id
+                              AND voucher.campaign_id = campaign.id
+                            RETURNING campaign.id
+                        `, { bind: [campaignId, targetOutletId, voucherId], type: QueryTypes.SELECT });
+                        if (!linkedWinner) throw new Error('The winning voucher did not match its lucky-draw campaign in the destination outlet.');
                     }
                     if (resolvedTransferNumbers.length) {
                         await db.query(`DELETE FROM deferred_migration_stock_transfers

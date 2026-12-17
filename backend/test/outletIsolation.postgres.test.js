@@ -190,6 +190,22 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             INSERT INTO customer_loyalty_ledger(outlet_id,customer_key,transaction_type,points_delta)
             VALUES ($1,'upload-test','EARNED',4), ($2,'other-outlet','EARNED',8)
         `, { bind: [outlet.id, b.id] });
+        const [[draw]] = await db.query(`
+            WITH campaign AS (
+                INSERT INTO lucky_draw_campaigns(outlet_id,name,draw_date)
+                VALUES ($1,'Upload draw','2026-12-17') RETURNING id
+            ), voucher AS (
+                INSERT INTO draw_vouchers(outlet_id,campaign_id,customer_phone,voucher_code,is_winner)
+                SELECT $1,id,'0001','UPLOAD-DRAW',TRUE FROM campaign RETURNING id,campaign_id
+            )
+            SELECT id AS voucher_id,campaign_id FROM voucher
+        `, { bind: [outlet.id] });
+        await db.query('UPDATE lucky_draw_campaigns SET winner_voucher_id = $1 WHERE id = $2',
+            { bind: [draw.voucher_id, draw.campaign_id] });
+        await db.query(`
+            INSERT INTO customer_draw_progress(outlet_id,campaign_id,customer_phone,accumulated_spend)
+            VALUES ($1,$2,'0001',300)
+        `, { bind: [outlet.id, draw.campaign_id] });
 
         const exportParams = {
             user: { role: 'ADMIN', outlet_code: 'UPLOAD_FIXTURE' },
@@ -288,6 +304,14 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
                 FROM sales_headers WHERE outlet_id = $1 AND sale_no = 'UPLOAD-ACCOUNT'
             `, { bind: [outlet.id] });
             assert.deepEqual(restoredSale, { loyalty_points_earned: 0, loyalty_points_redeemed: 4 });
+            const [drawRows] = await db.query(`
+                SELECT progress.accumulated_spend, winner.voucher_code
+                FROM lucky_draw_campaigns campaign
+                JOIN customer_draw_progress progress ON progress.campaign_id = campaign.id
+                JOIN draw_vouchers winner ON winner.id = campaign.winner_voucher_id AND winner.campaign_id = campaign.id
+                WHERE campaign.outlet_id = $1 AND campaign.name = 'Upload draw'
+            `, { bind: [outlet.id] });
+            assert.deepEqual(drawRows.map(row => [Number(row.accumulated_spend), row.voucher_code]), [[300, 'UPLOAD-DRAW']]);
             assert.equal((await localRows())[0].txn_type, 'TRANSFER_DISPATCH_OUT');
             const [receiptLines] = await db.query(`
                 SELECT line.sale_rate FROM goods_receipt_items line
@@ -327,6 +351,14 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         `);
         const txnType = 'TRANSFER_DISPATCH_OUT';
         const refNo = 'TRANSFER-MIGRATION-FIXTURE-2026-00001';
+        await db.query(`
+            INSERT INTO lucky_draw_campaigns(id,outlet_id,name,draw_date)
+            VALUES (810,$1,'Other outlet draw','2026-12-17')
+        `, { bind: [b.id] });
+        await db.query(`
+            INSERT INTO draw_vouchers(id,outlet_id,campaign_id,customer_phone,voucher_code)
+            VALUES (811,$1,810,'0003','OTHER-DRAW')
+        `, { bind: [b.id] });
         const bundle = {
             scope: 'OUTLET',
             source_outlet_code: 'MIGRATION_FIXTURE',
@@ -337,6 +369,15 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
                     { id: 801, outlet_id: 784, sale_no: 'LEGACY-NULL', sale_date: '2026-12-17', loyalty_points_earned: null, payment_mode: null },
                     { id: 802, outlet_id: 784, sale_no: 'LEGACY-MISSING', sale_date: '2026-12-17' },
                     { id: 803, outlet_id: 784, sale_no: 'NEW-SALE', sale_date: '2026-12-17', loyalty_points_earned: 18, payment_mode: 'CARD' },
+                ],
+                lucky_draw_campaigns: [
+                    { id: 810, outlet_id: 784, name: 'Offline draw', draw_date: '2026-12-17', winner_voucher_id: 811 },
+                ],
+                customer_draw_progress: [
+                    { id: 812, outlet_id: 784, campaign_id: 810, customer_phone: '0002', accumulated_spend: 500 },
+                ],
+                draw_vouchers: [
+                    { id: 811, outlet_id: 784, campaign_id: 810, customer_phone: '0002', voucher_code: 'OFFLINE-DRAW', is_winner: true },
                 ],
             },
         };
@@ -398,6 +439,17 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
                 { sale_no: 'LEGACY-MISSING', loyalty_points_earned: 0, payment_mode: 'CASH' },
                 { sale_no: 'NEW-SALE', loyalty_points_earned: 18, payment_mode: 'CARD' },
             ]);
+            const [drawRows] = await db.query(`
+                SELECT campaign.id, progress.accumulated_spend, winner.voucher_code
+                FROM lucky_draw_campaigns campaign
+                JOIN customer_draw_progress progress ON progress.campaign_id = campaign.id
+                JOIN draw_vouchers winner ON winner.id = campaign.winner_voucher_id AND winner.campaign_id = campaign.id
+                WHERE campaign.outlet_id = $1 AND campaign.name = 'Offline draw'
+            `, { bind: [outlet.id] });
+            assert.equal(drawRows.length, 1);
+            assert.notEqual(drawRows[0].id, 810);
+            assert.equal(Number(drawRows[0].accumulated_spend), 500);
+            assert.equal(drawRows[0].voucher_code, 'OFFLINE-DRAW');
         } finally {
             global.fetch = originalFetch;
         }
