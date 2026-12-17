@@ -2740,7 +2740,7 @@ class _SaleScreenState extends State<SaleScreen> {
         return;
       }
 
-      final options = <double, List<({int id, double quantity, String expiry})>>{};
+      final options = <double, List<({int id, double quantity, String description})>>{};
       for (final row in response['data'] as List? ?? const []) {
         final id = int.tryParse(row['id'].toString()) ?? 0;
         final remaining = _num(row['available_qty']) -
@@ -2748,10 +2748,14 @@ class _SaleScreenState extends State<SaleScreen> {
                 .fold<double>(0, (total, line) => total + line.qty);
         if (remaining <= 0.000001) continue;
         final price = _num(row['sale_rate']);
+        final grn = row['grn_no']?.toString();
+        final expiry = row['expiry_date']?.toString();
         options.putIfAbsent(price, () => []).add((
           id: id,
           quantity: remaining,
-          expiry: row['expiry_date']?.toString() ?? '',
+          description: grn == null
+              ? 'Stock without a receipt batch'
+              : '$grn · ${expiry == null ? 'No expiry recorded' : 'Expires $expiry'}',
         ));
       }
 
@@ -2771,14 +2775,15 @@ class _SaleScreenState extends State<SaleScreen> {
               builder: (ctx) => SimpleDialog(
                 title: Text('Select price for ${item.itemName}'),
                 children: [
-                  for (final price in options.keys)
+                  for (final entry in options.entries)
                     SimpleDialogOption(
-                      onPressed: () => Navigator.pop(ctx, price),
+                      onPressed: () => Navigator.pop(ctx, entry.key),
                       child: ListTile(
-                        title: Text(CurrencyService.format(price)),
+                        title: Text(CurrencyService.format(entry.key)),
                         subtitle: Text(
-                          '${availableAt(price).toStringAsFixed(2)} available'
-                          '${options[price]!.first.expiry.isEmpty ? '' : ' · Expires ${options[price]!.first.expiry}'}',
+                          '${availableAt(entry.key).toStringAsFixed(2)} available\n'
+                          '${entry.value.first.description}'
+                          '${entry.value.length > 1 ? ' + ${entry.value.length - 1} more' : ''}',
                         ),
                       ),
                     ),

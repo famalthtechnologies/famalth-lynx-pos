@@ -3,18 +3,21 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.syncOnlineToOffline = exports.importBundle = exports.exportBundle = exports.verifyMigrationOtp = exports.requestMigrationOtp = exports.ping = void 0;
+exports.syncOnlineToOffline = exports.importBundle = exports.importVerifiedBundle = exports.exportBundle = exports.verifyMigrationOtp = exports.requestMigrationOtp = exports.ping = void 0;
 const outletCountry_1 = require("../../utils/outletCountry");
+const backupTracker_1 = require("../../utils/backupTracker");
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
+const crypto_1 = require("crypto");
+const emailService_1 = require("../../modules/emailService");
 const sequelize_1 = require("sequelize");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const restore_1 = require("../../modules/restore");
 const jwt_util_1 = require("../../utils/jwt.util");
 const masterDedupe_1 = require("../../utils/masterDedupe");
 const rootDir = require('../../utils/runtimeDataRoot')(process.cwd());
-const { sendOtpEmail } = require('../../modules/emailService');
 const MIGRATION_OTP_FILE = path_1.default.join(rootDir, "data", "migration_otp_store.json");
+const importOtpKey = (outletCode) => `IMPORT:${outletCode}`;
 function readMigrationOtpStore() {
     try {
         if (!fs_1.default.existsSync(MIGRATION_OTP_FILE)) {
@@ -29,13 +32,10 @@ function readMigrationOtpStore() {
     }
 }
 function writeMigrationOtpStore(store) {
-    try {
-        fs_1.default.mkdirSync(path_1.default.dirname(MIGRATION_OTP_FILE), { recursive: true });
-        fs_1.default.writeFileSync(MIGRATION_OTP_FILE, JSON.stringify(store, null, 2));
-    }
-    catch (e) {
-        console.error('[MIGRATION OTP] Failed to write store:', e.message);
-    }
+    fs_1.default.mkdirSync(path_1.default.dirname(MIGRATION_OTP_FILE), { recursive: true });
+    const temporaryPath = `${MIGRATION_OTP_FILE}.tmp`;
+    fs_1.default.writeFileSync(temporaryPath, JSON.stringify(store), { mode: 0o600 });
+    fs_1.default.renameSync(temporaryPath, MIGRATION_OTP_FILE);
 }
 function pruneMigrationOtps(store) {
     const now = Date.now();
@@ -72,6 +72,8 @@ function isPlatformMasterTable(tName) {
     if (t === 'resellers' || t === 'support_agents' || t === 'support_tickets' || t === 'ticket_messages')
         return true;
     if (t === 'system_backups' || t === 'system_update_logs' || t === 'client_logs' || t === 'master_staff_users')
+        return true;
+    if (t === 'schema_version' || t === 'outlet_switch_otps')
         return true;
     if (t === 'invoices' && !t.includes('sales'))
         return true;
@@ -118,6 +120,7 @@ const childTableRelations = {
     'customer_repayments': { parentTable: 'customer_advances', foreignKey: 'advance_id' },
     'customer_loyalty_ledger': { parentTable: 'customers', foreignKey: 'customer_id' }
 };
+const globalMigrationDictionaries = new Set(['payment_methods', 'permissions', 'sale_sources']);
 /**
  * 1. Ping Cloud / Local Server to check compatibility
  */
@@ -146,7 +149,7 @@ const requestMigrationOtp = async (req, res) => {
             });
         }
         const outletCode = rawOutletCode.toUpperCase();
-        const isAllScope = false;
+        const forImport = req.body.purpose === 'IMPORT';
         const db = req.propertyDb;
         if (!db) {
             return res.status(500).json({ success: false, message: "Database connection not available." });
@@ -155,20 +158,19 @@ const requestMigrationOtp = async (req, res) => {
             return res.status(400).json({ success: false, message: "Outlet Code is required to request migration security OTP." });
         }
         let targetEmail = "";
-        let targetOutletName = "";
         // 1. Look up outlet in property database
+        let outletId;
         if (db.models.outlets) {
-            const outletWhere = isAllScope ? {} : { outlet_code: outletCode };
-            const outlet = await db.models.outlets.findOne({ where: outletWhere, raw: true });
+            const outlet = await db.models.outlets.findOne({ where: { outlet_code: outletCode }, raw: true });
+            outletId = outlet?.id;
             if (outlet && outlet.contact_email) {
                 targetEmail = outlet.contact_email.trim();
-                targetOutletName = outlet.outlet_name || outlet.outlet_code;
             }
         }
         // 2. Fallback to Admin User email
-        if (!targetEmail && db.models.users) {
+        if (!targetEmail && outletId && db.models.users) {
             const adminUser = await db.models.users.findOne({
-                where: { role: 'ADMIN' },
+                where: { role: 'ADMIN', outlet_id: outletId },
                 raw: true
             });
             if (adminUser && (adminUser.contact_email || adminUser.email)) {
@@ -176,11 +178,23 @@ const requestMigrationOtp = async (req, res) => {
             }
         }
         // 3. Fallback to property_info
-        if (!targetEmail && db.models.property_info) {
-            const propInfo = await db.models.property_info.findOne({ raw: true });
+        if (!targetEmail && outletId && db.models.property_info) {
+            const propInfo = await db.models.property_info.findOne({ where: { outlet_id: outletId }, raw: true });
             if (propInfo && (propInfo.contact_email || propInfo.email)) {
                 targetEmail = (propInfo.contact_email || propInfo.email).trim();
             }
+        }
+        if (!targetEmail && forImport) {
+            try {
+                const [registered] = await db.query(`
+                    SELECT tenant.contact_email
+                    FROM master_outlets outlet
+                    JOIN master_tenants tenant ON tenant.id = outlet.tenant_id
+                    WHERE outlet.outlet_code = $1
+                `, { bind: [outletCode], type: sequelize_1.QueryTypes.SELECT });
+                targetEmail = String(registered?.contact_email || '').trim();
+            }
+            catch (_) { }
         }
         // 4. Fallback to Google Script drive service if configured
         if (!targetEmail && outletCode && outletCode !== 'ALL') {
@@ -208,7 +222,7 @@ const requestMigrationOtp = async (req, res) => {
                 message: `No registered business email address found for outlet '${outletCode}'. Please verify the outlet code.`
             });
         }
-        const storeKey = isAllScope ? 'ALL' : outletCode;
+        const storeKey = forImport ? importOtpKey(outletCode) : outletCode;
         const store = readMigrationOtpStore();
         pruneMigrationOtps(store);
         // 60-second cooldown check
@@ -221,21 +235,31 @@ const requestMigrationOtp = async (req, res) => {
             });
         }
         // Generate 6-digit OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+        const otpCode = (0, crypto_1.randomInt)(100000, 1000000).toString();
         store[storeKey] = {
             otp: otpCode,
             outletCode: storeKey,
             email: targetEmail,
             expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
-            lastSentAt: Date.now()
+            lastSentAt: Date.now(),
+            attemptsLeft: 5
         };
         writeMigrationOtpStore(store);
         // Send Email
         try {
-            await sendOtpEmail(targetEmail, otpCode, `Store Migration & Cloud Sync Security Verification (${targetOutletName || storeKey})`);
+            const purpose = forImport ? 'cloud upload' : 'data export';
+            const delivery = await (0, emailService_1.sendEmail)(targetEmail, `Famalth Lynx ${purpose} verification`, `<p>Your Famalth Lynx ${purpose} code is <strong>${otpCode}</strong>.</p><p>It expires in 10 minutes.</p>`);
+            if (delivery === false)
+                throw new Error('Email was not delivered');
         }
         catch (mailErr) {
+            const current = readMigrationOtpStore();
+            if (current[storeKey]?.otp === otpCode) {
+                delete current[storeKey];
+                writeMigrationOtpStore(current);
+            }
             console.error('[MIGRATION OTP] Email sending failed:', mailErr.message);
+            return res.status(502).json({ success: false, message: 'Could not send the migration OTP. Try again.' });
         }
         // Mask email for privacy display
         const atIdx = targetEmail.indexOf('@');
@@ -278,7 +302,6 @@ const verifyMigrationOtp = async (req, res) => {
             });
         }
         const outletCode = rawOutletCode.toUpperCase();
-        const isAllScope = false;
         const otp = String(req.body.otp || '').trim();
         if (!otp) {
             return res.status(400).json({ success: false, message: "Security OTP is required." });
@@ -632,14 +655,15 @@ const exportBundle = async (req, res) => {
                 const tokenStr = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
                 const { verify } = require('../../utils/jwt.util');
                 const decoded = verify(tokenStr);
-                if (decoded && (decoded.role === 'ADMIN' || decoded.role === 'SUPER_ADMIN')) {
+                if (decoded && isMigrationAdmin(decoded.role) && String(decoded.outlet_code).toUpperCase() === outletCode) {
                     isAuthedAdmin = true;
                     req.user = decoded;
                 }
             }
             catch (_) { }
         }
-        if (!isAuthedAdmin && req.user && (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')) {
+        if (!isAuthedAdmin && req.user && isMigrationAdmin(req.user.role) &&
+            String(req.user.outlet_code).toUpperCase() === outletCode) {
             isAuthedAdmin = true;
         }
         const reqOtp = String(req.body?.otp || '').trim();
@@ -695,32 +719,14 @@ const exportBundle = async (req, res) => {
                 column_default: c.column_default
             });
         }
-        let outletRecord = null;
-        let outletId = null;
-        if (allTableNames.includes('outlets')) {
-            const [outlets] = await db.query('SELECT * FROM "outlets"');
-            if (outletCode && outletCode !== 'ALL') {
-                outletRecord = outlets.find((o) => o.outlet_code === outletCode) || null;
-                if (outletRecord)
-                    outletId = outletRecord.id;
-            }
+        const [outletRecord] = await db.query('SELECT * FROM "outlets" WHERE outlet_code = $1', { bind: [outletCode], type: sequelize_1.QueryTypes.SELECT });
+        if (!outletRecord) {
+            return res.status(404).json({ success: false, message: 'Outlet not found on the source server.' });
         }
+        const outletId = outletRecord.id;
+        const transferOutletCodes = {};
         const tablesData = {};
-        if (isAllScope || !outletId) {
-            // Enterprise DB Export: ALL tables, ALL rows, ALL columns
-            for (const tName of allTableNames) {
-                try {
-                    const rows = await db.query(`SELECT * FROM "${tName}"`, { type: sequelize_1.QueryTypes.SELECT });
-                    tablesData[tName] = rows;
-                    stats[tName] = rows.length;
-                }
-                catch (err) {
-                    console.warn(`[EXPORT] Table ${tName} read warning:`, err.message);
-                    tablesData[tName] = [];
-                }
-            }
-        }
-        else {
+        {
             // Selected Outlet Export: Strictly export THIS outlet's data only
             // 1. First pass: tables with outlet_id or outlet_code, and store-level catalog tables
             for (const tName of allTableNames) {
@@ -737,32 +743,22 @@ const exportBundle = async (req, res) => {
                 if (tName === 'users') {
                     // Strictly export ONLY users belonging to this specific outlet
                     try {
-                        const rows = await db.query(`SELECT * FROM "users" WHERE "outlet_id" = $1 OR "username" = $2 OR "username" = $3`, {
-                            bind: [outletId, `admin_${outletCode}`, `admin_${outletCode.toLowerCase()}`],
+                        const rows = await db.query(`SELECT * FROM "users" WHERE "outlet_id" = $1`, {
+                            bind: [outletId],
                             type: sequelize_1.QueryTypes.SELECT
                         });
                         tablesData['users'] = rows;
                         stats['users'] = rows.length;
                     }
-                    catch (_) {
-                        tablesData['users'] = [];
+                    catch (error) {
+                        throw new Error(`Could not export users: ${formatMigrationError(error)}`);
                     }
                     continue;
                 }
                 const cols = tableColsMap.get(tName) || new Set();
                 try {
                     if (cols.has('outlet_id')) {
-                        // Shared HR Master tables: in multi-outlet ERP, standard designations, shifts, leave types,
-                        // salary components, pay structures, and offices can be company-wide (outlet_id = 1 or NULL)
-                        const HR_SHARED_MASTERS = new Set([
-                            'hr_offices', 'hr_designations', 'hr_shifts', 'hr_leave_types',
-                            'hr_salary_components', 'hr_pay_structures', 'hr_holidays'
-                        ]);
-                        let querySql = `SELECT * FROM "${tName}" WHERE "outlet_id" = $1`;
-                        if (HR_SHARED_MASTERS.has(tName)) {
-                            querySql = `SELECT * FROM "${tName}" WHERE "outlet_id" = $1 OR "outlet_id" = 1 OR "outlet_id" IS NULL`;
-                        }
-                        const rows = await db.query(querySql, {
+                        const rows = await db.query(`SELECT * FROM "${tName}" WHERE "outlet_id" = $1`, {
                             bind: [outletId],
                             type: sequelize_1.QueryTypes.SELECT
                         });
@@ -782,10 +778,7 @@ const exportBundle = async (req, res) => {
                     else {
                         // Strictly allow only true global static dictionary tables.
                         // All other tables lacking outlet_id are excluded to prevent cross-outlet data leakage.
-                        const ALLOWED_GLOBAL_STATIC = new Set([
-                            'payment_methods', 'permissions', 'schema_version', 'sale_sources'
-                        ]);
-                        if (ALLOWED_GLOBAL_STATIC.has(tName)) {
+                        if (globalMigrationDictionaries.has(tName)) {
                             const rows = await db.query(`SELECT * FROM "${tName}"`, { type: sequelize_1.QueryTypes.SELECT });
                             tablesData[tName] = rows;
                         }
@@ -796,8 +789,7 @@ const exportBundle = async (req, res) => {
                     stats[tName] = (tablesData[tName] || []).length;
                 }
                 catch (err) {
-                    console.warn(`[EXPORT] Outlet table ${tName} warning:`, err.message);
-                    tablesData[tName] = [];
+                    throw new Error(`Could not export ${tName}: ${formatMigrationError(err)}`);
                 }
             }
             // 2. Second pass: child tables linked by parent headers
@@ -808,13 +800,11 @@ const exportBundle = async (req, res) => {
                 const parentIds = parentRows.map((p) => p.id).filter((id) => id !== undefined && id !== null);
                 if (parentIds.length > 0) {
                     try {
-                        const placeholders = parentIds.map((_, idx) => `$${idx + 1}`).join(', ');
-                        const rows = await db.query(`SELECT * FROM "${childTable}" WHERE "${rel.foreignKey}" IN (${placeholders})`, { bind: parentIds, type: sequelize_1.QueryTypes.SELECT });
+                        const rows = await db.query(`SELECT * FROM "${childTable}" WHERE "${rel.foreignKey}" = ANY($1)`, { bind: [parentIds], type: sequelize_1.QueryTypes.SELECT });
                         tablesData[childTable] = rows;
                     }
                     catch (err) {
-                        console.warn(`[EXPORT] Child table ${childTable} warning:`, err.message);
-                        tablesData[childTable] = [];
+                        throw new Error(`Could not export ${childTable}: ${formatMigrationError(err)}`);
                     }
                 }
                 else {
@@ -824,6 +814,13 @@ const exportBundle = async (req, res) => {
             }
         }
         // Summary stats
+        const relatedOutletIds = [...new Set((tablesData.stock_transfer_headers || [])
+                .flatMap(row => [row.source_outlet_id, row.destination_outlet_id]))];
+        if (relatedOutletIds.length) {
+            const relatedOutlets = await db.query('SELECT id, outlet_code FROM outlets WHERE id = ANY($1)', { bind: [relatedOutletIds], type: sequelize_1.QueryTypes.SELECT });
+            for (const outlet of relatedOutlets)
+                transferOutletCodes[outlet.id] = outlet.outlet_code;
+        }
         stats.products = (tablesData['item_master'] || []).length;
         stats.customers = (tablesData['customers'] || []).length;
         stats.suppliers = (tablesData['supplier_master'] || []).length;
@@ -840,6 +837,7 @@ const exportBundle = async (req, res) => {
             source_outlet_code: outletCode || (outletRecord ? outletRecord.outlet_code : "DEFAULT"),
             stats,
             outletRecord,
+            transfer_outlet_codes: transferOutletCodes,
             scope: isAllScope ? 'ALL' : 'OUTLET',
             tables: tablesData,
             tableSchemas: tableSchemas,
@@ -1048,7 +1046,39 @@ async function migratedPasswordHash(user, adminPassword) {
 function unavailablePasswordHash() {
     return bcryptjs_1.default.hash(require('crypto').randomBytes(32).toString('hex'), 12);
 }
-const importBundle = async (req, res) => {
+const importVerifiedBundle = async (req, res) => {
+    try {
+        const { bundle, mode = 'MERGE_OUTLET', scope } = req.body;
+        const outletCode = String(req.body.target_outlet_code || bundle?.source_outlet_code || '').trim().toUpperCase();
+        const sourceCode = String(bundle?.source_outlet_code || '').trim().toUpperCase();
+        if (!outletCode || outletCode === 'ALL' || sourceCode !== outletCode ||
+            mode !== 'MERGE_OUTLET' || [scope, bundle?.scope].some(value => String(value).toUpperCase() === 'ALL') ||
+            !Array.isArray(bundle?.tables?.outlets) || bundle.tables.outlets.length !== 1 ||
+            String(bundle.tables.outlets[0]?.outlet_code).trim().toUpperCase() !== outletCode) {
+            return res.status(400).json({ success: false, message: 'Upload a single-outlet bundle to its matching registered outlet.' });
+        }
+        const store = readMigrationOtpStore();
+        const key = importOtpKey(outletCode);
+        const record = store[key];
+        const otp = String(req.body.otp || '').trim();
+        if (!record || record.expiresAt <= Date.now() || record.attemptsLeft <= 0 || record.otp !== otp) {
+            if (record && record.expiresAt > Date.now() && record.attemptsLeft > 0 && /^\d{6}$/.test(otp)) {
+                record.attemptsLeft--;
+                writeMigrationOtpStore(store);
+            }
+            return res.status(401).json({ success: false, message: 'A valid cloud upload OTP is required. Request a new code if it expired.' });
+        }
+        delete store[key];
+        writeMigrationOtpStore(store);
+        return await (0, exports.importBundle)(req, res, record.email);
+    }
+    catch (error) {
+        console.error('[MIGRATION UPLOAD ERROR]:', formatMigrationError(error));
+        return res.status(500).json({ success: false, message: 'Could not verify the cloud upload.' });
+    }
+};
+exports.importVerifiedBundle = importVerifiedBundle;
+const importBundle = async (req, res, verifiedImportEmail, restoreOffline = false) => {
     try {
         const { bundle, mode = "MERGE_OUTLET", target_outlet_code, admin_password } = req.body;
         if (!bundle || typeof bundle !== 'object') {
@@ -1084,7 +1114,8 @@ const importBundle = async (req, res) => {
                 .map((r) => Array.isArray(r) ? r[0] : (r.table_name || r[0]))
                 .filter((t) => !isPlatformMasterTable(t));
             const [targetColRows] = await db.query(`
-                SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default 
+                SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
+                       character_maximum_length
                 FROM information_schema.columns 
                 WHERE table_schema = 'public'
                 ORDER BY table_name, ordinal_position;
@@ -1106,7 +1137,8 @@ const importBundle = async (req, res) => {
                     is_nullable: c.is_nullable,
                     column_default: c.column_default,
                     data_type: c.data_type,
-                    udt_name: c.udt_name
+                    udt_name: c.udt_name,
+                    character_maximum_length: c.character_maximum_length
                 };
                 targetColMetaMap.get(tName).set(c.column_name, metaObj);
                 targetColMetaMap.get(tName).set(c.column_name.toLowerCase(), metaObj);
@@ -1115,7 +1147,7 @@ const importBundle = async (req, res) => {
                 }
             }
             // AUTO-EVOLVE TARGET SCHEMA: If bundle includes newly created tables or columns, apply them dynamically
-            if (bundle.tableSchemas && typeof bundle.tableSchemas === 'object') {
+            if (!verifiedImportEmail && bundle.tableSchemas && typeof bundle.tableSchemas === 'object') {
                 for (const [tName, schemaCols] of Object.entries(bundle.tableSchemas)) {
                     if (isPlatformMasterTable(tName))
                         continue;
@@ -1174,8 +1206,50 @@ const importBundle = async (req, res) => {
                     }
                 }
             }
+            // Reject incompatible values before the outlet's existing rows are deleted.
+            if (verifiedImportEmail) {
+                for (const [tableName, rows] of Object.entries(bundle.tables)) {
+                    if (isPlatformMasterTable(tableName) || !Array.isArray(rows) || !rows.length)
+                        continue;
+                    const columns = targetColsMap.get(tableName);
+                    if (!columns)
+                        throw new Error(`Destination is missing the ${tableName} table. Update the cloud database and retry.`);
+                    if (!columns.includes('outlet_id') && !columns.includes('outlet_code') &&
+                        !childTableRelations[tableName] && !globalMigrationDictionaries.has(tableName) &&
+                        tableName !== 'stock_transfer_headers') {
+                        throw new Error(`The ${tableName} table has no outlet ownership scope.`);
+                    }
+                    const knownColumns = new Set(columns);
+                    for (const row of rows) {
+                        const unknown = Object.keys(row || {}).find(name => row[name] != null && !knownColumns.has(name));
+                        if (unknown)
+                            throw new Error(`Destination is missing ${tableName}.${unknown}. Update the cloud database and retry.`);
+                    }
+                }
+            }
+            for (const tableName of targetTableNames) {
+                const rows = bundle.tables[tableName];
+                if (!Array.isArray(rows) || !rows.length || tableName === 'users' || tableName === 'outlets')
+                    continue;
+                const columns = (targetColsMap.get(tableName) || []).map(name => ({
+                    name,
+                    maxLength: Number(targetColMetaMap.get(tableName)?.get(name)?.character_maximum_length)
+                })).filter(column => column.maxLength > 0);
+                if (!columns.length)
+                    continue;
+                for (const [index, row] of rows.entries()) {
+                    for (const { name, maxLength } of columns) {
+                        const value = row?.[name];
+                        if (typeof value === 'string' && value.length > maxLength && Array.from(value).length > maxLength) {
+                            throw new Error(`Import stopped before replacing local data: ${tableName}.${name} allows ${maxLength} characters (bundle row ${index + 1}). Update the offline database schema and try again.`);
+                        }
+                    }
+                }
+            }
             // Resolve topological table order and build full foreign-key column relationships
-            let orderedTableNames = [...targetTableNames];
+            const dependencyEdges = Object.entries(childTableRelations).map(([childTable, relation]) => ({
+                child_table: childTable, parent_table: relation.parentTable
+            }));
             const fkColMap = new Map();
             try {
                 const [fkRows] = await db.query(`
@@ -1194,7 +1268,7 @@ const importBundle = async (req, res) => {
                       AND tc.table_schema = 'public';
                 `);
                 if (Array.isArray(fkRows) && fkRows.length > 0) {
-                    orderedTableNames = sortTablesTopologically(targetTableNames, fkRows);
+                    dependencyEdges.push(...fkRows);
                     for (const fk of fkRows) {
                         const childT = (fk.child_table || '').toLowerCase();
                         if (!fkColMap.has(childT))
@@ -1207,367 +1281,453 @@ const importBundle = async (req, res) => {
                 }
             }
             catch (_) { }
-            const existingParentIdsCache = new Map();
-            async function getParentIds(pTable) {
-                const pKey = (pTable || '').toLowerCase();
-                if (!existingParentIdsCache.has(pKey)) {
-                    try {
-                        const pRows = await db.query(`SELECT "id" FROM "${pTable}"`, { type: sequelize_1.QueryTypes.SELECT });
-                        existingParentIdsCache.set(pKey, new Set(pRows.map((r) => r.id)));
-                    }
-                    catch (_) {
-                        existingParentIdsCache.set(pKey, new Set());
-                    }
-                }
-                return existingParentIdsCache.get(pKey);
-            }
-            // Temporarily bypass foreign key constraints if superuser permitted
-            let sessionRoleBypassed = false;
-            try {
-                await db.query("SET session_replication_role = 'replica';");
-                sessionRoleBypassed = true;
-            }
-            catch (repErr) {
-                console.warn(`[MIGRATION] Non-superuser cloud database (session_replication_role restricted): ${repErr.message}. Utilizing topological dependency order.`);
-            }
-            try {
-                let targetOutletId = 1;
-                if (isAllScope || mode === "RESTORE_DB") {
-                    // 1. Clean truncate of all public tables in reverse topological order (children first)
-                    console.log(`[UNIVERSAL IMPORT] Cleanly purging all ${targetTableNames.length} tables for full enterprise restore...`);
-                    for (const tName of orderedTableNames.slice().reverse()) {
+            const orderedTableNames = sortTablesTopologically(targetTableNames, dependencyEdges);
+            const database = db;
+            await database.transaction(async (transaction) => {
+                const db = {
+                    async query(sql, options = {}) {
+                        // Some legacy-schema probes are optional. Recover their errors
+                        // with a savepoint so a real import failure can roll back the outlet.
+                        await database.query('SAVEPOINT migration_query', { transaction });
                         try {
-                            await db.query(`TRUNCATE TABLE "${tName}" CASCADE;`);
+                            const result = await database.query(sql, { ...options, transaction });
+                            await database.query('RELEASE SAVEPOINT migration_query', { transaction });
+                            return result;
                         }
-                        catch (_) { }
+                        catch (error) {
+                            await database.query('ROLLBACK TO SAVEPOINT migration_query', { transaction });
+                            await database.query('RELEASE SAVEPOINT migration_query', { transaction });
+                            throw error;
+                        }
                     }
-                    // 2. Insert all tables in topological order (parents first)
-                    for (const tName of orderedTableNames) {
-                        const rows = bundle.tables[tName];
-                        if (!targetTableNames.includes(tName) || !Array.isArray(rows) || rows.length === 0)
-                            continue;
-                        const tCols = targetColsMap.get(tName) || [];
-                        await insertRowsBatch(db, tName, rows, tCols, targetColMetaMap.get(tName));
+                };
+                await db.query("SELECT pg_advisory_xact_lock(hashtext('outlet-migration'))");
+                let targetOutletId;
+                const existingParentIdsCache = new Map();
+                async function getParentIds(pTable) {
+                    const pKey = (pTable || '').toLowerCase();
+                    if (!existingParentIdsCache.has(pKey)) {
+                        try {
+                            const belongsToOutlet = targetColsMap.get(pKey)?.includes('outlet_id');
+                            const pRows = await db.query(`SELECT "id" FROM "${pTable}"${belongsToOutlet ? ' WHERE outlet_id = $1' : ''}`, { type: sequelize_1.QueryTypes.SELECT, ...(belongsToOutlet ? { bind: [targetOutletId] } : {}) });
+                            existingParentIdsCache.set(pKey, new Set(pRows.map((r) => r.id)));
+                        }
+                        catch (_) {
+                            existingParentIdsCache.set(pKey, new Set());
+                        }
                     }
+                    return existingParentIdsCache.get(pKey);
                 }
-                else {
-                    // Single Outlet Import with complete column fidelity
-                    // 1. Resolve or create target outlet record
-                    if (targetTableNames.includes('outlets')) {
-                        const [existingOutlets] = await db.query(`SELECT * FROM "outlets" WHERE "outlet_code" = $1`, {
-                            bind: [outletCode]
-                        });
-                        if (existingOutlets && existingOutlets.length > 0) {
-                            targetOutletId = existingOutlets[0].id;
+                {
+                    if (isAllScope || mode === "RESTORE_DB") {
+                        // 1. Clean truncate of all public tables in reverse topological order (children first)
+                        console.log(`[UNIVERSAL IMPORT] Cleanly purging all ${targetTableNames.length} tables for full enterprise restore...`);
+                        for (const tName of orderedTableNames.slice().reverse()) {
+                            try {
+                                await db.query(`TRUNCATE TABLE "${tName}" CASCADE;`);
+                            }
+                            catch (_) { }
                         }
-                        else {
-                            const srcOutlet = bundle.outletRecord || {};
-                            const defaultPinHash = srcOutlet.recovery_pin_hash || await bcryptjs_1.default.hash("1234", 10);
-                            const [newOut] = await db.query(`
+                        // 2. Insert all tables in topological order (parents first)
+                        for (const tName of orderedTableNames) {
+                            const sourceRows = bundle.tables[tName];
+                            if (!targetTableNames.includes(tName) || !Array.isArray(sourceRows) || sourceRows.length === 0)
+                                continue;
+                            const rows = sourceRows.map(row => ({ ...row }));
+                            const tCols = targetColsMap.get(tName) || [];
+                            await insertRowsBatch(db, tName, rows, tCols, targetColMetaMap.get(tName));
+                        }
+                    }
+                    else {
+                        // Single Outlet Import with complete column fidelity
+                        // 1. Resolve or create target outlet record
+                        if (targetTableNames.includes('outlets')) {
+                            const [existingOutlets] = await db.query(`SELECT * FROM "outlets" WHERE "outlet_code" = $1`, {
+                                bind: [outletCode]
+                            });
+                            if (existingOutlets && existingOutlets.length > 0) {
+                                targetOutletId = existingOutlets[0].id;
+                            }
+                            else {
+                                const srcOutlet = verifiedImportEmail ? bundle.tables.outlets[0] : (bundle.outletRecord || {});
+                                const defaultPinHash = srcOutlet.recovery_pin_hash || await unavailablePasswordHash();
+                                const [newOut] = await db.query(`
                                 INSERT INTO "outlets" (
                                     outlet_code, outlet_name, outlet_type, business_module, recovery_pin_hash,
-                                    tax_id, contact_phone, contact_email, is_active, supervisor_pin, supervisor_pin_type, outlet_role,
+                                    tax_id, contact_phone, contact_email, is_active, supervisor_pin, supervisor_pin_type, outlet_role, country,
                                     created_at, updated_at
-                                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) RETURNING id;
+                                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()) RETURNING id;
                             `, {
-                                bind: [
-                                    outletCode,
-                                    srcOutlet.outlet_name || outletCode,
-                                    srcOutlet.outlet_type || 'RETAIL',
-                                    srcOutlet.business_module || 'ALL',
-                                    defaultPinHash,
-                                    srcOutlet.tax_id || 'TAX_DEFAULT',
-                                    srcOutlet.contact_phone || '0000000000',
-                                    (srcOutlet.contact_email || 'admin@retailpos.com').substring(0, 50),
-                                    true,
-                                    srcOutlet.supervisor_pin || '1234',
-                                    srcOutlet.supervisor_pin_type || 'STATIC',
-                                    srcOutlet.outlet_role || 'BRANCH'
-                                ]
-                            });
-                            if (newOut && newOut.length > 0)
-                                targetOutletId = newOut[0].id;
+                                    bind: [
+                                        outletCode,
+                                        srcOutlet.outlet_name || outletCode,
+                                        srcOutlet.outlet_type || 'RETAIL',
+                                        srcOutlet.business_module || 'ALL',
+                                        defaultPinHash,
+                                        srcOutlet.tax_id || 'TAX_DEFAULT',
+                                        srcOutlet.contact_phone || '0000000000',
+                                        verifiedImportEmail || srcOutlet.contact_email || null,
+                                        true,
+                                        srcOutlet.supervisor_pin || '1234',
+                                        srcOutlet.supervisor_pin_type || 'STATIC',
+                                        srcOutlet.outlet_role || 'BRANCH',
+                                        (0, outletCountry_1.normalizeOutletCountry)(srcOutlet.country)
+                                    ]
+                                });
+                                if (newOut && newOut.length > 0)
+                                    targetOutletId = newOut[0].id;
+                            }
                         }
-                    }
-                    // 2. Delete existing outlet data in reverse order (children first) to prevent FK conflicts
-                    // Purge child tables for targetOutletId first (strictly scoped to this outlet)
-                    for (const [childTable, rel] of Object.entries(childTableRelations)) {
-                        if (targetTableNames.includes(childTable) && targetTableNames.includes(rel.parentTable)) {
-                            try {
-                                await db.query(`
+                        if (!targetOutletId)
+                            throw new Error('Could not resolve the destination outlet.');
+                        const transferOutletIds = new Map();
+                        const transferredHeaders = bundle.tables.stock_transfer_headers || [];
+                        if (transferredHeaders.length) {
+                            const sourceId = Number(bundle.tables.outlets?.[0]?.id || bundle.outletRecord?.id);
+                            transferOutletIds.set(sourceId, targetOutletId);
+                            const peerIds = [...new Set(transferredHeaders.flatMap(row => {
+                                    const ends = [Number(row.source_outlet_id), Number(row.destination_outlet_id)];
+                                    if (!ends.includes(sourceId) || ends[0] === ends[1]) {
+                                        throw new Error('A stock transfer is outside the selected source outlet.');
+                                    }
+                                    return ends.filter(id => id !== sourceId);
+                                }))];
+                            for (const id of peerIds) {
+                                const code = bundle.transfer_outlet_codes?.[id];
+                                const [peer] = code ? await db.query(`
+                                SELECT peer.id FROM outlets peer
+                                JOIN outlets target ON target.id = $1
+                                WHERE peer.outlet_code = $2 AND peer.id <> target.id
+                                  AND COALESCE(peer.parent_outlet_id, peer.id) = COALESCE(target.parent_outlet_id, target.id)
+                            `, { bind: [targetOutletId, code], type: sequelize_1.QueryTypes.SELECT }) : [];
+                                if (!peer)
+                                    throw new Error('A stock transfer refers to an outlet that is missing or unlinked at the destination.');
+                                transferOutletIds.set(id, peer.id);
+                            }
+                        }
+                        // 2. Delete existing outlet data in reverse order (children first) to prevent FK conflicts
+                        // Purge child tables for targetOutletId first (strictly scoped to this outlet)
+                        for (const [childTable, rel] of Object.entries(childTableRelations)) {
+                            if (Array.isArray(bundle.tables[childTable]) &&
+                                targetTableNames.includes(childTable) && targetTableNames.includes(rel.parentTable)) {
+                                try {
+                                    await db.query(`
                                     DELETE FROM "${childTable}" 
                                     WHERE "${rel.foreignKey}" IN (
                                         SELECT id FROM "${rel.parentTable}" WHERE "outlet_id" = $1
                                     )
                                 `, { bind: [targetOutletId] });
-                            }
-                            catch (_) { }
-                        }
-                    }
-                    // Note: 'users' table is excluded from purge to prevent locking out store admin accounts when bundle contains no user records
-                    for (const tName of orderedTableNames.slice().reverse()) {
-                        const tCols = targetColsMap.get(tName) || [];
-                        if (tCols.includes('outlet_id') && tName !== 'outlets' && tName !== 'users') {
-                            try {
-                                await db.query(`DELETE FROM "${tName}" WHERE "outlet_id" = $1`, { bind: [targetOutletId] });
-                            }
-                            catch (_) { }
-                        }
-                    }
-                    // 3. Ingest every table in topological order (parents first) with full column fidelity & zero-collision ID isolation
-                    const [existingAllUsers] = await db.query(`SELECT id FROM "users"`);
-                    const validUserIds = new Set(existingAllUsers.map((u) => u.id));
-                    const idRemap = new Map();
-                    const commonFkLookups = {
-                        'user_id': 'users',
-                        'created_by': 'users',
-                        'updated_by': 'users',
-                        'salesman_id': 'users',
-                        'item_id': 'item_master',
-                        'sale_id': 'sales_headers',
-                        'voucher_id': 'accounting_vouchers',
-                        'po_id': 'purchase_orders',
-                        'grn_id': 'goods_receipts',
-                        'damage_id': 'damage_headers',
-                        'issue_id': 'issue_headers',
-                        'return_id': 'return_headers',
-                        'request_id': 'request_headers',
-                        'transfer_id': 'stock_transfer_headers',
-                        'assembly_id': 'assembly_headers',
-                        'challan_id': 'delivery_challan_headers',
-                        'category_id': 'item_groups',
-                        'supplier_id': 'supplier_master',
-                        'customer_id': 'customers',
-                        'office_id': 'hr_offices',
-                        'designation_id': 'hr_designations',
-                        'shift_id': 'hr_shifts',
-                        'pay_structure_id': 'hr_pay_structures',
-                        'payroll_run_id': 'hr_payroll_runs',
-                        'employee_id': 'hr_employees',
-                        'tax_group_id': 'tax_groups',
-                        'salary_component_id': 'hr_salary_components',
-                        'expense_id': 'expenses'
-                    };
-                    for (const tName of orderedTableNames) {
-                        if (isPlatformMasterTable(tName) || tName === 'outlets')
-                            continue;
-                        const rows = bundle.tables[tName];
-                        if (!targetTableNames.includes(tName) || !Array.isArray(rows) || rows.length === 0)
-                            continue;
-                        const tCols = targetColsMap.get(tName) || [];
-                        const hasOutletId = tCols.includes('outlet_id') && tName !== 'outlets';
-                        const tFks = fkColMap.get(tName.toLowerCase()) || [];
-                        // 3a. Cascade mapped foreign keys from previously inserted parent tables
-                        for (const row of rows) {
-                            if (!row || typeof row !== 'object')
-                                continue;
-                            for (const [colName, val] of Object.entries(row)) {
-                                if (val === null || val === undefined)
-                                    continue;
-                                const parentTable = commonFkLookups[colName] || childTableRelations[tName]?.parentTable;
-                                if (parentTable && idRemap.has(parentTable)) {
-                                    const pMap = idRemap.get(parentTable);
-                                    if (pMap.has(val)) {
-                                        row[colName] = pMap.get(val);
-                                    }
                                 }
-                            }
-                            // Dynamic FK remap based on schema constraints
-                            for (const fk of tFks) {
-                                const val = row[fk.col];
-                                if (val === null || val === undefined)
-                                    continue;
-                                if (idRemap.has(fk.parentTable) && idRemap.get(fk.parentTable).has(val)) {
-                                    row[fk.col] = idRemap.get(fk.parentTable).get(val);
-                                }
-                            }
-                            // Foreign key safety for user_id / created_by / updated_by
-                            if ('user_id' in row && row.user_id !== null && row.user_id !== undefined) {
-                                const rawUid = Number(row.user_id);
-                                if (!validUserIds.has(rawUid) && !validUserIds.has(row.user_id)) {
-                                    const isNullable = targetColMetaMap.get(tName)?.get('user_id')?.is_nullable !== 'NO';
-                                    const fallbackUser = Array.from(validUserIds)[0] || null;
-                                    row.user_id = isNullable ? null : fallbackUser;
-                                }
-                                else {
-                                    row.user_id = rawUid;
-                                }
-                            }
-                            if ('created_by' in row && row.created_by !== null && row.created_by !== undefined) {
-                                const rawCid = Number(row.created_by);
-                                if (!validUserIds.has(rawCid) && !validUserIds.has(row.created_by)) {
-                                    const isNullable = targetColMetaMap.get(tName)?.get('created_by')?.is_nullable !== 'NO';
-                                    const fallbackUser = Array.from(validUserIds)[0] || null;
-                                    row.created_by = isNullable ? null : fallbackUser;
-                                }
-                                else {
-                                    row.created_by = rawCid;
-                                }
-                            }
-                            if ('updated_by' in row && row.updated_by !== null && row.updated_by !== undefined) {
-                                const rawUid = Number(row.updated_by);
-                                if (!validUserIds.has(rawUid) && !validUserIds.has(row.updated_by)) {
-                                    const isNullable = targetColMetaMap.get(tName)?.get('updated_by')?.is_nullable !== 'NO';
-                                    const fallbackUser = Array.from(validUserIds)[0] || null;
-                                    row.updated_by = isNullable ? null : fallbackUser;
-                                }
-                                else {
-                                    row.updated_by = rawUid;
-                                }
-                            }
-                            // Dynamic foreign key existence validation:
-                            // Check if referenced foreign record exists in destination database
-                            for (const fk of tFks) {
-                                const val = row[fk.col];
-                                if (val === null || val === undefined)
-                                    continue;
-                                const pTable = fk.parentTable;
-                                if (pTable === 'outlets')
-                                    continue;
-                                const parentIds = await getParentIds(pTable);
-                                if (!parentIds.has(val) && !parentIds.has(Number(val))) {
-                                    const meta = targetColMetaMap.get(tName)?.get(fk.col);
-                                    const isNullable = meta?.is_nullable !== 'NO';
-                                    if (isNullable) {
-                                        row[fk.col] = null;
-                                    }
-                                    else if (parentIds.size > 0) {
-                                        row[fk.col] = Array.from(parentIds)[0];
-                                    }
-                                    else {
-                                        row.__is_orphan_fk = true;
-                                    }
-                                }
+                                catch (_) { }
                             }
                         }
-                        // 3b. Handle users table specially to preserve credentials & prevent username collisions
-                        if (tName === 'users') {
-                            if (!idRemap.has('users'))
-                                idRemap.set('users', new Map());
-                            const userMap = idRemap.get('users');
-                            for (const uRow of rows) {
-                                if (!uRow || !uRow.username)
-                                    continue;
-                                const cleanUName = String(uRow.username).trim();
-                                const baseUsername = cleanUName.replace(/(_outlet[0-9a-zA-Z]+)+$/i, '');
+                        // Note: 'users' table is excluded from purge to prevent locking out store admin accounts when bundle contains no user records
+                        for (const tName of orderedTableNames.slice().reverse()) {
+                            const tCols = targetColsMap.get(tName) || [];
+                            if (Array.isArray(bundle.tables[tName]) && tCols.includes('outlet_id') &&
+                                tName !== 'outlets' && tName !== 'users') {
                                 try {
-                                    const matchRows = await db.query(`SELECT id, username, outlet_id FROM "users" WHERE LOWER("username") = LOWER($1)`, { bind: [cleanUName], type: sequelize_1.QueryTypes.SELECT });
-                                    const match = matchRows && matchRows.length > 0 ? matchRows[0] : null;
-                                    const uPwd = await migratedPasswordHash(uRow, admin_password);
-                                    let finalUserId;
-                                    if (match && Number(match.outlet_id) === Number(targetOutletId)) {
-                                        finalUserId = match.id;
-                                        if (uPwd) {
-                                            await db.query(`UPDATE "users" SET "password_hash" = $1, "updated_at" = NOW() WHERE "id" = $2 AND "outlet_id" = $3`, { bind: [uPwd, match.id, targetOutletId] });
+                                    await db.query(`DELETE FROM "${tName}" WHERE "outlet_id" = $1`, { bind: [targetOutletId] });
+                                }
+                                catch (_) { }
+                            }
+                        }
+                        // 3. Ingest every table in topological order (parents first) with full column fidelity & zero-collision ID isolation
+                        const [existingAllUsers] = await db.query(`SELECT id FROM "users" WHERE outlet_id = $1`, { bind: [targetOutletId] });
+                        const validUserIds = new Set(existingAllUsers.map((u) => u.id));
+                        const idRemap = new Map();
+                        const existingTransferIds = new Set();
+                        const commonFkLookups = {
+                            'user_id': 'users',
+                            'created_by': 'users',
+                            'updated_by': 'users',
+                            'salesman_id': 'users',
+                            'item_id': 'item_master',
+                            'sale_id': 'sales_headers',
+                            'voucher_id': 'accounting_vouchers',
+                            'po_id': 'purchase_orders',
+                            'grn_id': 'goods_receipts',
+                            'damage_id': 'damage_headers',
+                            'issue_id': 'issue_headers',
+                            'return_id': 'return_headers',
+                            'request_id': 'request_headers',
+                            'transfer_id': 'stock_transfer_headers',
+                            'assembly_id': 'assembly_headers',
+                            'challan_id': 'delivery_challan_headers',
+                            'category_id': 'item_groups',
+                            'supplier_id': 'supplier_master',
+                            'customer_id': 'customers',
+                            'office_id': 'hr_offices',
+                            'designation_id': 'hr_designations',
+                            'shift_id': 'hr_shifts',
+                            'pay_structure_id': 'hr_pay_structures',
+                            'payroll_run_id': 'hr_payroll_runs',
+                            'employee_id': 'hr_employees',
+                            'tax_group_id': 'tax_groups',
+                            'salary_component_id': 'hr_salary_components',
+                            'expense_id': 'expenses'
+                        };
+                        for (const tName of orderedTableNames) {
+                            if (isPlatformMasterTable(tName) || tName === 'outlets')
+                                continue;
+                            const sourceRows = bundle.tables[tName];
+                            if (!targetTableNames.includes(tName) || !Array.isArray(sourceRows) || sourceRows.length === 0)
+                                continue;
+                            const rows = sourceRows.filter(row => tName !== 'stock_transfer_items' ||
+                                !existingTransferIds.has(Number(row.transfer_id))).map(row => ({ ...row }));
+                            if (!rows.length)
+                                continue;
+                            const tCols = targetColsMap.get(tName) || [];
+                            const hasOutletId = tCols.includes('outlet_id') && tName !== 'outlets';
+                            const tFks = fkColMap.get(tName.toLowerCase()) || [];
+                            const relation = childTableRelations[tName];
+                            // 3a. Cascade mapped foreign keys from previously inserted parent tables
+                            for (const row of rows) {
+                                if (!row || typeof row !== 'object')
+                                    continue;
+                                if (tName === 'stock_transfer_headers') {
+                                    row.source_outlet_id = transferOutletIds.get(Number(row.source_outlet_id));
+                                    row.destination_outlet_id = transferOutletIds.get(Number(row.destination_outlet_id));
+                                    row.dispatched_by_user_id = null;
+                                    row.received_by_user_id = null;
+                                }
+                                if ((verifiedImportEmail || tName === 'stock_transfer_items') && relation) {
+                                    const parent = idRemap.get(relation.parentTable);
+                                    const sourceId = row[relation.foreignKey];
+                                    if (!parent?.has(sourceId)) {
+                                        throw new Error(`Missing source outlet reference for ${tName}.${relation.foreignKey}.`);
+                                    }
+                                    row[relation.foreignKey] = parent.get(sourceId);
+                                }
+                                if (tName === 'stock_transfer_items')
+                                    row.item_id = null;
+                                for (const [colName, val] of Object.entries(row)) {
+                                    if (val === null || val === undefined)
+                                        continue;
+                                    if ((verifiedImportEmail || tName === 'stock_transfer_items') && relation?.foreignKey === colName)
+                                        continue;
+                                    if (tFks.some(fk => fk.col === colName))
+                                        continue;
+                                    const parentTable = commonFkLookups[colName] ||
+                                        (relation?.foreignKey === colName ? relation.parentTable : undefined);
+                                    if (parentTable && idRemap.has(parentTable)) {
+                                        const pMap = idRemap.get(parentTable);
+                                        if (pMap.has(val)) {
+                                            row[colName] = pMap.get(val);
                                         }
                                     }
+                                }
+                                // Dynamic FK remap based on schema constraints
+                                for (const fk of tFks) {
+                                    if (verifiedImportEmail && relation?.foreignKey === fk.col)
+                                        continue;
+                                    const val = row[fk.col];
+                                    if (val === null || val === undefined)
+                                        continue;
+                                    if (idRemap.has(fk.parentTable) && idRemap.get(fk.parentTable).has(val)) {
+                                        row[fk.col] = idRemap.get(fk.parentTable).get(val);
+                                    }
+                                }
+                                // Foreign key safety for user_id / created_by / updated_by
+                                if ('user_id' in row && row.user_id !== null && row.user_id !== undefined) {
+                                    const rawUid = Number(row.user_id);
+                                    if (!validUserIds.has(rawUid) && !validUserIds.has(row.user_id)) {
+                                        const isNullable = targetColMetaMap.get(tName)?.get('user_id')?.is_nullable !== 'NO';
+                                        const fallbackUser = Array.from(validUserIds)[0] || null;
+                                        row.user_id = isNullable ? null : fallbackUser;
+                                    }
                                     else {
-                                        const username = match ? `${baseUsername}_${outletCode.toLowerCase()}` : cleanUName;
-                                        const [inserted] = await db.query(`
+                                        row.user_id = rawUid;
+                                    }
+                                }
+                                if ('created_by' in row && row.created_by !== null && row.created_by !== undefined) {
+                                    const rawCid = Number(row.created_by);
+                                    if (!validUserIds.has(rawCid) && !validUserIds.has(row.created_by)) {
+                                        const isNullable = targetColMetaMap.get(tName)?.get('created_by')?.is_nullable !== 'NO';
+                                        const fallbackUser = Array.from(validUserIds)[0] || null;
+                                        row.created_by = isNullable ? null : fallbackUser;
+                                    }
+                                    else {
+                                        row.created_by = rawCid;
+                                    }
+                                }
+                                if ('updated_by' in row && row.updated_by !== null && row.updated_by !== undefined) {
+                                    const rawUid = Number(row.updated_by);
+                                    if (!validUserIds.has(rawUid) && !validUserIds.has(row.updated_by)) {
+                                        const isNullable = targetColMetaMap.get(tName)?.get('updated_by')?.is_nullable !== 'NO';
+                                        const fallbackUser = Array.from(validUserIds)[0] || null;
+                                        row.updated_by = isNullable ? null : fallbackUser;
+                                    }
+                                    else {
+                                        row.updated_by = rawUid;
+                                    }
+                                }
+                                // Dynamic foreign key existence validation:
+                                // Check if referenced foreign record exists in destination database
+                                for (const fk of tFks) {
+                                    const val = row[fk.col];
+                                    if (val === null || val === undefined)
+                                        continue;
+                                    const pTable = fk.parentTable;
+                                    if (pTable === 'outlets')
+                                        continue;
+                                    const parentIds = await getParentIds(pTable);
+                                    if (!parentIds.has(val) && !parentIds.has(Number(val))) {
+                                        const meta = targetColMetaMap.get(tName)?.get(fk.col);
+                                        const isNullable = meta?.is_nullable !== 'NO';
+                                        if (isNullable) {
+                                            row[fk.col] = null;
+                                        }
+                                        else {
+                                            throw new Error(`Missing required reference for ${tName}.${fk.col} in the destination outlet.`);
+                                        }
+                                    }
+                                }
+                            }
+                            // 3b. Handle users table specially to preserve credentials & prevent username collisions
+                            if (tName === 'users') {
+                                if (!idRemap.has('users'))
+                                    idRemap.set('users', new Map());
+                                const userMap = idRemap.get('users');
+                                for (const uRow of rows) {
+                                    if (!uRow || !uRow.username)
+                                        continue;
+                                    const cleanUName = String(uRow.username).trim();
+                                    const baseUsername = cleanUName.replace(/(_outlet[0-9a-zA-Z]+)+$/i, '');
+                                    try {
+                                        const matchRows = await db.query(`SELECT id, username, outlet_id FROM "users" WHERE LOWER("username") = LOWER($1)`, { bind: [cleanUName], type: sequelize_1.QueryTypes.SELECT });
+                                        const match = matchRows && matchRows.length > 0 ? matchRows[0] : null;
+                                        const uPwd = await migratedPasswordHash(uRow, admin_password);
+                                        const role = isMigrationAdmin(uRow.role) ? 'ADMIN' : (uRow.role || 'STAFF');
+                                        let finalUserId;
+                                        if (match && Number(match.outlet_id) === Number(targetOutletId)) {
+                                            finalUserId = match.id;
+                                            if (uPwd) {
+                                                await db.query(`UPDATE "users" SET "password_hash" = $1, "updated_at" = NOW() WHERE "id" = $2 AND "outlet_id" = $3`, { bind: [uPwd, match.id, targetOutletId] });
+                                            }
+                                        }
+                                        else {
+                                            const username = match ? `${baseUsername}_${outletCode.toLowerCase()}` : cleanUName;
+                                            const [inserted] = await db.query(`
                                             INSERT INTO "users" (username, full_name, role, password_hash, outlet_id, is_active, mobile, created_at, updated_at)
                                             VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
                                             ON CONFLICT (username) DO UPDATE
                                             SET password_hash = COALESCE($8, "users".password_hash)
                                             WHERE "users".outlet_id = EXCLUDED.outlet_id
                                             RETURNING id;
-                                        `, { bind: [username, uRow.full_name || baseUsername, uRow.role || 'ADMIN',
-                                                uPwd ?? await unavailablePasswordHash(), targetOutletId, uRow.is_active ?? true,
-                                                uRow.mobile || null, uPwd] });
-                                        if (inserted && inserted.length > 0)
-                                            finalUserId = inserted[0].id;
+                                        `, { bind: [username, uRow.full_name || baseUsername, role,
+                                                    uPwd ?? await unavailablePasswordHash(), targetOutletId, uRow.is_active ?? true,
+                                                    uRow.mobile || null, uPwd] });
+                                            if (inserted && inserted.length > 0)
+                                                finalUserId = inserted[0].id;
+                                        }
+                                        if (finalUserId) {
+                                            validUserIds.add(Number(finalUserId));
+                                            if (uRow.id) {
+                                                userMap.set(uRow.id, finalUserId);
+                                                userMap.set(Number(uRow.id), finalUserId);
+                                                userMap.set(String(uRow.id), finalUserId);
+                                            }
+                                        }
                                     }
-                                    if (finalUserId) {
-                                        validUserIds.add(Number(finalUserId));
-                                        if (uRow.id) {
-                                            userMap.set(uRow.id, finalUserId);
-                                            userMap.set(Number(uRow.id), finalUserId);
-                                            userMap.set(String(uRow.id), finalUserId);
+                                    catch (_) { }
+                                }
+                                continue;
+                            }
+                            // 3c. Primary Key Conflict Detection & Re-allocation for all other tables
+                            if (tName === 'stock_transfer_headers') {
+                                const mapped = new Map();
+                                idRemap.set(tName, mapped);
+                                for (let index = rows.length - 1; index >= 0; index--) {
+                                    const row = rows[index];
+                                    const [existing] = await db.query('SELECT id, source_outlet_id, destination_outlet_id FROM stock_transfer_headers WHERE transfer_no = $1', { bind: [row.transfer_no], type: sequelize_1.QueryTypes.SELECT });
+                                    if (!existing)
+                                        continue;
+                                    if (existing.source_outlet_id !== row.source_outlet_id ||
+                                        existing.destination_outlet_id !== row.destination_outlet_id) {
+                                        throw new Error('A stock transfer number already belongs to a different outlet pair.');
+                                    }
+                                    mapped.set(row.id, existing.id);
+                                    existingTransferIds.add(Number(row.id));
+                                    rows.splice(index, 1);
+                                }
+                            }
+                            if (tCols.includes('id')) {
+                                if (!idRemap.has(tName))
+                                    idRemap.set(tName, new Map());
+                                const thisTableRemap = idRemap.get(tName);
+                                try {
+                                    const existingRows = await db.query(`SELECT "id" FROM "${tName}"`, { type: sequelize_1.QueryTypes.SELECT });
+                                    const occupiedIds = new Set(existingRows.map((r) => r.id));
+                                    let currentMaxId = [...existingRows, ...rows]
+                                        .reduce((max, row) => Number.isSafeInteger(row.id) ? Math.max(max, row.id) : max, 0);
+                                    for (const row of rows) {
+                                        if (row.id !== undefined && row.id !== null && typeof row.id === 'number') {
+                                            const origId = row.id;
+                                            if (occupiedIds.has(origId)) {
+                                                currentMaxId++;
+                                                const newId = currentMaxId;
+                                                row.id = newId;
+                                                occupiedIds.add(newId);
+                                                thisTableRemap.set(origId, newId);
+                                            }
+                                            else {
+                                                occupiedIds.add(origId);
+                                                thisTableRemap.set(origId, origId);
+                                            }
+                                            if (existingParentIdsCache.has(tName.toLowerCase())) {
+                                                existingParentIdsCache.get(tName.toLowerCase()).add(row.id);
+                                            }
                                         }
                                     }
                                 }
                                 catch (_) { }
                             }
-                            continue;
-                        }
-                        // 3c. Primary Key Conflict Detection & Re-allocation for all other tables
-                        if (tCols.includes('id')) {
-                            if (!idRemap.has(tName))
-                                idRemap.set(tName, new Map());
-                            const thisTableRemap = idRemap.get(tName);
-                            try {
-                                const existingRows = await db.query(`SELECT "id" FROM "${tName}"`, { type: sequelize_1.QueryTypes.SELECT });
-                                const occupiedIds = new Set(existingRows.map((r) => r.id));
-                                let currentMaxId = existingRows.reduce((m, r) => (typeof r.id === 'number' && r.id > m ? r.id : m), 0);
-                                for (const row of rows) {
-                                    if (row.id !== undefined && row.id !== null && typeof row.id === 'number') {
-                                        const origId = row.id;
-                                        if (occupiedIds.has(origId)) {
-                                            currentMaxId++;
-                                            const newId = currentMaxId;
-                                            row.id = newId;
-                                            occupiedIds.add(newId);
-                                            thisTableRemap.set(origId, newId);
-                                        }
-                                        else {
-                                            occupiedIds.add(origId);
-                                            thisTableRemap.set(origId, origId);
-                                        }
-                                        if (existingParentIdsCache.has(tName.toLowerCase())) {
-                                            existingParentIdsCache.get(tName.toLowerCase()).add(row.id);
-                                        }
-                                    }
-                                }
-                            }
-                            catch (_) { }
-                        }
-                        // Scope rows to targetOutletId if table has outlet_id
-                        const scopedRows = hasOutletId
-                            ? rows.map(r => ({ ...r, outlet_id: targetOutletId }))
-                            : rows;
-                        const validRows = scopedRows.filter((r) => !r.__is_orphan_fk);
-                        if (validRows.length > 0) {
-                            await insertRowsBatch(db, tName, validRows, tCols, targetColMetaMap.get(tName));
+                            // Scope rows to targetOutletId if table has outlet_id
+                            const scopedRows = rows.map(row => ({
+                                ...row,
+                                ...(hasOutletId ? { outlet_id: targetOutletId } : {}),
+                                ...(tCols.includes('outlet_code') ? { outlet_code: outletCode } : {})
+                            }));
+                            await insertRowsBatch(db, tName, scopedRows, tCols, targetColMetaMap.get(tName));
                         }
                     }
                 }
-            }
-            finally {
-                // Restore standard foreign key validation if bypassed
-                if (sessionRoleBypassed) {
-                    try {
-                        await db.query("SET session_replication_role = 'origin';");
-                    }
-                    catch (_) { }
-                }
-            }
+            });
             // Resynchronize all database sequences
             await resetAllDatabaseSequences(db);
             // Fetch primary admin user for session issuance
             let primaryAdmin = null;
             if (targetTableNames.includes('users')) {
-                const [adminUsers] = await db.query(`SELECT * FROM "users" WHERE "role" = 'ADMIN' OR "role" = 'SUPER_ADMIN' LIMIT 1`);
+                const [adminUsers] = await db.query(`SELECT id, username, outlet_id FROM "users"
+                    WHERE outlet_id = (SELECT id FROM outlets WHERE outlet_code = $1)
+                      AND role = 'ADMIN' AND is_active IS TRUE ORDER BY id LIMIT 1`, { bind: [outletCode] });
                 if (adminUsers && adminUsers.length > 0)
                     primaryAdmin = adminUsers[0];
             }
-            const tokenPayload = {
-                id: primaryAdmin ? primaryAdmin.id : 1,
-                username: primaryAdmin ? primaryAdmin.username : `admin_${outletCode.toLowerCase()}`,
-                role: primaryAdmin ? primaryAdmin.role : 'ADMIN',
+            const tokenPayload = primaryAdmin ? {
+                id: primaryAdmin.id,
+                username: primaryAdmin.username,
+                role: 'ADMIN',
                 outlet_code: outletCode,
-                outlet_id: primaryAdmin?.outlet_id || 1
-            };
-            const token = (0, jwt_util_1.sign)(tokenPayload, { expiresIn: '7d' });
+                outlet_id: primaryAdmin.outlet_id
+            } : null;
+            const token = tokenPayload ? (0, jwt_util_1.sign)(tokenPayload, { expiresIn: '7d' }) : null;
             // Enforce Cloud License Policy: Offline licenses do not work on Cloud.
             // Migrated cloud license is EXPIRED and requires activation by Console.
             await syncMigratedOutletLicenseToExpired(db, outletCode, bundle);
             return res.status(200).json({
                 success: true,
-                message: `Store for outlet '${outletCode}' migrated to Cloud successfully across all ${Object.keys(bundle.tables).length} tables! Online license is EXPIRED pending activation via Console.`,
+                message: restoreOffline
+                    ? `Outlet '${outletCode}' was restored to the offline server.`
+                    : `Outlet '${outletCode}' was migrated to the cloud. Activate its online license in the Console.`,
                 outlet_code: outletCode,
                 token,
                 user: tokenPayload,
-                license_status: 'EXPIRED',
-                license_message: 'Offline license does not transfer to Cloud. Online subscription is EXPIRED and must be activated via Console.',
+                ...(!restoreOffline && {
+                    license_status: 'EXPIRED',
+                    license_message: 'Activate the online subscription in the Console.'
+                }),
                 stats: bundle.stats || {}
             });
         }
@@ -2404,45 +2564,65 @@ const importBundle = async (req, res) => {
         });
     }
     catch (error) {
-        console.error("[MIGRATION IMPORT ERROR]:", error);
+        const message = formatMigrationError(error);
+        console.error("[MIGRATION IMPORT ERROR]:", message);
         return res.status(500).json({
             success: false,
-            message: `Cloud migration failed: ${formatMigrationError(error)}`
+            message: `Migration import failed: ${message}`
         });
     }
 };
 exports.importBundle = importBundle;
 /**
  * 4. Online-to-Offline Clean Migration:
- * Pulls store data from Online Cloud Server, cleanly wipes all local tables, and restores clean local state.
+ * Replaces the selected outlet on the offline server after cloud export verification.
  */
 const syncOnlineToOffline = async (req, res) => {
     try {
         const { cloud_url, outlet_code, admin_password, scope, otp } = req.body;
-        if (!cloud_url) {
-            return res.status(400).json({ success: false, message: "Cloud URL is required." });
+        if ((0, backupTracker_1.isCloudEnvironment)()) {
+            return res.status(409).json({ success: false, message: 'Start this restore on the offline server.' });
         }
-        const effectiveScope = String(scope || (outlet_code === 'ALL' ? 'ALL' : 'OUTLET')).toUpperCase();
-        if (effectiveScope !== 'ALL' && !outlet_code) {
-            return res.status(400).json({ success: false, message: "Outlet Code is required for single outlet sync." });
+        const outletCode = String(outlet_code || '').trim().toUpperCase();
+        if (String(scope || 'OUTLET').toUpperCase() !== 'OUTLET' || !outletCode || outletCode === 'ALL') {
+            return res.status(400).json({ success: false, message: 'Select one outlet to restore.' });
         }
-        let cleanCloudUrl = cloud_url.trim();
-        if (cleanCloudUrl.endsWith('/')) {
-            cleanCloudUrl = cleanCloudUrl.substring(0, cleanCloudUrl.length - 1);
+        if (!/^\d{6}$/.test(String(otp || ''))) {
+            return res.status(401).json({ success: false, message: 'Enter the six-digit cloud export OTP.' });
         }
-        console.log(`[ONLINE->OFFLINE] Fetching complete migration bundle from Cloud: ${cleanCloudUrl} for outlet: ${outlet_code}...`);
+        const source = URL.canParse(String(cloud_url || '')) ? new URL(cloud_url) : null;
+        const allowedOrigins = new Set([
+            'https://lynx.famalth.com',
+            'https://famalth-lynx-pos.onrender.com',
+            ...(process.env.FAMALTH_MIGRATION_CLOUD_URLS || '').split(',').map(url => url.trim().replace(/\/$/, ''))
+        ]);
+        if (!source || source.protocol !== 'https:' || source.username || source.password || !allowedOrigins.has(source.origin)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Use a trusted HTTPS cloud server. Custom origins can be configured on the offline backend in FAMALTH_MIGRATION_CLOUD_URLS.'
+            });
+        }
+        console.log(`[ONLINE->OFFLINE] Fetching cloud bundle for outlet ${outletCode} from ${source.origin}.`);
         // 1. Fetch Bundle from Cloud Server
         const abortCtrl = new AbortController();
         const timeoutId = setTimeout(() => abortCtrl.abort(), 120000);
         let cloudExportRes;
         try {
-            const fetchRes = await fetch(`${cleanCloudUrl}/api/public/migration/export-bundle`, {
+            const fetchRes = await fetch(new URL('/api/public/migration/export-bundle', source), {
                 method: 'POST',
+                redirect: 'error',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ outlet_code, scope: effectiveScope, otp }),
+                body: JSON.stringify({ outlet_code: outletCode, scope: 'OUTLET', otp }),
                 signal: abortCtrl.signal
             });
-            cloudExportRes = await fetchRes.json();
+            cloudExportRes = await fetchRes.json().catch(() => null);
+            if (!fetchRes.ok) {
+                const status = [401, 404, 429].includes(fetchRes.status) ? fetchRes.status : 502;
+                return res.status(status).json({
+                    success: false,
+                    message: cloudExportRes?.message || `Cloud export failed (HTTP ${fetchRes.status}).`
+                });
+            }
         }
         finally {
             clearTimeout(timeoutId);
@@ -2451,17 +2631,21 @@ const syncOnlineToOffline = async (req, res) => {
             throw new Error(cloudExportRes?.message || "Failed to retrieve store bundle from cloud server.");
         }
         const cloudBundle = cloudExportRes.bundle;
-        const db = req.propertyDb;
+        const sourceOutlet = cloudBundle.tables?.outlets;
+        if (cloudBundle.scope !== 'OUTLET' || cloudBundle.source_outlet_code !== outletCode ||
+            !Array.isArray(sourceOutlet) || sourceOutlet.length !== 1 || sourceOutlet[0]?.outlet_code !== outletCode) {
+            return res.status(502).json({ success: false, message: 'The cloud export did not match the requested outlet.' });
+        }
         // 2. Ingest Cloud Bundle locally using universal zero-loss import
-        req.body.bundle = cloudBundle;
-        req.body.mode = effectiveScope === 'ALL' ? "RESTORE_DB" : "MERGE_OUTLET";
-        req.body.target_outlet_code = outlet_code;
+        req.body.bundle = { ...cloudBundle, outletRecord: sourceOutlet[0] };
+        req.body.mode = 'MERGE_OUTLET';
+        req.body.target_outlet_code = outletCode;
         req.body.admin_password = admin_password;
-        req.body.scope = effectiveScope;
-        return await (0, exports.importBundle)(req, res);
+        req.body.scope = 'OUTLET';
+        return await (0, exports.importBundle)(req, res, undefined, true);
     }
     catch (error) {
-        console.error("[ONLINE->OFFLINE ERROR]:", error);
+        console.error("[ONLINE->OFFLINE ERROR]:", formatMigrationError(error));
         return res.status(500).json({
             success: false,
             message: `Online to Offline migration failed: ${formatMigrationError(error)}`
@@ -2474,6 +2658,7 @@ module.exports = {
     requestMigrationOtp: exports.requestMigrationOtp,
     verifyMigrationOtp: exports.verifyMigrationOtp,
     exportBundle: exports.exportBundle,
+    importVerifiedBundle: exports.importVerifiedBundle,
     importBundle: exports.importBundle,
     syncOnlineToOffline: exports.syncOnlineToOffline
 };
@@ -2482,6 +2667,7 @@ exports.default = {
     requestMigrationOtp: exports.requestMigrationOtp,
     verifyMigrationOtp: exports.verifyMigrationOtp,
     exportBundle: exports.exportBundle,
+    importVerifiedBundle: exports.importVerifiedBundle,
     importBundle: exports.importBundle,
     syncOnlineToOffline: exports.syncOnlineToOffline
 };

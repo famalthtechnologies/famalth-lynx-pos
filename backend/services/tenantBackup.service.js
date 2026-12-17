@@ -697,10 +697,8 @@ class TenantBackupService {
         }
         // 2. Direct Outlet Isolated Storage Check (storage/outlets/<outletCode>/backups)
         // Enterprise console downloads may have no outlet in the session.
-        const exportOutletCode = isSuperAdmin
-            ? /^(?:tenant_backup|outlet_backup)_([a-z0-9_-]+)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-complete-[0-9a-f]{8})?\.(?:posbak|fambak)$/i.exec(sanitized)?.[1]
-            : undefined;
-        for (const code of new Set([outletCode, exportOutletCode])) {
+        const exportOutletCode = /^(?:tenant_backup|outlet_backup)_([a-z0-9_-]+)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-(?:complete-)?[0-9a-f]{8})?\.(?:posbak|fambak)$/i.exec(sanitized)?.[1];
+        for (const code of new Set([outletCode, isSuperAdmin ? exportOutletCode : undefined])) {
             if (!code || code === 'ALL')
                 continue;
             try {
@@ -715,11 +713,8 @@ class TenantBackupService {
         const searchRoots = getBackupSearchRoots();
         for (const root of searchRoots) {
             const entCandidate = path_1.default.join(root, 'enterprise', sanitized);
-            if (fs_1.default.existsSync(entCandidate)) {
-                if (!isSuperAdmin && isEnterpriseFile)
-                    continue;
+            if (isSuperAdmin && fs_1.default.existsSync(entCandidate))
                 return entCandidate;
-            }
             if (outletCode && outletCode !== 'ALL') {
                 const outletBackupPath = path_1.default.join(root, 'outlets', outletCode, 'backups', sanitized);
                 if (fs_1.default.existsSync(outletBackupPath))
@@ -731,7 +726,7 @@ class TenantBackupService {
             const rootCandidate = path_1.default.join(root, sanitized);
             if (fs_1.default.existsSync(rootCandidate)) {
                 if (!isSuperAdmin && outletCode && outletCode !== 'ALL') {
-                    if (sanitized.includes(outletCode))
+                    if (exportOutletCode?.toUpperCase() === outletCode.toUpperCase())
                         return rootCandidate;
                 }
                 else if (isSuperAdmin) {
@@ -924,18 +919,10 @@ class TenantBackupService {
         if (isAll) {
             const adminPaths = StorageQuotaService.getAdminConsoleStoragePaths();
             targetDirectory = adminPaths.backupsDir;
-            filename = `enterprise_backup_all_${timestamp}.fambak`;
+            filename = `enterprise_backup_all_${timestamp}-${crypto_1.default.randomBytes(4).toString('hex')}.fambak`;
             // Read all records for each table
             for (const tbl of allPublicTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT * FROM "${tbl}";`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[tbl] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[tbl] = [];
-                }
+                backupData[tbl] = await activeDb.query(`SELECT * FROM "${tbl}";`, { type: sequelize_1.QueryTypes.SELECT });
             }
             // Build outlets manifest
             const allOutlets = backupData.outlets || [];
@@ -963,7 +950,7 @@ class TenantBackupService {
                     code: 'DEFAULT',
                     name: 'Primary Enterprise Store',
                     business_module: 'ALL',
-                    recordCount: totalRecords,
+                    recordCount: Object.values(backupData).reduce((sum, rows) => sum + rows.length, 0),
                 });
             }
         }
@@ -996,7 +983,7 @@ class TenantBackupService {
                 outletCode = `OUT_${outletId}`;
             const tenantPaths = StorageQuotaService.getTenantStoragePaths(outletCode);
             targetDirectory = tenantPaths.backupsDir;
-            filename = `outlet_backup_${outletCode}_${timestamp}.fambak`;
+            filename = `outlet_backup_${outletCode}_${timestamp}-${crypto_1.default.randomBytes(4).toString('hex')}.fambak`;
             // Dynamically discover ALL outlet-scoped tables in public schema (not just a hardcoded list)
             let outletScopedTables = [];
             try {
@@ -1043,23 +1030,17 @@ class TenantBackupService {
                 tableColsMap.get(tn).add(cn);
             }
             for (const tbl of outletScopedTables) {
-                try {
-                    const cols = tableColsMap.get(tbl);
-                    const hasId = !cols || cols.has('outlet_id');
-                    const hasCode = Boolean(cols && cols.has('outlet_code'));
-                    const sql = hasId && hasCode
-                        ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR (outlet_id IS NULL AND UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode));`
-                        : (hasCode
-                            ? `SELECT * FROM "${tbl}" WHERE UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode);`
-                            : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`);
-                    const rows = await activeDb.query(sql, { replacements: { targetOutletId: outletId, targetOutletCode: outletCode }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[tbl] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[tbl] = [];
-                }
+                if (!allPublicTables.includes(tbl) || tbl === 'users' || /^(master_|control_plane_|platform_)/.test(tbl))
+                    continue;
+                const cols = tableColsMap.get(tbl);
+                const hasId = !cols || cols.has('outlet_id');
+                const hasCode = Boolean(cols && cols.has('outlet_code'));
+                const sql = hasId && hasCode
+                    ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR (outlet_id IS NULL AND UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode));`
+                    : (hasCode
+                        ? `SELECT * FROM "${tbl}" WHERE UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode);`
+                        : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`);
+                backupData[tbl] = await activeDb.query(sql, { replacements: { targetOutletId: outletId, targetOutletCode: outletCode }, type: sequelize_1.QueryTypes.SELECT });
             }
             // Child tables
             const childTables = [
@@ -1076,32 +1057,15 @@ class TenantBackupService {
                 { name: 'tax_group_components', fk: 'tax_group_id', parentTable: 'tax_groups' },
             ];
             for (const child of childTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT c.* FROM "${child.name}" c 
-             JOIN "${child.parentTable}" p ON c."${child.fk}" = p.id 
-             WHERE p.outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[child.name] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[child.name] = [];
-                }
+                if (!allPublicTables.includes(child.name) || !tableColsMap.get(child.parentTable)?.has('outlet_id'))
+                    continue;
+                backupData[child.name] = await activeDb.query(`SELECT c.* FROM "${child.name}" c
+           JOIN "${child.parentTable}" p ON c."${child.fk}" = p.id
+           WHERE p.outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT });
             }
             // The users table stores the outlet association by ID, as sign-in does.
             const usersRows = await activeDb.query(`SELECT * FROM "users" WHERE outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT });
             backupData['users'] = usersRows;
-            totalRecords += usersRows.length;
-            const refTables = ['system_settings', 'app_branding', 'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands', 'paymentMethod', 'saleSource'];
-            for (const rt of refTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT * FROM "${rt}";`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    backupData[rt] = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                }
-                catch (_) {
-                    backupData[rt] = [];
-                }
-            }
             // Read outlet record
             let outletRec = null;
             try {
@@ -1114,10 +1078,11 @@ class TenantBackupService {
                 code: outletCode,
                 name: outletRec?.outlet_name || options.outletMeta?.outlet_name || options.outletMeta?.name || `Outlet #${outletId}`,
                 business_module: outletRec?.business_module || options.outletMeta?.business_module || 'ALL',
-                recordCount: totalRecords,
+                recordCount: Object.values(backupData).reduce((sum, rows) => sum + rows.length, outletRec ? 1 : 0),
             });
             backupData['outlets'] = outletRec ? [outletRec] : [];
         }
+        totalRecords = Object.values(backupData).reduce((sum, rows) => sum + rows.length, 0);
         const payload = {
             format: 'FAMALTH_ENTERPRISE_BACKUP_V3',
             version: '3.0',
@@ -1142,7 +1107,7 @@ class TenantBackupService {
             ? (0, outletBackupKeys_1.sealPortableBackup)(compressedBuffer, portableOutlet, portableKey)
             : encryptFambakBuffer(compressedBuffer);
         const filePath = path_1.default.join(targetDirectory, filename);
-        await promises_1.default.writeFile(filePath, securedBuffer);
+        await promises_1.default.writeFile(filePath, securedBuffer, { flag: 'wx', mode: 0o600 });
         // Also place in root BACKUP_BASE_DIR for quick access
         const rootPath = path_1.default.join(BACKUP_BASE_DIR, filename);
         try {
@@ -1212,8 +1177,8 @@ class TenantBackupService {
         return {
             filename,
             filePath,
-            sizeBytes: compressedBuffer.length,
-            sizePretty: formatBytes(compressedBuffer.length),
+            sizeBytes: securedBuffer.length,
+            sizePretty: formatBytes(securedBuffer.length),
             totalRecords,
             scope: isAll ? 'ALL' : 'OUTLET',
             outlets: outletsList,
@@ -1251,6 +1216,29 @@ class TenantBackupService {
         }
         catch (e) {
             throw new Error(`Invalid or corrupted backup archive: ${e.message}`);
+        }
+        if (payload.format === completeOutletBackup_service_1.completeOutletFormat) {
+            const tables = Object.entries(payload.snapshot || {}).map(([name, entry]) => ({
+                name, count: entry.count,
+            }));
+            if (!payload.outletCode || !Number.isSafeInteger(payload.outletId) || !tables.length ||
+                tables.some(table => !Number.isSafeInteger(table.count) || table.count < 0) ||
+                (0, outletBackupKeys_1.portableArchiveOutlet)(fileBuffer) !== (0, outletBackupKeys_1.canonicalBackupOutlet)(payload.outletCode)) {
+                throw new Error('Invalid complete outlet backup manifest.');
+            }
+            const totalRecords = tables.reduce((sum, table) => sum + table.count, 0);
+            const outlet = JSON.parse(payload.snapshot.outlets?.rows || '[]')[0];
+            return {
+                format: completeOutletBackup_service_1.completeOutletFormat, version: '1', scope: 'OUTLET',
+                exportedAt: payload.exportedAt || '', sourceOutletCode: payload.outletCode, totalRecords, tables,
+                outlets: [{
+                        id: payload.outletId, code: payload.outletCode, name: outlet?.outlet_name || payload.outletCode,
+                        business_module: outlet?.business_module || 'ALL', recordCount: totalRecords,
+                    }],
+            };
+        }
+        if (!payload.tables || !Object.values(payload.tables).some(Array.isArray)) {
+            throw new Error('No outlet data was found. Restore a complete system ZIP from the Software Owner Console.');
         }
         const tables = payload.tables || {};
         const tableSummaries = [];
@@ -1419,7 +1407,9 @@ class TenantBackupService {
         const isSelectiveOutlet = Boolean(options.selectedOutletCode) || options.scope === 'OUTLET' || manifest.scope === 'OUTLET';
         if (isSelectiveOutlet) {
             const selectedCode = (options.selectedOutletCode || manifest.sourceOutletCode || (manifest.outlets[0]?.code) || '').trim();
-            const matchedOutlet = manifest.outlets.find(o => String(o.code).toLowerCase() === selectedCode.toLowerCase()) || manifest.outlets[0];
+            const matchedOutlet = manifest.outlets.find(o => String(o.code).toLowerCase() === selectedCode.toLowerCase());
+            if (!matchedOutlet)
+                throw new Error('The selected source outlet is missing from the backup.');
             const sourceOutletId = matchedOutlet ? Number(matchedOutlet.id) : Number(manifest.outlets[0]?.id || 1);
             let destOutletCode = String(options.targetOutletCode || selectedCode || `OUT_${options.targetOutletId || 1}`).trim();
             let destOutletId;
@@ -1508,7 +1498,7 @@ class TenantBackupService {
                         { tbl: 'user_notes', q: `DELETE FROM "user_notes" WHERE outlet_id = :destOutletId` }
                     ];
                     for (const item of safeChildDeletes) {
-                        if (existingTables.size === 0 || existingTables.has(item.tbl)) {
+                        if (Array.isArray(tables[item.tbl]) && existingTables.has(item.tbl)) {
                             try {
                                 await activeDb.query('SAVEPOINT sp_del', { transaction: t });
                                 await activeDb.query(item.q, { replacements: { destOutletId }, transaction: t });
@@ -1581,7 +1571,7 @@ class TenantBackupService {
                             const allowedParents = getAllowedParentIds(childLink.parentTable);
                             return allowedParents.has(Number(row[childLink.fk]));
                         }
-                        return manifest.scope === 'OUTLET';
+                        return false;
                     });
                     if (scopedRows.length === 0)
                         continue;
@@ -1657,9 +1647,8 @@ class TenantBackupService {
                             affected = Number(qRes?.[1]?.rowCount ?? 1);
                             totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
-                        catch (_) {
-                            await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => { });
-                            continue;
+                        catch (error) {
+                            throw new Error(`Restore stopped in ${tbl}: ${error.message}`, { cause: error });
                         }
                         if (affected === 0 && ownerColumn && pks.length && pks.every(col => cols.includes(col))) {
                             const [conflict] = await activeDb.query(`SELECT 1 FROM "${tbl}" WHERE ${pks.map((col, index) => `"${col}" = $${index + 1}`).join(' AND ')}

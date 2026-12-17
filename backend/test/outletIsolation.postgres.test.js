@@ -2,6 +2,8 @@
 
 // Run against an in-memory PostgreSQL database. PGLITE_DIST may point to a temporary install.
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { Op, Sequelize, QueryTypes } = require('sequelize');
@@ -37,7 +39,7 @@ function adapter(pg) {
     };
 }
 
-async function invoke(handler, db, outletId, { body = {}, query = {}, params = {} } = {}) {
+async function invoke(handler, db, outletId, { body = {}, query = {}, params = {}, user = {} } = {}) {
     const response = {
         code: 200,
         status(code) { this.code = code; return this; },
@@ -45,7 +47,7 @@ async function invoke(handler, db, outletId, { body = {}, query = {}, params = {
         send(data) { this.data = data; return this; },
         setHeader() {},
     };
-    await handler({ propertyDb: db, user: { outlet_id: outletId, id: outletId }, body, query, params }, response);
+    await handler({ propertyDb: db, user: { outlet_id: outletId, id: outletId, ...user }, body, query, params }, response);
     return response;
 }
 
@@ -110,6 +112,211 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
     const [[a, b]] = await db.query(
         "INSERT INTO outlets(outlet_code,outlet_name) VALUES ('ISO_A','Outlet A'),('ISO_B','Outlet B') RETURNING id",
     );
+
+    await t.test('offline upload verifies the cloud owner, signs in the matching outlet, and rolls back failed imports', async () => {
+        const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lynx-migration-test-'));
+        const oldDataDir = process.env.FAMALTH_SERVER_DATA_DIR;
+        process.env.FAMALTH_SERVER_DATA_DIR = dataDir;
+        const { exportBundle, importVerifiedBundle, requestMigrationOtp } = require('../controllers/public/migration.controller');
+        if (oldDataDir === undefined) delete process.env.FAMALTH_SERVER_DATA_DIR;
+        else process.env.FAMALTH_SERVER_DATA_DIR = oldDataDir;
+        t.after(() => {
+            const otpStore = path.join(dataDir, 'data', 'migration_otp_store.json');
+            if (fs.existsSync(otpStore)) fs.unlinkSync(otpStore);
+            if (fs.existsSync(path.dirname(otpStore))) fs.rmdirSync(path.dirname(otpStore));
+            fs.rmdirSync(dataDir);
+        });
+
+        const [[outlet]] = await db.query(`
+            INSERT INTO outlets(outlet_code,outlet_name,contact_email)
+            VALUES ('UPLOAD_FIXTURE','Upload fixture','owner@example.com') RETURNING *
+        `);
+        const [admins] = await db.query(`
+            INSERT INTO users(outlet_id,username,password_hash,full_name,role,is_active) VALUES
+                ($1,'other-migration-admin','fixture','Other admin','ADMIN',TRUE),
+                ($2,'upload-fixture-admin','fixture','Upload admin','ADMIN',TRUE) RETURNING id
+        `, { bind: [b.id, outlet.id] });
+        await db.query(`
+            INSERT INTO stock_ledger(outlet_id,item_code,txn_type,balance) VALUES
+                ($1,'SOURCE-STOCK','TRANSFER_DISPATCH_OUT',12), ($2,'OTHER-STOCK','IN',7)
+        `, { bind: [outlet.id, b.id] });
+        const [[receipt]] = await db.query(`
+            INSERT INTO goods_receipts(outlet_id,grn_no,receipt_date,status)
+            VALUES ($1,'UPLOAD-GRN','2026-12-17','CLOSED') RETURNING id
+        `, { bind: [outlet.id] });
+        await db.query(`
+            INSERT INTO goods_receipt_items(grn_id,item_code,qty,rate,tax,amount,gst_amount,sale_rate)
+            VALUES ($1,'SOURCE-STOCK',12,480,0,5760,0,599)
+        `, { bind: [receipt.id] });
+        const [[peer]] = await db.query(`
+            INSERT INTO outlets(outlet_code,outlet_name,parent_outlet_id) VALUES ('UPLOAD_PEER','Upload peer',$1)
+            RETURNING id
+        `, { bind: [outlet.id] });
+        const [[transfer]] = await db.query(`
+            INSERT INTO stock_transfer_headers(transfer_no,source_outlet_id,destination_outlet_id)
+            VALUES ('UPLOAD-TRANSFER',$1,$2) RETURNING id
+        `, { bind: [outlet.id, peer.id] });
+        await db.query(`
+            INSERT INTO stock_transfer_items(transfer_id,item_code,transfer_qty)
+            VALUES ($1,'SOURCE-STOCK',2)
+        `, { bind: [transfer.id] });
+
+        const exportParams = {
+            user: { role: 'ADMIN', outlet_code: 'UPLOAD_FIXTURE' },
+            body: { outlet_code: 'UPLOAD_FIXTURE' },
+        };
+        const deniedExport = await invoke(exportBundle, db, outlet.id, {
+            ...exportParams, body: { outlet_code: 'ISO_B' },
+        });
+        assert.equal(deniedExport.code, 401);
+        const exported = await invoke(exportBundle, db, outlet.id, exportParams);
+        assert.equal(exported.code, 200, exported.data.message);
+        assert.deepEqual(exported.data.bundle.tables.stock_ledger.map(row => row.item_code), ['SOURCE-STOCK']);
+        assert.deepEqual(exported.data.bundle.tables.users.map(row => row.id), [admins[1].id]);
+        assert.equal(exported.data.bundle.transfer_outlet_codes[peer.id], 'UPLOAD_PEER');
+        await db.query('DELETE FROM stock_transfer_items WHERE transfer_id = $1', { bind: [transfer.id] });
+        await db.query('DELETE FROM stock_transfer_headers WHERE id = $1', { bind: [transfer.id] });
+
+        const email = require('../modules/emailService');
+        const sendEmail = email.sendEmail;
+        let cloudOtp;
+        email.sendEmail = async (recipient, subject, html) => {
+            assert.equal(recipient, 'owner@example.com');
+            assert.match(subject, /cloud upload/);
+            cloudOtp = html.match(/<strong>(\d{6})<\/strong>/)[1];
+            return true;
+        };
+        const importDb = {
+            ...db,
+            models: { outlets: { findOne: async ({ where }) => where.outlet_code === outlet.outlet_code ? outlet : null } },
+        };
+        const bundle = exported.data.bundle;
+        // Model a peer whose local numerical ID differs from its cloud ID.
+        bundle.tables.stock_transfer_headers[0].destination_outlet_id = 7847;
+        bundle.transfer_outlet_codes[7847] = 'UPLOAD_PEER';
+        const upload = (otp, payload = bundle) => invoke(importVerifiedBundle, importDb, outlet.id, {
+            body: { bundle: structuredClone(payload), target_outlet_code: outlet.outlet_code, otp },
+        });
+        try {
+            const absentOtp = await upload('');
+            assert.equal(absentOtp.code, 401);
+
+            const requestOtp = () => invoke(requestMigrationOtp, importDb, outlet.id, {
+                body: { outlet_code: outlet.outlet_code, purpose: 'IMPORT' },
+            });
+            assert.equal((await requestOtp()).code, 200);
+            const broken = structuredClone(bundle);
+            broken.tables.stock_ledger[0].balance = '10000000000000000000';
+            const failed = await upload(cloudOtp, broken);
+            assert.equal(failed.code, 500);
+            assert.match(failed.data.message, /numeric field overflow/);
+            const localRows = async () => db.query(
+                'SELECT item_code, txn_type, balance FROM stock_ledger WHERE outlet_id = $1',
+                { bind: [outlet.id], type: QueryTypes.SELECT }
+            );
+            assert.deepEqual((await localRows()).map(row => [row.item_code, Number(row.balance)]), [['SOURCE-STOCK', 12]]);
+            assert.equal((await upload(cloudOtp)).code, 401);
+
+            // Reserve and retry with a new code, then confirm the destination session.
+            assert.equal((await requestOtp()).code, 200);
+            const imported = await upload(cloudOtp);
+            assert.equal(imported.code, 200, imported.data.message);
+            assert.equal(imported.data.user.id, admins[1].id);
+            assert.equal(imported.data.user.outlet_id, outlet.id);
+            assert.equal((await localRows())[0].txn_type, 'TRANSFER_DISPATCH_OUT');
+            const [receiptLines] = await db.query(`
+                SELECT line.sale_rate FROM goods_receipt_items line
+                JOIN goods_receipts grn ON grn.id = line.grn_id
+                WHERE grn.outlet_id = $1 AND grn.grn_no = 'UPLOAD-GRN'
+            `, { bind: [outlet.id] });
+            assert.deepEqual(receiptLines.map(row => Number(row.sale_rate)), [599]);
+            const [transferRows] = await db.query(`
+                SELECT h.source_outlet_id, h.destination_outlet_id, i.item_code
+                FROM stock_transfer_headers h JOIN stock_transfer_items i ON i.transfer_id = h.id
+                WHERE h.transfer_no = 'UPLOAD-TRANSFER'
+            `);
+            assert.deepEqual(transferRows, [{
+                source_outlet_id: outlet.id, destination_outlet_id: peer.id, item_code: 'SOURCE-STOCK',
+            }]);
+            const [untouched] = await db.query("SELECT item_code FROM stock_ledger WHERE outlet_id = $1",
+                { bind: [b.id], type: QueryTypes.SELECT });
+            assert.equal(untouched.item_code, 'OTHER-STOCK');
+        } finally {
+            email.sendEmail = sendEmail;
+            await db.query("DELETE FROM stock_ledger WHERE outlet_id = $1 AND item_code = 'SOURCE-STOCK'",
+                { bind: [outlet.id] });
+        }
+    });
+
+    await t.test('online stock ledger migration preserves long values and checks old schemas before replacing local rows', async () => {
+        const { syncOnlineToOffline } = require('../controllers/public/migration.controller');
+        const [[outlet]] = await db.query(`
+            INSERT INTO outlets(outlet_code, outlet_name) VALUES ('MIGRATION_FIXTURE', 'Migration fixture') RETURNING id
+        `);
+        const txnType = 'TRANSFER_DISPATCH_OUT';
+        const refNo = 'TRANSFER-MIGRATION-FIXTURE-2026-00001';
+        const bundle = {
+            scope: 'OUTLET',
+            source_outlet_code: 'MIGRATION_FIXTURE',
+            tables: {
+                outlets: [{ id: 784, outlet_code: 'MIGRATION_FIXTURE' }],
+                stock_ledger: [{ id: 101, outlet_id: 784, item_code: 'FIXTURE', txn_type: txnType, ref_no: refNo }],
+            },
+        };
+        const body = { cloud_url: 'https://lynx.famalth.com', outlet_code: 'MIGRATION_FIXTURE', otp: '123456' };
+        const restore = patch => invoke(syncOnlineToOffline, db, outlet.id, { body: { ...body, ...patch } });
+        const originalFetch = global.fetch;
+        try {
+            global.fetch = async () => { assert.fail('Invalid requests must be rejected before calling the cloud'); };
+            assert.equal((await restore({ otp: '' })).code, 401);
+            assert.equal((await restore({ scope: 'ALL' })).code, 400);
+            assert.equal((await restore({ cloud_url: 'https://unconfigured.example' })).code, 400);
+            global.fetch = async () => ({ ok: false, status: 401, json: async () => ({ success: false, message: 'Invalid OTP' }) });
+            const denied = await restore();
+            assert.equal(denied.code, 401);
+            assert.equal(denied.data.message, 'Invalid OTP');
+
+            const reply = (payload) => async (url, options) => {
+                assert.equal(url.href, 'https://lynx.famalth.com/api/public/migration/export-bundle');
+                assert.equal(options.redirect, 'error');
+                assert.deepEqual(JSON.parse(options.body), { outlet_code: 'MIGRATION_FIXTURE', scope: 'OUTLET', otp: '123456' });
+                return { ok: true, status: 200, json: async () => ({ success: true, bundle: payload }) };
+            };
+            global.fetch = reply({ ...bundle, source_outlet_code: 'ISO_B' });
+            assert.equal((await restore()).code, 502);
+            global.fetch = reply(bundle);
+            await db.query('ALTER TABLE stock_ledger ALTER COLUMN txn_type TYPE VARCHAR(20)');
+            await db.query(`
+                INSERT INTO stock_ledger(outlet_id, item_code, txn_type) VALUES ($1, 'LOCAL-FIXTURE', 'IN')
+            `, { bind: [outlet.id] });
+
+            const rejected = await restore();
+            assert.equal(rejected.code, 500);
+            assert.match(rejected.data.message, /stock_ledger\.txn_type allows 20 characters/);
+            const savedRows = async () => (await db.query(
+                'SELECT item_code, txn_type, ref_no FROM stock_ledger WHERE outlet_id = $1',
+                { bind: [outlet.id], type: QueryTypes.SELECT }
+            ));
+            assert.deepEqual(await savedRows(), [{ item_code: 'LOCAL-FIXTURE', txn_type: 'IN', ref_no: null }]);
+
+            await migrations.find(migration => migration.version === 174).up(db);
+            const broken = structuredClone(bundle);
+            broken.tables.stock_ledger[0].balance = '10000000000000000000';
+            global.fetch = reply(broken);
+            const failed = await restore();
+            assert.match(failed.data.message, /numeric field overflow/);
+            assert.deepEqual(await savedRows(), [{ item_code: 'LOCAL-FIXTURE', txn_type: 'IN', ref_no: null }]);
+
+            global.fetch = reply(bundle);
+            const imported = await restore();
+            assert.equal(imported.code, 200, imported.data.message);
+            assert.match(imported.data.message, /offline server/);
+            assert.equal(imported.data.license_status, undefined);
+            assert.deepEqual(await savedRows(), [{ item_code: 'FIXTURE', txn_type: txnType, ref_no: refNo }]);
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
 
     await t.test('linked outlet codes require delivery, expire, and can be consumed only once by the requesting session', async () => {
         const email = require('../modules/emailService');
@@ -382,7 +589,7 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
     });
 
     await t.test('shared-barcode batch prices follow the selected receiving line and hide depleted batches', async () => {
-        const { getSaleBatches } = require('../controllers/inventory/expiry.controller');
+        const { getExpiryLedgerByItem, getExpiryTracker, getSaleBatches } = require('../controllers/inventory/expiry.controller');
         const { getStockInReport } = require('../controllers/report/stockInReport.controller');
         const { validateSaleBatchStock } = require('../services/saleBatchStock.service');
         const [[item]] = await db.query(`
@@ -449,6 +656,76 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         `, { bind: [a.id, sale.id, JSON.stringify([{ item_id: item.id, grn_item_id: batches[1].id, qty: 1 }])] });
         balance = 3;
         assert.deepEqual(await options(), [[20, 2], [18, 1]]);
+
+        const [[legacyItem]] = await db.query(`
+            INSERT INTO item_master(outlet_id, item_code, item_name, item_group, sub_category, unit)
+            VALUES ($1, 'BISCUIT-LEGACY', 'Legacy item', 'Fixtures', 'Fixtures', 'EA')
+            RETURNING id, item_code, opening_balance, retail_sale_price, rate
+        `, { bind: [a.id] });
+        const [[undatedReceipt]] = await db.query(`
+            INSERT INTO goods_receipts(outlet_id, grn_no, receipt_date, status, supplier_id)
+            VALUES ($1, 'BATCH-UNDATED', '2025-12-31', 'CLOSED', $2)
+            RETURNING id
+        `, { bind: [a.id, supplier.id] });
+        await db.query(`
+            INSERT INTO goods_receipt_items(grn_id, item_id, item_code, qty, rate, tax, amount, gst_amount, sale_rate)
+            VALUES ($1, $2, $3, 10, 480, 0, 4800, 0, 599)
+        `, { bind: [undatedReceipt.id, legacyItem.id, item.item_code] });
+        await db.query(`
+            UPDATE goods_receipt_items SET expiry_date = '2027-01-01', rate = 480,
+                sale_rate = CASE WHEN id = $1 THEN 699 ELSE 299 END
+            WHERE id IN ($1, $2)
+        `, { bind: [batches[0].id, batches[1].id] });
+        balance = 13;
+        assert.deepEqual(await options(), [[699, 2], [299, 1], [599, 10]]);
+        batchDb.models.item_master.findOne = async ({ where }) => where.outlet_id === a.id
+            ? [item, legacyItem].find(candidate => candidate.id === where.id || candidate.item_code === where.item_code)
+            : null;
+        const legacyParams = { params: { itemId: legacyItem.id } };
+        const legacyOptions = await invoke(getSaleBatches, batchDb, a.id, legacyParams);
+        assert.deepEqual(legacyOptions.data.data, []);
+
+        const orm = new Sequelize('postgres://localhost/fixture', { logging: false });
+        orm.query = async sql => {
+            const [rows] = await db.query(sql);
+            return rows.map(row => {
+                const grn = {};
+                for (const key of Object.keys(row).filter(key => key.startsWith('grn.'))) {
+                    grn[key.slice(4)] = row[key];
+                    delete row[key];
+                }
+                return { ...row, grn };
+            });
+        };
+        const GoodsReceipt = require('../models/property/goodsReceipt.model')(orm, Sequelize.DataTypes);
+        const GoodsReceiptItem = require('../models/property/goodsReceiptItem.model')(orm, Sequelize.DataTypes);
+        GoodsReceiptItem.associate(orm.models);
+        Object.assign(batchDb.models, {
+            goods_receipts: GoodsReceipt,
+            goods_receipt_items: { findAll: options => GoodsReceiptItem.findAll({ ...options, raw: true }) },
+            supplier_master: { findAll: async () => [] },
+        });
+        try {
+            const tracker = await invoke(getExpiryTracker, batchDb, a.id, { query: { search: item.item_code } });
+            assert.equal(tracker.code, 200, tracker.data.message);
+            assert.equal(tracker.data.data[0].batches_count, 3);
+            const ledger = await invoke(getExpiryLedgerByItem, batchDb, a.id, params);
+            assert.equal(ledger.code, 200, ledger.data.message);
+            assert.deepEqual(ledger.data.ledger.map(row => [row.grn_no, row.purchase_rate, row.sale_rate]), [
+                ['BATCH-OLD', 480, 699], ['BATCH-NEW', 480, 299], ['BATCH-UNDATED', 480, 599],
+            ]);
+            const undated = ledger.data.ledger[2];
+            assert.equal(undated.expiry_date, null);
+            assert.equal(undated.days_left, null);
+            assert.equal(undated.status, 'NO_EXPIRY');
+            assert.equal(undated.qty_available, 10);
+            const otherOutlet = await invoke(getExpiryLedgerByItem, batchDb, b.id, params);
+            assert.deepEqual(otherOutlet.data.ledger, []);
+            const legacyLedger = await invoke(getExpiryLedgerByItem, batchDb, a.id, legacyParams);
+            assert.deepEqual(legacyLedger.data.ledger, []);
+        } finally {
+            await orm.close();
+        }
     });
 
     await t.test('dated accounting reports include current and legacy expenses for the signed-in outlet', async () => {

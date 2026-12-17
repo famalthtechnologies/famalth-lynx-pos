@@ -925,13 +925,15 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
       if (!mounted) return;
       final totalRec = result['totalRecords'] ?? 0;
       final filename = result['filename'] ?? 'backup.fambak';
-      final driveMsg = result['driveStatus']?['message'];
+      final drive = result['driveStatus'];
+      final email = result['emailStatus'];
+      final detail = [drive?['message'], email?['message']].whereType<String>().join(' • ');
 
       _showDialogMessage(
-        isAll
-            ? '✓ Enterprise backup created ($totalRec records)! Archive: $filename${driveMsg != null ? " • $driveMsg" : ""}'
-            : '✓ Outlet backup created ($totalRec records)! Archive: $filename${driveMsg != null ? " • $driveMsg" : ""}',
-        type: 'SUCCESS',
+        '${isAll ? 'Enterprise' : 'Outlet'} backup created ($totalRec records). $filename${detail.isEmpty ? '' : ' • $detail'}',
+        type: drive?['verified'] == false || drive?['success'] == false || email?['success'] == false
+            ? 'WARNING'
+            : 'SUCCESS',
       );
 
       widget.onRefreshParent();
@@ -1140,6 +1142,9 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
     Map<String, dynamic> manifest;
     try {
       manifest = await BackupService.inspectBackup(filename: filename, bytes: bytes);
+      if (manifest['format'] == 'FAMALTH_COMPLETE_OUTLET_V1') {
+        throw Exception('Open the Software Owner Console and restore this archive from the matching outlet row.');
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1478,6 +1483,9 @@ class _ManageBackupsDialogState extends State<_ManageBackupsDialog> {
       if (result == null || result.files.isEmpty) return;
 
       final pickedFile = result.files.first;
+      if (pickedFile.size > 70 * 1024 * 1024) {
+        throw Exception('This file exceeds the 70 MB Storage upload limit.');
+      }
       Uint8List? bytes = pickedFile.bytes;
 
       if (bytes == null && pickedFile.path != null) {

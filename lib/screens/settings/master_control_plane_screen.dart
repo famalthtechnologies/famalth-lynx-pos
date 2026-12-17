@@ -1405,6 +1405,39 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
 
   Future<void> _triggerOutletBackup(int outletId, String outletCode, String outletName) async {
     if (_outletBackupsInProgress.contains(outletId)) return;
+    var saveToDrive = false;
+    var sendEmailLink = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text('Back up $outletName'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CheckboxListTile(
+                title: const Text('Save a copy to Google Drive'),
+                value: saveToDrive,
+                onChanged: (value) => update(() => saveToDrive = value ?? false),
+              ),
+              CheckboxListTile(
+                title: const Text('Email download link to the registered outlet address'),
+                value: sendEmailLink,
+                onChanged: (value) => update(() => sendEmailLink = value ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Create and download'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted || _outletBackupsInProgress.contains(outletId)) return;
     setState(() => _outletBackupsInProgress.add(outletId));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1414,16 +1447,24 @@ class _MasterControlPlaneScreenState extends State<MasterControlPlaneScreen> wit
     );
 
     try {
-      final res = await ApiClient.post('/api/backup/outlets/$outletId/export', {},
+      final res = await ApiClient.post('/api/backup/outlets/$outletId/export', {
+        'saveToDrive': saveToDrive,
+        'sendEmailLink': sendEmailLink,
+      },
         timeout: const Duration(minutes: 45),
       );
       if (res != null && res['success'] == true) {
         if (!mounted) return;
         final downloadUrl = res['data']?['downloadUrl'] ?? '';
         final filename = res['data']?['filename'] ?? '${outletCode}_backup.fambak';
+        final messages = [
+          res['message'],
+          res['data']?['driveStatus']?['message'],
+          res['data']?['emailStatus']?['message'],
+        ].whereType<String>().join(' ');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Backup ready: ${res['message'] ?? 'Snapshot secured'}'),
+            content: Text(messages),
             backgroundColor: Colors.green.shade700,
             action: downloadUrl.isNotEmpty
                 ? SnackBarAction(

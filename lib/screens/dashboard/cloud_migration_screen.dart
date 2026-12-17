@@ -36,8 +36,11 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
   final _outletCodeCtrl = TextEditingController();
   final _adminPassCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
+  final _cloudUploadOtpCtrl = TextEditingController();
 
   bool _isRequestingOtp = false;
+  bool _isRequestingCloudOtp = false;
+  String _cloudOtpEmail = '';
   bool _otpSent = false;
   String _maskedEmail = "";
   int _resendCooldown = 0;
@@ -59,6 +62,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
   Future<void> _loadCurrentOutlet() async {
     final currentOutlet = await TokenStorage.getOutletCode();
+    if (!mounted) return;
     if (currentOutlet != null && currentOutlet.isNotEmpty) {
       setState(() {
         _outletCodeCtrl.text = currentOutlet;
@@ -72,6 +76,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
     _outletCodeCtrl.dispose();
     _adminPassCtrl.dispose();
     _otpCtrl.dispose();
+    _cloudUploadOtpCtrl.dispose();
     _cooldownTimer?.cancel();
     super.dispose();
   }
@@ -141,6 +146,34 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
     }
   }
 
+  Future<void> _requestCloudUploadOtp() async {
+    final cloudUrl = _cloudUrlCtrl.text.trim();
+    final outletCode = _outletCodeCtrl.text.trim();
+    if (cloudUrl.isEmpty || cloudUrl == 'https://' || outletCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter the cloud server URL and outlet code first.')),
+      );
+      return;
+    }
+    setState(() => _isRequestingCloudOtp = true);
+    final result = await CloudMigrationService.requestMigrationOtp(
+      serverUrl: cloudUrl,
+      outletCode: outletCode,
+      forCloudUpload: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isRequestingCloudOtp = false;
+      if (result['success'] == true) {
+        _cloudUploadOtpCtrl.clear();
+        _cloudOtpEmail = result['masked_email'] ?? '';
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(result['message'] ?? 'Could not request the cloud upload code.')),
+    );
+  }
+
   Future<void> _startMigration() async {
     final cloudUrl = _cloudUrlCtrl.text.trim();
     final outletCode = _outletCodeCtrl.text.trim();
@@ -161,12 +194,20 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
     }
 
     final otp = _otpCtrl.text.trim();
-    if (otp.isEmpty || otp.length < 6) {
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('🔒 Security Verification: Please request and enter the 6-digit Email OTP before migrating.'),
           backgroundColor: Color(0xFFEA580C),
         ),
+      );
+      return;
+    }
+
+    final uploadOtp = _cloudUploadOtpCtrl.text.trim();
+    if (_direction == MigrationDirection.offlineToCloud && !RegExp(r'^\d{6}$').hasMatch(uploadOtp)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Request and enter the six-digit cloud upload OTP.')),
       );
       return;
     }
@@ -221,7 +262,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
           targetOutletCode: outletCode.isNotEmpty ? outletCode : null,
           adminPassword: adminPass.isNotEmpty ? adminPass : null,
           mode: "MERGE_OUTLET",
-          otp: otp,
+          otp: uploadOtp,
         );
 
         if (importRes['success'] != true) {
@@ -256,14 +297,15 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         });
 
       } else {
-        // --- PATH B: CLOUD TO OFFLINE (CLEAN LOCAL PURGE & RESTORE) ---
+        final offlineUrl = CloudMigrationService.offlineDestinationUrl;
         setState(() {
           _currentStep = MigrationStep.uploading;
-          _statusMessage = "Purging local database tables and restoring cloud store dataset...";
+          _statusMessage = "Restoring outlet $outletCode on the offline server...";
         });
 
         final pullRes = await CloudMigrationService.pullOnlineToOffline(
           cloudUrl: cloudUrl,
+          offlineUrl: offlineUrl,
           outletCode: outletCode,
           adminPassword: adminPass.isNotEmpty ? adminPass : null,
           scope: 'OUTLET',
@@ -284,12 +326,10 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         });
 
         await CloudMigrationService.completeCloudMigrationSwitch(
-          cloudUrl: "http://127.0.0.1:3000",
+          cloudUrl: offlineUrl,
           outletCode: outletCode,
         );
 
-        // Auto-logout: clear all active session tokens and cached credentials when migrating from online to offline
-        await TokenStorage.clear();
         await LocalPreferences.setLastOutletCode(outletCode);
 
         setState(() {
@@ -520,7 +560,9 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Each store outlet must be migrated individually. Offline licenses do not work on Cloud and will require activation via the Console.',
+                      isOfflineMode
+                          ? 'Choose one outlet. Activate its online license in the Console after upload.'
+                          : 'Choose one outlet to restore on ${CloudMigrationService.offlineDestinationUrl}.',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -563,7 +605,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
                   Text(
                     isOfflineMode
                         ? 'Translates local row IDs dynamically into new cloud IDs to prevent conflicts with existing cloud merchants.'
-                        : 'Purges old local database tables and restores a clean offline mirror of your cloud store data.',
+                        : 'Replaces the selected outlet’s offline data with its cloud export.',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -683,9 +725,11 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
                     size: 20,
                   ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Email Security Authorization (Required)',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  Text(
+                    _direction == MigrationDirection.offlineToCloud
+                        ? 'Offline export verification'
+                        : 'Cloud export verification',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                 ],
               ),
@@ -768,6 +812,37 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
                         : const Icon(Icons.mark_email_read_outlined, size: 18),
                     label: Text(_isRequestingOtp ? 'Sending OTP to Registered Email...' : 'Send Security OTP to Registered Email'),
                   ),
+                ),
+              ],
+              if (_direction == MigrationDirection.offlineToCloud) ...[
+                const SizedBox(height: 16),
+                const Text('Cloud upload verification', style: TextStyle(fontWeight: FontWeight.bold)),
+                if (_cloudOtpEmail.isNotEmpty) Text('Code sent to $_cloudOtpEmail'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 240,
+                      child: TextField(
+                        controller: _cloudUploadOtpCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                          counterText: '',
+                          labelText: 'Cloud upload OTP',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _isRequestingCloudOtp ? null : _requestCloudUploadOtp,
+                      icon: const Icon(Icons.mark_email_read_outlined),
+                      label: const Text('Send cloud upload OTP'),
+                    ),
+                  ],
                 ),
               ],
             ],

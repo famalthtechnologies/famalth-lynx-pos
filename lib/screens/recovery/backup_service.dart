@@ -158,11 +158,11 @@ class BackupService {
       final response = await http.get(uri, headers: headers);
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         final saved = await saveOrDownloadBinaryFile(filename: filename, bytes: response.bodyBytes);
-        return saved ?? filename;
+        if (saved != null) return saved;
       }
     }
 
-    return filename;
+    throw Exception('Backup was created on the server, but the download could not be saved.');
   }
 
   static const _archiveRecoveryPath = '/api/inventory/backup/restore-archive';
@@ -212,7 +212,6 @@ class BackupService {
     String? outletCode,
     int? outletId,
     bool saveToDrive = true,
-    bool saveToLocalDownloads = true,
     bool sendEmailLink = false,
     String? recipientEmail,
   }) async {
@@ -224,29 +223,13 @@ class BackupService {
       'sendEmailLink': sendEmailLink,
       if (recipientEmail != null && recipientEmail.isNotEmpty)
         'recipientEmail': recipientEmail,
-    });
+    }, timeout: const Duration(minutes: 12));
 
     if (res['success'] != true || res['data'] == null) {
       throw Exception(res['message'] ?? 'Failed to create .fambak backup archive');
     }
 
-    final data = Map<String, dynamic>.from(res['data']);
-    // data contains backup archive filename
-
-    if (saveToLocalDownloads) {
-      try {
-        final downloadUrl = data['downloadUrl']?.toString();
-        if (downloadUrl != null && downloadUrl.isNotEmpty) {
-          // If downloadable, we can query it or if it has bytes/file
-          final fileRes = await ApiClient.get(downloadUrl);
-          if (fileRes != null) {
-            // saved on server
-          }
-        }
-      } catch (_) {}
-    }
-
-    return data;
+    return Map<String, dynamic>.from(res['data']);
   }
 
   static Future<Uint8List> downloadOutletDriveBackup() async {
@@ -274,7 +257,7 @@ class BackupService {
       payload['base64'] = base64Encode(bytes);
     }
 
-    final res = await ApiClient.post(ApiEndpoints.inspectBackup, payload);
+    final res = await ApiClient.post(ApiEndpoints.inspectBackup, payload, timeout: const Duration(minutes: 5));
     if (res['success'] != true || res['manifest'] == null) {
       throw Exception(res['message'] ?? 'Failed to inspect backup manifest');
     }
@@ -312,7 +295,7 @@ class BackupService {
       payload['targetOutletCode'] = targetOutletCode;
     }
 
-    final res = await ApiClient.post(ApiEndpoints.restoreFambak, payload);
+    final res = await ApiClient.post(ApiEndpoints.restoreFambak, payload, timeout: const Duration(minutes: 15));
     if (res['success'] != true) {
       throw Exception(res['message'] ?? 'Failed to restore .fambak archive');
     }

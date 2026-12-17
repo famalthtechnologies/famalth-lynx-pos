@@ -6618,6 +6618,18 @@ COMMIT;
             ON sales_items(grn_item_id) WHERE grn_item_id IS NOT NULL;
       `);
     }
+  },
+  {
+    version: 174,
+    description: 'Align stock ledger identifier lengths with the property model',
+    up: async (db: any) => {
+      await db.query(`
+        ALTER TABLE stock_ledger
+          ALTER COLUMN item_code TYPE VARCHAR(255),
+          ALTER COLUMN txn_type TYPE VARCHAR(255),
+          ALTER COLUMN ref_no TYPE VARCHAR(255);
+      `);
+    }
   }
 ];
 

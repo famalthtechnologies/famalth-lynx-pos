@@ -17,7 +17,7 @@ export function allocateBatchAvailability<T extends { qty: number; sold: number 
     return remaining;
 }
 
-export async function loadSaleBatchStock(db: any, outletId: number, itemId: number, transaction?: any, previousSaleId?: number) {
+export async function loadSaleBatchStock(db: any, outletId: number, itemId: number, transaction?: any, previousSaleId?: number, includeUndated = false) {
     const item = await db.models.item_master.findOne({
         where: { id: itemId, outlet_id: outletId },
         attributes: ['item_code', 'opening_balance', 'retail_sale_price', 'rate'],
@@ -44,15 +44,20 @@ export async function loadSaleBatchStock(db: any, outletId: number, itemId: numb
               AND sh.is_latest IS TRUE AND sh.is_deleted IS FALSE
               AND returned.item->>'grn_item_id' = line.id::text
         ) returned_stock ON TRUE
-        WHERE (line.item_id = :itemId OR (line.item_id IS NULL AND line.item_code = :itemCode))
+        WHERE (line.item_code = :itemCode OR (line.item_id = :itemId AND NOT EXISTS (
+            SELECT 1 FROM item_master receipt_item
+            WHERE receipt_item.outlet_id = :outletId AND receipt_item.item_code = line.item_code
+        )))
           AND COALESCE(grn.status, 'CLOSED') <> 'CANCELLED'
         ORDER BY line.expiry_date ASC NULLS LAST, grn.receipt_date ASC, line.id ASC
     `, {
         replacements: { outletId, itemId, itemCode: item.item_code },
         type: QueryTypes.SELECT, transaction
     });
-    const recordedPrices = new Set(rows.map(row => Number(row.sale_rate)).filter(rate => rate > 0));
-    if (!rows.some(row => row.expiry_date) && recordedPrices.size < 2) return [];
+    const catalogPrice = Number(item.retail_sale_price) || Number(item.rate) || 0;
+    if (!rows.length || (!includeUndated && !rows.some(row =>
+        row.expiry_date || (Number(row.sale_rate) > 0 && Number(row.sale_rate) !== catalogPrice)
+    ))) return [];
 
     const lastStock = await db.models.stock_ledger.findOne({
         where: { outlet_id: outletId, item_code: item.item_code },
@@ -78,14 +83,14 @@ export async function loadSaleBatchStock(db: any, outletId: number, itemId: numb
         grn_no: row.grn_no,
         sale_rate: Number(row.sale_rate) > 0
             ? Number(row.sale_rate)
-            : Number(item.retail_sale_price) || Number(item.rate) || 0
+            : catalogPrice
     })), currentStock);
     const unassignedStock = Number((currentStock - batches.reduce((total, batch) => total + batch.available_qty, 0)).toFixed(2));
     if (unassignedStock > 0) {
         batches.push({
             id: 0, qty: unassignedStock, sold: 0, available_qty: unassignedStock,
             expiry_date: null, grn_no: null,
-            sale_rate: Number(item.retail_sale_price) || Number(item.rate) || 0
+            sale_rate: catalogPrice
         });
     }
     return batches;

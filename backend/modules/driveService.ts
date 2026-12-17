@@ -211,7 +211,9 @@ export async function restoreLatestBackup(folderId: string, db_name: string): Pr
     }
 }
 
-export async function uploadFambakToDrive(filePath: string, fileName: string, outletCode?: string): Promise<{ success: boolean; message: string; fileId?: string }> {
+export async function uploadFambakToDrive(filePath: string, fileName: string, outletCode?: string): Promise<{
+    success: boolean; message: string; fileId?: string; verified?: boolean
+}> {
     try {
         let folderId = ROOT_FOLDER_ID;
         if (outletCode && outletCode !== 'ALL' && outletCode !== 'ENTERPRISE_ALL') {
@@ -228,9 +230,18 @@ export async function uploadFambakToDrive(filePath: string, fileName: string, ou
             mimeType: 'application/octet-stream',
             base64: base64Data
         }, 5 * 60_000);
-        await cleanOldBackups(folderId).catch(() => {});
         log('Fambak archive ' + fileName + ' stored on Google Drive (File ID: ' + (res?.fileId || 'ok') + ')');
-        return { success: true, message: 'Backup successfully stored on Google Drive!', fileId: res?.fileId };
+        let verified = false;
+        try {
+            const stored = await sendToGoogleScript({ action: 'download_latest_backup', folderId, format: 'fambak' });
+            verified = stored.filename === fileName && typeof stored.base64 === 'string' &&
+                Buffer.from(stored.base64, 'base64').toString('base64') === base64Data;
+        } catch (_) {}
+        if (verified) await cleanOldBackups(folderId).catch(() => {});
+        return {
+            success: true, verified, fileId: res?.fileId,
+            message: verified ? 'Google Drive copy verified.' : 'Uploaded to Google Drive. The uploaded file could not be verified.',
+        };
     } catch (err: any) {
         console.warn('[DRIVE_SERVICE] uploadFambakToDrive error:', err.message);
         return { success: false, message: 'Google Drive upload failed: ' + err.message };
