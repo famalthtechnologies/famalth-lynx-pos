@@ -48,6 +48,7 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
   MigrationStep _currentStep = MigrationStep.configure;
   String _statusMessage = "";
+  bool _hasDeferredTransfers = false;
   String _errorMessage = "";
   Map<String, dynamic> _migratedStats = {};
   String _migratedOutletCode = "";
@@ -291,7 +292,8 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
         setState(() {
           _currentStep = MigrationStep.completed;
-          _statusMessage = "Store successfully migrated to Cloud Server!";
+          _statusMessage = importRes['message'] ?? 'Store migrated to the cloud.';
+          _hasDeferredTransfers = (importRes['deferred_stock_transfers'] as List?)?.isNotEmpty ?? false;
           _migratedStats = Map<String, dynamic>.from(importRes['stats'] ?? exportRes['stats'] ?? {});
           _migratedOutletCode = finalOutlet;
         });
@@ -334,17 +336,20 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
 
         setState(() {
           _currentStep = MigrationStep.completed;
-          _statusMessage = "Cloud store restored to local offline station! Auto-logging out...";
+          _statusMessage = pullRes['message'] ?? 'Store restored to the offline server.';
+          _hasDeferredTransfers = (pullRes['deferred_stock_transfers'] as List?)?.isNotEmpty ?? false;
           _migratedStats = Map<String, dynamic>.from(pullRes['stats'] ?? {});
           _migratedOutletCode = outletCode;
         });
 
         // Auto-redirect to LoginScreen after 2.5s so user sees completion stats and is cleanly logged out
-        Timer(const Duration(milliseconds: 2500), () {
-          if (mounted && _currentStep == MigrationStep.completed) {
-            _finishAndLaunch();
-          }
-        });
+        if (!_hasDeferredTransfers) {
+          Timer(const Duration(milliseconds: 2500), () {
+            if (mounted && _currentStep == MigrationStep.completed) {
+              _finishAndLaunch();
+            }
+          });
+        }
       }
 
     } catch (e) {
@@ -998,15 +1003,13 @@ class _CloudMigrationScreenState extends State<CloudMigrationScreen> {
         ),
         const SizedBox(height: 20),
         Text(
-          'Migration Completed Successfully! 🎉',
+          _hasDeferredTransfers ? 'Outlet migrated with transfers pending' : 'Migration complete',
           textAlign: TextAlign.center,
           style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         Text(
-          isOfflineMode
-              ? 'Your store data has been safely transferred to the online cloud server with relational ID translation.'
-              : 'Your cloud store has been restored locally in standalone offline mode. Auto-logging out to sign in with offline credentials...',
+          _statusMessage,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13.5,

@@ -69,7 +69,7 @@ function isPlatformMasterTable(tName: string): boolean {
     if (t.includes('announcement') || t.includes('relationship_manager')) return true;
     if (t === 'resellers' || t === 'support_agents' || t === 'support_tickets' || t === 'ticket_messages') return true;
     if (t === 'system_backups' || t === 'system_update_logs' || t === 'client_logs' || t === 'master_staff_users') return true;
-    if (t === 'schema_version' || t === 'outlet_switch_otps') return true;
+    if (t === 'schema_version' || t === 'outlet_switch_otps' || t === 'deferred_migration_stock_transfers') return true;
     if (t === 'invoices' && !t.includes('sales')) return true;
     return false;
 }
@@ -1315,6 +1315,7 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
             const orderedTableNames = sortTablesTopologically(targetTableNames, dependencyEdges);
 
             const database = db;
+            const deferredTransfers: { transferNo: string; peerOutletCode: string | null }[] = [];
             await database.transaction(async transaction => {
             const db = {
                 async query(sql: string, options: any = {}) {
@@ -1413,6 +1414,8 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
 
                     const transferOutletIds = new Map<number, number>();
                     const transferredHeaders = bundle.tables.stock_transfer_headers || [];
+                    const deferredTransferIds = new Set<number>();
+                    const resolvedTransferNumbers: string[] = [];
                     if (transferredHeaders.length) {
                         const sourceId = Number(bundle.tables.outlets?.[0]?.id || bundle.outletRecord?.id);
                         transferOutletIds.set(sourceId, targetOutletId);
@@ -1431,8 +1434,36 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                                 WHERE peer.outlet_code = $2 AND peer.id <> target.id
                                   AND COALESCE(peer.parent_outlet_id, peer.id) = COALESCE(target.parent_outlet_id, target.id)
                             `, { bind: [targetOutletId, code], type: QueryTypes.SELECT }) : [];
-                            if (!peer) throw new Error('A stock transfer refers to an outlet that is missing or unlinked at the destination.');
-                            transferOutletIds.set(id, peer.id);
+                            if (peer) transferOutletIds.set(id, peer.id);
+                        }
+                        const itemsByTransfer = new Map<number, any[]>();
+                        for (const item of bundle.tables.stock_transfer_items || []) {
+                            const id = Number(item.transfer_id);
+                            if (!itemsByTransfer.has(id)) itemsByTransfer.set(id, []);
+                            itemsByTransfer.get(id)!.push(item);
+                        }
+                        for (const header of transferredHeaders) {
+                            const peerId = Number(header.source_outlet_id) === sourceId
+                                ? Number(header.destination_outlet_id)
+                                : Number(header.source_outlet_id);
+                            if (transferOutletIds.has(peerId)) {
+                                resolvedTransferNumbers.push(header.transfer_no);
+                                continue;
+                            }
+                            const id = Number(header.id);
+                            const peerOutletCode = bundle.transfer_outlet_codes?.[peerId] || null;
+                            await db.query(`
+                                INSERT INTO deferred_migration_stock_transfers (outlet_id, transfer_no, peer_outlet_code, header, items)
+                                VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)
+                                ON CONFLICT (outlet_id, transfer_no) DO UPDATE SET
+                                    peer_outlet_code = EXCLUDED.peer_outlet_code,
+                                    header = EXCLUDED.header, items = EXCLUDED.items, captured_at = CURRENT_TIMESTAMP
+                            `, { bind: [
+                                targetOutletId, header.transfer_no, peerOutletCode,
+                                JSON.stringify(header), JSON.stringify(itemsByTransfer.get(id) || [])
+                            ] });
+                            deferredTransferIds.add(id);
+                            deferredTransfers.push({ transferNo: header.transfer_no, peerOutletCode });
                         }
                     }
 
@@ -1505,8 +1536,12 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                         if (isPlatformMasterTable(tName) || tName === 'outlets') continue;
                         const sourceRows = bundle.tables[tName];
                         if (!targetTableNames.includes(tName) || !Array.isArray(sourceRows) || sourceRows.length === 0) continue;
-                        const rows = sourceRows.filter(row => tName !== 'stock_transfer_items' ||
-                            !existingTransferIds.has(Number(row.transfer_id))).map(row => ({ ...row }));
+                        const rows = sourceRows.filter(row => {
+                            if (tName === 'stock_transfer_headers') return !deferredTransferIds.has(Number(row.id));
+                            if (tName !== 'stock_transfer_items') return true;
+                            const transferId = Number(row.transfer_id);
+                            return !deferredTransferIds.has(transferId) && !existingTransferIds.has(transferId);
+                        }).map(row => ({ ...row }));
                         if (!rows.length) continue;
                         const tCols = targetColsMap.get(tName) || [];
                         const hasOutletId = tCols.includes('outlet_id') && tName !== 'outlets';
@@ -1723,6 +1758,11 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
                         }));
                         await insertRowsBatch(db, tName, scopedRows, tCols, targetColMetaMap.get(tName));
                     }
+                    if (resolvedTransferNumbers.length) {
+                        await db.query(`DELETE FROM deferred_migration_stock_transfers
+                            WHERE outlet_id = $1 AND transfer_no = ANY($2)`,
+                        { bind: [targetOutletId, resolvedTransferNumbers] });
+                    }
 
                 }
 
@@ -1754,11 +1794,17 @@ export const importBundle = async (req: Request, res: Response, verifiedImportEm
             // Migrated cloud license is EXPIRED and requires activation by Console.
             await syncMigratedOutletLicenseToExpired(db, outletCode, bundle);
 
+            const message = restoreOffline
+                ? `Outlet '${outletCode}' was restored to the offline server.`
+                : `Outlet '${outletCode}' was migrated to the cloud. Activate its online license in the Console.`;
+            const peerCodes = [...new Set(deferredTransfers.map(transfer => transfer.peerOutletCode).filter(Boolean))];
+            const transferMessage = deferredTransfers.length
+                ? ` Saved ${deferredTransfers.length} stock ${deferredTransfers.length === 1 ? 'transfer' : 'transfers'} for later. Link ${peerCodes.length ? peerCodes.join(', ') : 'the other outlets'} at the destination, then migrate this outlet again to import the saved history.`
+                : '';
             return res.status(200).json({
                 success: true,
-                message: restoreOffline
-                    ? `Outlet '${outletCode}' was restored to the offline server.`
-                    : `Outlet '${outletCode}' was migrated to the cloud. Activate its online license in the Console.`,
+                message: message + transferMessage,
+                deferred_stock_transfers: deferredTransfers,
                 outlet_code: outletCode,
                 token,
                 user: tokenPayload,

@@ -204,6 +204,7 @@ class CloudMigrationService {
         return {
           'success': true,
           'message': data['message'] ?? 'Migration completed successfully!',
+          'deferred_stock_transfers': data['deferred_stock_transfers'] ?? [],
           'outlet_code': data['outlet_code'],
           'token': data['token'],
           'user': data['user'],
@@ -307,6 +308,7 @@ class CloudMigrationService {
         return {
           'success': true,
           'message': res['message'] ?? 'Online data downloaded and restored offline successfully!',
+          'deferred_stock_transfers': res['deferred_stock_transfers'] ?? [],
           'outlet_code': res['outlet_code'] ?? outletCode,
           'token': res['token'],
           'user': res['user'],

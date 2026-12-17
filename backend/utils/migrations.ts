@@ -6630,6 +6630,23 @@ COMMIT;
           ALTER COLUMN ref_no TYPE VARCHAR(255);
       `);
     }
+  },
+  {
+    version: 175,
+    description: 'Preserve stock transfers with an unresolved destination link during outlet migration',
+    up: async (db: any) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS deferred_migration_stock_transfers (
+          outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          transfer_no VARCHAR(50) NOT NULL,
+          peer_outlet_code VARCHAR(64),
+          header JSONB NOT NULL,
+          items JSONB NOT NULL,
+          captured_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (outlet_id, transfer_no)
+        );
+      `);
+    }
   }
 ];
 

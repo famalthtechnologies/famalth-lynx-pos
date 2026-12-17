@@ -253,10 +253,30 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             assert.deepEqual((await localRows()).map(row => [row.item_code, Number(row.balance)]), [['SOURCE-STOCK', 12]]);
             assert.equal((await upload(cloudOtp)).code, 401);
 
+            await db.query('UPDATE outlets SET parent_outlet_id = NULL WHERE id = $1', { bind: [peer.id] });
+            assert.equal((await requestOtp()).code, 200);
+            const deferred = await upload(cloudOtp);
+            assert.equal(deferred.code, 200, deferred.data.message);
+            assert.deepEqual(deferred.data.deferred_stock_transfers, [{
+                transferNo: 'UPLOAD-TRANSFER', peerOutletCode: 'UPLOAD_PEER',
+            }]);
+            const deferredRows = () => db.query(
+                'SELECT header, items FROM deferred_migration_stock_transfers WHERE outlet_id = $1',
+                { bind: [outlet.id], type: QueryTypes.SELECT }
+            );
+            const [savedTransfer] = await deferredRows();
+            assert.equal(savedTransfer.header.transfer_no, 'UPLOAD-TRANSFER');
+            assert.equal(savedTransfer.items[0].item_code, 'SOURCE-STOCK');
+            const [beforeLink] = await db.query("SELECT id FROM stock_transfer_headers WHERE transfer_no = 'UPLOAD-TRANSFER'");
+            assert.deepEqual(beforeLink, []);
+            await db.query('UPDATE outlets SET parent_outlet_id = $1 WHERE id = $2', { bind: [outlet.id, peer.id] });
+
             // Reserve and retry with a new code, then confirm the destination session.
             assert.equal((await requestOtp()).code, 200);
             const imported = await upload(cloudOtp);
             assert.equal(imported.code, 200, imported.data.message);
+            assert.deepEqual(imported.data.deferred_stock_transfers, []);
+            assert.deepEqual(await deferredRows(), []);
             assert.equal(imported.data.user.id, admins[1].id);
             assert.equal(imported.data.user.outlet_id, outlet.id);
             assert.equal((await localRows())[0].txn_type, 'TRANSFER_DISPATCH_OUT');
