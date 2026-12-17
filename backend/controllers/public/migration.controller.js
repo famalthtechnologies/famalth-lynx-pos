@@ -89,8 +89,8 @@ const childTableRelations = {
     'purchase_order_items': { parentTable: 'purchase_orders', foreignKey: 'po_id' },
     'goods_receipt_items': { parentTable: 'goods_receipts', foreignKey: 'grn_id' },
     'voucher_lines': { parentTable: 'accounting_vouchers', foreignKey: 'voucher_id' },
-    'kot_items': { parentTable: 'kot_headers', foreignKey: 'kot_id' },
-    'kot_revisions': { parentTable: 'kot_headers', foreignKey: 'kot_id' },
+    'kot_items': { parentTable: 'kot_headers', foreignKey: 'kot_header_id' },
+    'kot_revisions': { parentTable: 'kot_headers', foreignKey: 'kot_header_id' },
     'damage_items': { parentTable: 'damage_headers', foreignKey: 'damage_id' },
     'issue_items': { parentTable: 'issue_headers', foreignKey: 'issue_id' },
     'return_items': { parentTable: 'return_headers', foreignKey: 'return_id' },
@@ -115,10 +115,7 @@ const childTableRelations = {
     'expense_deductions': { parentTable: 'expenses', foreignKey: 'expense_id' },
     'expense_taxes': { parentTable: 'expenses', foreignKey: 'expense_id' },
     'attribute_values': { parentTable: 'attributes', foreignKey: 'attribute_id' },
-    'variant_attribute_values': { parentTable: 'item_master', foreignKey: 'item_id' },
-    'customer_item_advances': { parentTable: 'customer_advances', foreignKey: 'advance_id' },
-    'customer_repayments': { parentTable: 'customer_advances', foreignKey: 'advance_id' },
-    'customer_loyalty_ledger': { parentTable: 'customers', foreignKey: 'customer_id' }
+    'variant_attribute_values': { parentTable: 'item_master', foreignKey: 'item_id' }
 };
 const globalMigrationDictionaries = new Set(['payment_methods', 'permissions', 'sale_sources']);
 /**
@@ -800,7 +797,8 @@ const exportBundle = async (req, res) => {
                 const parentIds = parentRows.map((p) => p.id).filter((id) => id !== undefined && id !== null);
                 if (parentIds.length > 0) {
                     try {
-                        const rows = await db.query(`SELECT * FROM "${childTable}" WHERE "${rel.foreignKey}" = ANY($1)`, { bind: [parentIds], type: sequelize_1.QueryTypes.SELECT });
+                        const hasOutletId = tableColsMap.get(childTable)?.has('outlet_id');
+                        const rows = await db.query(`SELECT * FROM "${childTable}" WHERE "${rel.foreignKey}" = ANY($1)${hasOutletId ? ' AND outlet_id = $2' : ''}`, { bind: hasOutletId ? [parentIds, outletId] : [parentIds], type: sequelize_1.QueryTypes.SELECT });
                         tablesData[childTable] = rows;
                     }
                     catch (err) {

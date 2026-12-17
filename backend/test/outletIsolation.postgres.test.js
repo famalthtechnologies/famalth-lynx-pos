@@ -160,6 +160,36 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
             INSERT INTO stock_transfer_items(transfer_id,item_code,transfer_qty)
             VALUES ($1,'SOURCE-STOCK',2)
         `, { bind: [transfer.id] });
+        const [[kot]] = await db.query(`
+            WITH product AS (
+                INSERT INTO item_master(outlet_id, item_code, item_name, item_group, sub_category, unit)
+                VALUES ($1, 'UPLOAD-ITEM', 'Upload item', 'Fixtures', 'Fixtures', 'EA') RETURNING id
+            ), ticket AS (
+                INSERT INTO kot_headers(outlet_id, kot_no) VALUES ($1, 'UPLOAD-KOT') RETURNING id
+            )
+            INSERT INTO kot_items(outlet_id, kot_header_id, item_id, item_name)
+            SELECT $1, ticket.id, product.id, 'Upload item' FROM ticket, product
+            RETURNING kot_header_id, item_id
+        `, { bind: [outlet.id] });
+        await db.query(`
+            INSERT INTO kot_revisions(kot_header_id, revision_no) VALUES ($1, 2)
+        `, { bind: [kot.kot_header_id] });
+        const [[accountSale]] = await db.query(`
+            INSERT INTO sales_headers(outlet_id,sale_no,sale_date,status)
+            VALUES ($1,'UPLOAD-ACCOUNT','2026-12-17','COMPLETED') RETURNING id
+        `, { bind: [outlet.id] });
+        await db.query(`
+            INSERT INTO customer_item_advances(outlet_id,item_id,advance_date,original_qty)
+            VALUES ($1,$2,'2026-12-17',3);
+        `, { bind: [outlet.id, kot.item_id] });
+        await db.query(`
+            INSERT INTO customer_repayments(outlet_id,sale_id,payment_date,amount,payment_mode)
+            VALUES ($1,$2,'2026-12-17',25,'CASH')
+        `, { bind: [outlet.id, accountSale.id] });
+        await db.query(`
+            INSERT INTO customer_loyalty_ledger(outlet_id,customer_key,transaction_type,points_delta)
+            VALUES ($1,'upload-test','EARNED',4), ($2,'other-outlet','EARNED',8)
+        `, { bind: [outlet.id, b.id] });
 
         const exportParams = {
             user: { role: 'ADMIN', outlet_code: 'UPLOAD_FIXTURE' },
@@ -173,6 +203,12 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         assert.equal(exported.code, 200, exported.data.message);
         assert.deepEqual(exported.data.bundle.tables.stock_ledger.map(row => row.item_code), ['SOURCE-STOCK']);
         assert.deepEqual(exported.data.bundle.tables.users.map(row => row.id), [admins[1].id]);
+        const exportedTables = exported.data.bundle.tables;
+        assert.deepEqual(exportedTables.kot_items.map(row => row.kot_header_id), [kot.kot_header_id]);
+        assert.deepEqual(exportedTables.kot_revisions.map(row => row.revision_no), [2]);
+        assert.deepEqual(exportedTables.customer_item_advances.map(row => Number(row.original_qty)), [3]);
+        assert.deepEqual(exportedTables.customer_repayments.map(row => Number(row.amount)), [25]);
+        assert.deepEqual(exportedTables.customer_loyalty_ledger.map(row => row.customer_key), ['upload-test']);
         assert.equal(exported.data.bundle.transfer_outlet_codes[peer.id], 'UPLOAD_PEER');
         await db.query('DELETE FROM stock_transfer_items WHERE transfer_id = $1', { bind: [transfer.id] });
         await db.query('DELETE FROM stock_transfer_headers WHERE id = $1', { bind: [transfer.id] });
@@ -230,6 +266,13 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
                 WHERE grn.outlet_id = $1 AND grn.grn_no = 'UPLOAD-GRN'
             `, { bind: [outlet.id] });
             assert.deepEqual(receiptLines.map(row => Number(row.sale_rate)), [599]);
+            const [restoredKot] = await db.query(`
+                SELECT line.item_name, revision.revision_no FROM kot_headers ticket
+                JOIN kot_items line ON line.kot_header_id = ticket.id AND line.outlet_id = ticket.outlet_id
+                JOIN kot_revisions revision ON revision.kot_header_id = ticket.id
+                WHERE ticket.outlet_id = $1 AND ticket.kot_no = 'UPLOAD-KOT'
+            `, { bind: [outlet.id] });
+            assert.deepEqual(restoredKot, [{ item_name: 'Upload item', revision_no: 2 }]);
             const [transferRows] = await db.query(`
                 SELECT h.source_outlet_id, h.destination_outlet_id, i.item_code
                 FROM stock_transfer_headers h JOIN stock_transfer_items i ON i.transfer_id = h.id
