@@ -6593,6 +6593,18 @@ COMMIT;
         ALTER TABLE payment_methods ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
       `);
         }
+    },
+    {
+        version: 173,
+        description: 'Track the receiving batch selected for a sale line',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sales_items ADD COLUMN IF NOT EXISTS grn_item_id INTEGER
+            REFERENCES goods_receipt_items(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_sales_items_grn_item
+            ON sales_items(grn_item_id) WHERE grn_item_id IS NOT NULL;
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

@@ -2369,7 +2369,7 @@ class _SaleScreenState extends State<SaleScreen> {
   void _syncCartRatesWithLatestCatalog() {
     for (var i = 0; i < _items.length; i++) {
       final line = _items[i];
-      if (line.isAdvanceFree || line.isSchemeFree) continue;
+      if (line.isAdvanceFree || line.isSchemeFree || line.grnItemId != null) continue;
       if ((line.modifierDetails != null && line.modifierDetails!.isNotEmpty) ||
           (line.modifierObjects != null && line.modifierObjects!.isNotEmpty)) {
         continue;
@@ -2390,11 +2390,14 @@ class _SaleScreenState extends State<SaleScreen> {
     required Item item,
     required double qty,
     SaleItem? seed,
+    int? grnItemId,
+    double? batchRate,
   }) {
     double defaultRate =
         item.retailSalePrice > 0 ? item.retailSalePrice : item.rate;
     return SaleItem(
       itemId: item.id,
+      grnItemId: grnItemId ?? seed?.grnItemId,
       itemCode: seed?.itemCode ?? item.itemCode,
       itemName: seed?.itemName ?? item.itemName,
       hsnSacCode: seed?.hsnSacCode ?? item.hsnSacCode,
@@ -2402,7 +2405,7 @@ class _SaleScreenState extends State<SaleScreen> {
       unit: seed?.unit ?? item.unit,
       qty: qty,
       originalQty: qty,
-      rate: seed?.rate ?? defaultRate,
+      rate: batchRate ?? seed?.rate ?? defaultRate,
       taxType: seed?.taxType ?? item.taxType,
       taxPercent: seed?.taxPercent ?? item.taxPercent,
       taxGroupId: seed?.taxGroupId ?? item.taxGroupId,
@@ -2441,6 +2444,7 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<void> _handleQuickEntry() async {
+    if (_isAutoScanProcessing) return;
     if (_skipNextSubmitAfterAutoScan) {
       _skipNextSubmitAfterAutoScan = false;
       return;
@@ -2464,7 +2468,8 @@ class _SaleScreenState extends State<SaleScreen> {
     if (_hasCustomerContext) {
       await _ensureItemAdvanceSummary(item);
     }
-    _addOrUpdateItem(item, qty: _entryQtyValue());
+    await _addOrUpdateItem(item, qty: _entryQtyValue());
+    if (!mounted) return;
     setState(() {
       _barcode.clear();
       _selectedManualItem = null;
@@ -2504,7 +2509,7 @@ class _SaleScreenState extends State<SaleScreen> {
       if (_hasCustomerContext) {
         await _ensureItemAdvanceSummary(item);
       }
-      _addOrUpdateItem(item, qty: 1);
+      await _addOrUpdateItem(item, qty: 1);
       _focusBarcodeField();
       _lastProcessedScanValue = normalized;
       _lastProcessedScanAt = now;
@@ -2629,10 +2634,10 @@ class _SaleScreenState extends State<SaleScreen> {
     return null;
   }
 
-  void _addOrUpdateItem(Item item, {required double qty}) {
+  Future<void> _addOrUpdateItem(Item item, {required double qty}) async {
     final expiry = _getItemExpiryDate(item);
     if (expiry != null && expiry.isBefore(DateTime.now())) {
-      showDialog(
+      await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Row(
@@ -2653,7 +2658,7 @@ class _SaleScreenState extends State<SaleScreen> {
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);
-                _addOrUpdateItemDirect(item, qty: qty);
+                _addWithBatchPrice(item, qty: qty);
               },
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
               child: const Text('PROCEED'),
@@ -2665,7 +2670,7 @@ class _SaleScreenState extends State<SaleScreen> {
     }
 
     if (expiry != null && expiry.isBefore(DateTime.now().add(const Duration(days: 60)))) {
-      showDialog(
+      await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Row(
@@ -2686,7 +2691,7 @@ class _SaleScreenState extends State<SaleScreen> {
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);
-                _addOrUpdateItemDirect(item, qty: qty);
+                _addWithBatchPrice(item, qty: qty);
               },
               child: const Text('PROCEED'),
             ),
@@ -2696,14 +2701,113 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
 
-    _addOrUpdateItemDirect(item, qty: qty);
+    await _addWithBatchPrice(item, qty: qty);
   }
 
   bool get _isKotOrderLocked {
     return _preloadedTableId != null || (_preloadedKotIds != null && _preloadedKotIds!.isNotEmpty);
   }
 
-  void _addOrUpdateItemDirect(Item item, {required double qty}) {
+  bool _matchingCartGroup(SaleItem a, SaleItem b) =>
+      a.itemId == b.itemId && a.grnItemId == b.grnItemId;
+
+  bool _checkingBatchPrice = false;
+
+  Future<void> _addWithBatchPrice(Item item, {required double qty}) async {
+    if (qty <= 0) return;
+    if (_isKotOrderLocked) {
+      _addOrUpdateItemDirect(item, qty: qty);
+      return;
+    }
+
+    if (_checkingBatchPrice) return;
+    _checkingBatchPrice = true;
+    try {
+      Map<String, dynamic> response;
+      try {
+        response = await ApiClient.get('/api/inventory/sale-batches/${item.id}');
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not check batch prices. Try adding the item again.')),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (response['tracked'] != true) {
+        _addOrUpdateItemDirect(item, qty: qty);
+        return;
+      }
+
+      final options = <double, List<({int id, double quantity, String expiry})>>{};
+      for (final row in response['data'] as List? ?? const []) {
+        final id = int.tryParse(row['id'].toString()) ?? 0;
+        final remaining = _num(row['available_qty']) -
+            _items.where((line) => line.itemId == item.id && (line.grnItemId ?? 0) == id)
+                .fold<double>(0, (total, line) => total + line.qty);
+        if (remaining <= 0.000001) continue;
+        final price = _num(row['sale_rate']);
+        options.putIfAbsent(price, () => []).add((
+          id: id,
+          quantity: remaining,
+          expiry: row['expiry_date']?.toString() ?? '',
+        ));
+      }
+
+      double availableAt(double price) =>
+          options[price]!.fold<double>(0, (total, batch) => total + batch.quantity);
+      if (options.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No more batch stock is available for this item.')),
+        );
+        return;
+      }
+
+      final price = options.length == 1
+          ? options.keys.single
+          : await showDialog<double>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: Text('Select price for ${item.itemName}'),
+                children: [
+                  for (final price in options.keys)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, price),
+                      child: ListTile(
+                        title: Text(CurrencyService.format(price)),
+                        subtitle: Text(
+                          '${availableAt(price).toStringAsFixed(2)} available'
+                          '${options[price]!.first.expiry.isEmpty ? '' : ' · Expires ${options[price]!.first.expiry}'}',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+      if (!mounted || price == null) return;
+
+      if (qty > availableAt(price) + 0.000001) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(
+            'Only ${availableAt(price).toStringAsFixed(2)} available at ${CurrencyService.format(price)}. Add each price separately.',
+          )),
+        );
+        return;
+      }
+      var remainingQty = qty;
+      for (final batch in options[price]!) {
+        final take = math.min(remainingQty, batch.quantity);
+        if (take <= 0.000001) break;
+        _addOrUpdateItemDirect(item, qty: take, grnItemId: batch.id, batchRate: price);
+        remainingQty -= take;
+      }
+    } finally {
+      _checkingBatchPrice = false;
+    }
+  }
+
+  void _addOrUpdateItemDirect(Item item, {required double qty, int? grnItemId, double? batchRate}) {
     if (_isKotOrderLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -2715,7 +2819,7 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     if (qty <= 0) return;
     final existingLines =
-        _items.where((line) => line.itemId == item.id).toList();
+        _items.where((line) => line.itemId == item.id && line.grnItemId == grnItemId).toList();
     final existingTotalQty =
         existingLines.fold<double>(0, (sum, line) => sum + line.qty);
     SaleItem? seed;
@@ -2731,10 +2835,10 @@ class _SaleScreenState extends State<SaleScreen> {
       _pendingPreviousAdjustment = 0;
       _pendingAdvanceApplied = 0;
       _pendingAdvanceCreated = 0;
-      _items.removeWhere((line) => line.itemId == item.id);
+      _items.removeWhere((line) => line.itemId == item.id && line.grnItemId == grnItemId);
       if (nextQty > 0) {
         _items.insert(
-            0, _buildBaseSaleItem(item: item, qty: nextQty, seed: seed));
+            0, _buildBaseSaleItem(item: item, qty: nextQty, seed: seed, grnItemId: grnItemId, batchRate: batchRate));
       }
       _syncSelectedSchemePointers();
       _rebuildItemAdvanceFreeLines();
@@ -3358,7 +3462,7 @@ class _SaleScreenState extends State<SaleScreen> {
       final currentTotalQty = _items
           .where(
             (row) =>
-                row.itemId == line.itemId && !row.isAdvanceFree,
+                _matchingCartGroup(row, line) && !row.isAdvanceFree,
           )
           .fold<double>(0, (sum, row) => sum + row.qty);
 
@@ -3372,13 +3476,13 @@ class _SaleScreenState extends State<SaleScreen> {
       }
 
       if (totalQty <= 0) {
-        _removeCartItemGroupById(line.itemId);
+        _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
         return;
       }
 
       final originalIndex = _items.indexWhere(
         (row) =>
-            row.itemId == line.itemId &&
+            _matchingCartGroup(row, line) &&
             !row.isAdvanceFree &&
             !row.isSchemeFree,
       );
@@ -3390,7 +3494,7 @@ class _SaleScreenState extends State<SaleScreen> {
         _pendingAdvanceApplied = 0;
         _pendingAdvanceCreated = 0;
         _items.removeWhere(
-          (row) => row.itemId == line.itemId && !row.isAdvanceFree,
+          (row) => _matchingCartGroup(row, line) && !row.isAdvanceFree,
         );
         _items.insert(
           insertAt,
@@ -3438,7 +3542,7 @@ class _SaleScreenState extends State<SaleScreen> {
     });
   }
 
-  void _removeCartItemGroupById(int itemId) {
+  void _removeCartItemGroupById(int itemId, {int? batchId, bool singleBatch = false}) {
     if (_isKotOrderLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -3453,7 +3557,7 @@ class _SaleScreenState extends State<SaleScreen> {
       _pendingPreviousAdjustment = 0;
       _pendingAdvanceApplied = 0;
       _pendingAdvanceCreated = 0;
-      _items.removeWhere((line) => line.itemId == itemId);
+      _items.removeWhere((line) => line.itemId == itemId && (!singleBatch || line.grnItemId == batchId));
       _syncSelectedSchemePointers();
       _rebuildItemAdvanceFreeLines();
       _rebuildItemSchemeFreeLines();
@@ -3491,7 +3595,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
   Future<void> _editQtyDialog(int index) async {
     final totalQtyForItem = _items
-        .where((row) => row.itemId == _items[index].itemId)
+        .where((row) => _matchingCartGroup(row, _items[index]))
         .fold<double>(0, (sum, row) => sum + row.qty);
     final controller = TextEditingController(
       text:
@@ -3858,10 +3962,10 @@ class _SaleScreenState extends State<SaleScreen> {
 
     final sourceItems =
         List<SaleItem>.from(_items.where((line) => !line.isAdvanceFree));
-    final sourceItemIds = sourceItems.map((line) => line.itemId).toSet();
+    final sourceGroups = sourceItems.map((line) => (line.itemId, line.grnItemId)).toSet();
     final existingAdvanceFreeOnly = _items
         .where((line) =>
-            line.isAdvanceFree && !sourceItemIds.contains(line.itemId))
+            line.isAdvanceFree && !sourceGroups.contains((line.itemId, line.grnItemId)))
         .toList(growable: false);
     if (sourceItems.isEmpty) {
       final hasAnyAdvanceCoverage = _customerSubscriptions.isNotEmpty ||
@@ -3933,6 +4037,7 @@ class _SaleScreenState extends State<SaleScreen> {
         rebuiltItems.add(
           SaleItem(
             itemId: source.itemId,
+            grnItemId: source.grnItemId,
             itemCode: source.itemCode,
             itemName: source.itemName,
             hsnSacCode: source.hsnSacCode,
@@ -4006,9 +4111,9 @@ class _SaleScreenState extends State<SaleScreen> {
     // 1. Gather all free lines (both scheme free and happy hour free) and normalize
     final freeLines = _items.where((it) => it.isSchemeFree || it.appliedSchemeId != null || (it.notes != null && it.notes!.startsWith('PROMO_'))).toList();
     if (freeLines.isNotEmpty) {
-      final itemIdsToRestore = freeLines.map((it) => it.itemId).toSet();
-      for (final itemId in itemIdsToRestore) {
-        final lines = _items.where((it) => it.itemId == itemId && !it.isAdvanceFree).toList();
+      final groupsToRestore = freeLines.map((it) => (it.itemId, it.grnItemId)).toSet();
+      for (final (itemId, batchId) in groupsToRestore) {
+        final lines = _items.where((it) => it.itemId == itemId && it.grnItemId == batchId && !it.isAdvanceFree).toList();
         if (lines.isEmpty) continue;
         
         final totalQty = lines.fold<double>(0.0, (sum, it) => sum + it.qty);
@@ -4018,7 +4123,7 @@ class _SaleScreenState extends State<SaleScreen> {
         final seed = paidLine ?? lines.first;
         final resolvedRate = seed.rate > 0 ? seed.rate : _defaultRateForItemId(itemId);
         
-        _items.removeWhere((it) => it.itemId == itemId && !it.isAdvanceFree);
+        _items.removeWhere((it) => it.itemId == itemId && it.grnItemId == batchId && !it.isAdvanceFree);
         _items.insert(0, seed.copyWith(
           qty: totalQty,
           originalQty: totalQty,
@@ -4153,6 +4258,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
               final freeLine = SaleItem(
                 itemId: it.itemId,
+                grnItemId: it.grnItemId,
                 itemCode: it.itemCode,
                 itemName: it.itemName,
                 hsnSacCode: it.hsnSacCode,
@@ -4300,6 +4406,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
           final freeLine = SaleItem(
             itemId: it.itemId,
+            grnItemId: it.grnItemId,
             itemCode: it.itemCode,
             itemName: it.itemName,
             hsnSacCode: it.hsnSacCode,
@@ -4376,6 +4483,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
           final freeLine = SaleItem(
             itemId: it.itemId,
+            grnItemId: it.grnItemId,
             itemCode: it.itemCode,
             itemName: it.itemName,
             barcode: it.barcode,
@@ -11800,6 +11908,12 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
 
+    final batchIndex = _items.indexWhere((line) => line.itemId == item.id && line.grnItemId != null && !line.isAdvanceFree);
+    if (batchIndex >= 0) {
+      _updateLineQty(batchIndex, _items[batchIndex].qty + delta);
+      return;
+    }
+
     final existingLines =
         _items.where((line) => line.itemId == item.id).toList();
     SaleItem? seed;
@@ -12751,7 +12865,7 @@ class _SaleScreenState extends State<SaleScreen> {
                           ),
                         ),
                         onDismissed: (_) {
-                          _removeCartItemGroupById(line.itemId);
+                          _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                         },
                         child: _buildCartLineTile(line, index),
                       );
@@ -13801,7 +13915,7 @@ class _SaleScreenState extends State<SaleScreen> {
                                     color: Colors.white),
                               ),
                               onDismissed: (_) {
-                                _removeCartItemGroupById(line.itemId);
+                                _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                               },
                               child: _buildCartLineTile(line, index),
                             );
@@ -17209,7 +17323,7 @@ class _SaleScreenState extends State<SaleScreen> {
                 IconButton(
                   tooltip: 'Remove item',
                   onPressed: () {
-                    _removeCartItemGroupById(line.itemId);
+                    _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                   },
                   icon: const Icon(Icons.delete_outline, color: Colors.red),
                 ),

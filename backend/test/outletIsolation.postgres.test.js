@@ -381,6 +381,58 @@ test('outlet isolation with synthetic records on the full migrated PostgreSQL sc
         assert.equal(await createDraftForSubscription(draftDb, setup, a.id, today), undefined);
     });
 
+    await t.test('shared-barcode batch prices follow the selected receiving line and hide depleted batches', async () => {
+        const { getSaleBatches } = require('../controllers/inventory/expiry.controller');
+        const { validateSaleBatchStock } = require('../services/saleBatchStock.service');
+        const [[item]] = await db.query(`
+            INSERT INTO item_master(outlet_id, item_code, item_name, item_group, sub_category, unit, retail_sale_price)
+            VALUES ($1, 'BISCUIT-BATCH', 'Biscuit', 'Fixtures', 'Fixtures', 'EA', 18)
+            RETURNING id, item_code, opening_balance, retail_sale_price, rate
+        `, { bind: [a.id] });
+        const [receipts] = await db.query(`
+            INSERT INTO goods_receipts(outlet_id, grn_no, receipt_date, status)
+            VALUES ($1, 'BATCH-OLD', '2026-01-01', 'CLOSED'), ($1, 'BATCH-NEW', '2026-01-02', 'CLOSED')
+            RETURNING id
+        `, { bind: [a.id] });
+        const [batches] = await db.query(`
+            INSERT INTO goods_receipt_items(grn_id, item_id, item_code, qty, rate, tax, amount, gst_amount, expiry_date, sale_rate)
+            VALUES ($1, $3, $4, 2, 18, 0, 36, 0, '2027-01-01', 20),
+                   ($2, $3, $4, 3, 15, 0, 45, 0, '2027-02-01', 18)
+            RETURNING id
+        `, { bind: [receipts[0].id, receipts[1].id, item.id, item.item_code] });
+        let balance = 5;
+        const batchDb = { ...db, models: {
+            item_master: { findOne: async ({ where }) => where.outlet_id === a.id ? item : null },
+            stock_ledger: { findOne: async () => ({ balance }) },
+        } };
+        const params = { params: { itemId: item.id } };
+        const options = async (outlet = a.id) => {
+            const res = await invoke(getSaleBatches, batchDb, outlet, params);
+            assert.equal(res.code, 200);
+            return res.data.data.map(row => [row.sale_rate, row.available_qty]);
+        };
+        assert.deepEqual(await options(), [[20, 2], [18, 3]]);
+        assert.deepEqual(await options(b.id), []);
+        const [[sale]] = await db.query(`
+            INSERT INTO sales_headers(outlet_id, sale_no, sale_date, status, is_latest, is_deleted)
+            VALUES ($1, 'BATCH-BILL', '2026-01-03', 'COMPLETED', TRUE, FALSE) RETURNING id
+        `, { bind: [a.id] });
+        await db.query(`
+            INSERT INTO sales_items(sale_id, item_id, item_code, item_name, grn_item_id, qty, rate, amount, net_amount)
+            VALUES ($1, $2, $3, 'Biscuit', $4, 3, 18, 54, 54)
+        `, { bind: [sale.id, item.id, item.item_code, batches[1].id] });
+        balance = 2;
+        assert.deepEqual(await options(), [[20, 2]]);
+        const attempted = [{ item_id: item.id, grn_item_id: batches[1].id, qty: 1, item_name: 'Biscuit' }];
+        await assert.rejects(validateSaleBatchStock(batchDb, a.id, attempted, undefined), /Batch stock changed/);
+        await db.query(`
+            INSERT INTO sales_credit_notes(outlet_id, sale_id, credit_note_no, credit_note_date, items)
+            VALUES ($1, $2, 'BATCH-CN', '2026-01-04', $3)
+        `, { bind: [a.id, sale.id, JSON.stringify([{ item_id: item.id, grn_item_id: batches[1].id, qty: 1 }])] });
+        balance = 3;
+        assert.deepEqual(await options(), [[20, 2], [18, 1]]);
+    });
+
     await t.test('dated accounting reports include current and legacy expenses for the signed-in outlet', async () => {
         const { getProfitAndLoss, getTrialBalance } = require('../controllers/finance/financialReports.controller');
         await db.query(`

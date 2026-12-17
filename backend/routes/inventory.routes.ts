@@ -41,6 +41,7 @@ router.use(auth, license('INVENTORY'));
 // Expiry Tracker & Batch Ledger
 router.get('/expiry-tracker', expiryCtrl.getExpiryTracker);
 router.get('/expiry-ledger/:itemId', expiryCtrl.getExpiryLedgerByItem);
+router.get('/sale-batches/:itemId', expiryCtrl.getSaleBatches);
 router.post('/expiry-alerts/trigger', expiryCtrl.triggerExpiryNotifications);
 
 router.get('/property-info', ctrlprop.getPropertyInfo);

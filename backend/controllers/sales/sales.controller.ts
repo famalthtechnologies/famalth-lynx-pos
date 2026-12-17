@@ -1,4 +1,5 @@
 import { findSubscriptionQuantityAdvance, subscriptionConsumedQtyForDay } from '../../services/subscriptionUsage.service';
+import { validateSaleBatchStock } from '../../services/saleBatchStock.service';
 import { outletCountryProfile, localizeSaleTax, registeredOutletProfile } from '../../utils/outletCountry';
 import { deliveryTaxRegion, loadLocalTaxSettings, localChargeLines, localTaxSnapshot, prorateRecordedMoney } from '../../services/localTax.service';
 import { loadCurrency } from '../../utils/currency';
@@ -2672,7 +2673,7 @@ async function createSaleVersion({
     transaction,
     header,
     items,
-    overrides = {},
+    overrides = {} as Record<string, any>,
     createPayment = true,
     stockTxnType = 'SALE',
     affectStock = true,
@@ -2717,6 +2718,9 @@ async function createSaleVersion({
             transaction
         }) : [];
         itemMasterMap = new Map(itemMasters.map(item => [item.id, item]));
+    }
+    if (status === 'COMPLETED') {
+        await validateSaleBatchStock(req.propertyDb, outlet_id, saleItems, transaction, overrides.previous_sale_id);
     }
 
     let totalQty = 0;
@@ -3009,6 +3013,7 @@ async function createSaleVersion({
 
         salesItemRows.push({
             sale_id: null,
+            grn_item_id: Number(row.grn_item_id) || null,
             item_id: row.item_id,
             item_code: row.item_code,
             item_name: row.item_name,
@@ -5929,7 +5934,8 @@ exports.getSaleDetails = async (req, res) => {
         creditNotes.forEach(cn => {
             if (Array.isArray(cn.items)) {
                 cn.items.forEach(it => {
-                    alreadyReturned[it.item_id] = (alreadyReturned[it.item_id] || 0) + Number(it.qty);
+                    const key = it.sale_item_id ? `line:${it.sale_item_id}` : it.item_id;
+                    alreadyReturned[key] = (alreadyReturned[key] || 0) + Number(it.qty);
                 });
             }
         });
@@ -5972,7 +5978,7 @@ exports.getSaleDetails = async (req, res) => {
                 brand: item.brand || (item.item ? item.item.brand : null),
                 modifier_details: Array.isArray(modDetails) ? modDetails : (item.modifier_details || []),
                 modifier_objects: Array.isArray(modObjs) ? modObjs : (item.modifier_objects || []),
-                returned_qty: alreadyReturned[item.item_id] || 0
+                returned_qty: alreadyReturned[item.grn_item_id ? `line:${item.id}` : item.item_id] || 0
             };
         });
 
@@ -8182,7 +8188,8 @@ exports.returnSale = async (req, res) => {
         for (const cn of existingCNs) {
             if (Array.isArray(cn.items)) {
                 for (const it of cn.items) {
-                    alreadyReturned[it.item_id] = (alreadyReturned[it.item_id] || 0) + Number(it.qty);
+                    const key = it.sale_item_id ? `line:${it.sale_item_id}` : it.item_id;
+                    alreadyReturned[key] = (alreadyReturned[key] || 0) + Number(it.qty);
                 }
             }
         }
@@ -8199,14 +8206,18 @@ exports.returnSale = async (req, res) => {
 
         // Revert stock for selected return items and build credit note items
         for (const returnItem of items) {
-            const saleItem = sale.items.find(it => it.item_id === returnItem.item_id);
+            const saleItem = returnItem.sale_item_id
+                ? sale.items.find(it => Number(it.id) === Number(returnItem.sale_item_id))
+                : sale.items.find(it => it.item_id === returnItem.item_id);
             if (!saleItem) continue;
 
             const qtyToReturn = Number(returnItem.qty_to_return || 0);
             if (!Number.isFinite(qtyToReturn) || qtyToReturn <= 0) continue;
 
-            const prevReturned = alreadyReturned[saleItem.item_id] || 0;
-            const acceptedInRequest = cnItems.filter(item => item.item_id === saleItem.item_id)
+            const returnKey = saleItem.grn_item_id ? `line:${saleItem.id}` : saleItem.item_id;
+            const prevReturned = alreadyReturned[returnKey] || 0;
+            const acceptedInRequest = cnItems.filter(item =>
+                (item.sale_item_id ? `line:${item.sale_item_id}` : item.item_id) === returnKey)
                 .reduce((total, item) => total + item.qty, 0);
             const previousQuantity = prevReturned + acceptedInRequest;
             const originalQuantity = Number(saleItem.qty);
@@ -8319,6 +8330,7 @@ exports.returnSale = async (req, res) => {
             }
 
             cnItems.push({
+                ...(saleItem.grn_item_id && { sale_item_id: saleItem.id, grn_item_id: saleItem.grn_item_id }),
                 item_id: saleItem.item_id,
                 item_code: saleItem.item_code,
                 item_name: saleItem.item_name,
@@ -8432,8 +8444,11 @@ exports.returnSale = async (req, res) => {
         // Update sale status to RETURNED only if all items are fully returned
         let allFullyReturned = true;
         for (const saleItem of sale.items) {
-            const prevRet = alreadyReturned[saleItem.item_id] || 0;
-            const returnedThisTime = cnItems.find(it => it.item_id === saleItem.item_id)?.qty || 0;
+            const returnKey = saleItem.grn_item_id ? `line:${saleItem.id}` : saleItem.item_id;
+            const prevRet = alreadyReturned[returnKey] || 0;
+            const returnedThisTime = cnItems
+                .filter(item => (item.sale_item_id ? `line:${item.sale_item_id}` : item.item_id) === returnKey)
+                .reduce((total, item) => total + item.qty, 0);
             if (prevRet + returnedThisTime < Number(saleItem.qty) - 0.009) {
                 allFullyReturned = false;
                 break;
