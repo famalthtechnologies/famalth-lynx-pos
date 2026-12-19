@@ -43,7 +43,7 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
             if (AppConfig.isLocalServer) ...[
               const SizedBox(height: 12),
               const Text(
-                'Retry checks the installed Local Server and its configured port.',
+                'Retry checks the address configured for this workstation.',
                 textAlign: TextAlign.center,
               ),
             ],

@@ -211,9 +211,14 @@ internal sealed class LocalServerLauncher : Form
         {
             var selectedPort = (int)port.Value;
             var allowLan = lan.Checked;
-            if (automatic && !File.Exists(Path.Combine(dataFolder, "server_port.txt")))
+            if (automatic && File.Exists(Path.Combine(dataFolder, "server_port.txt")))
+            {
+                if (!int.TryParse(ReadSetting("server_port.txt"), out selectedPort) || selectedPort < 1 || selectedPort > 65535)
+                    throw new InvalidOperationException("The saved API port in server_port.txt is invalid.");
+            }
+            else if (automatic)
                 selectedPort = SelectPort(selectedPort);
-            server = await Task.Run(() => LaunchServer(selectedPort, allowLan));
+            server = await Task.Run(() => LaunchServer(selectedPort, allowLan, !automatic));
             activePort = selectedPort;
             port.Value = activePort;
             monitor.Start();
@@ -299,7 +304,7 @@ internal sealed class LocalServerLauncher : Form
         catch (InvalidOperationException) { return null; }
     }
 
-    private Process LaunchServer(int selectedPort, bool allowLan)
+    private Process LaunchServer(int selectedPort, bool allowLan, bool savePortSelection)
     {
         foreach (var name in RequiredFiles)
             if (!File.Exists(Path.Combine(dataFolder, name)))
@@ -308,8 +313,10 @@ internal sealed class LocalServerLauncher : Form
         var portNumber = selectedPort.ToString(CultureInfo.InvariantCulture);
         if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(endpoint => endpoint.Port == selectedPort))
             throw new InvalidOperationException("API port " + portNumber +
-                " is already in use. Connect to the existing server or choose a different port.");
-        File.WriteAllText(Path.Combine(dataFolder, "server_port.txt"), portNumber);
+                " is already in use. Free that port or choose another port in Local Server setup.");
+        var portFile = Path.Combine(dataFolder, "server_port.txt");
+        if (!File.Exists(portFile) || (savePortSelection && ReadSetting("server_port.txt") != portNumber))
+            File.WriteAllText(portFile, portNumber);
         File.WriteAllText(Path.Combine(dataFolder, "lan_enabled.txt"), allowLan ? "true" : "false");
         var info = new ProcessStartInfo {
             FileName = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "server.exe"),

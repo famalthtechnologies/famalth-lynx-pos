@@ -21,6 +21,27 @@ class ServerBootstrapper {
     return null;
   }
 
+  @visibleForTesting
+  static Future<String?> findBackendForPort(
+    Iterable<String> directories,
+    int requestedPort,
+  ) async {
+    for (final directory in directories) {
+      final exe = File(path.join(directory, 'server.exe'));
+      final portFile = File(path.join(directory, 'server_port.txt'));
+      try {
+        if (!await exe.exists() || !await portFile.exists()) continue;
+        if (int.tryParse((await portFile.readAsString()).trim()) ==
+            requestedPort) {
+          return directory;
+        }
+      } on FileSystemException {
+        continue;
+      }
+    }
+    return null;
+  }
+
   static Future<bool> ensureServerIsRunning() async {
     if (kIsWeb) return _pingServer(AppConfig.baseUrl);
 
@@ -32,7 +53,7 @@ class ServerBootstrapper {
     }
 
     // 2. NETWORK CHECK: Are we the Host or a Client / Cloud connection?
-    if (!AppConfig.isLocalServer) {
+    if (!AppConfig.isLocalServer || AppConfig.isStorePackage) {
       debugPrint("Client/Cloud Mode: Cannot reach server at $serverUrl. Local wake up skipped.");
       return false;
     }
@@ -46,31 +67,11 @@ class ServerBootstrapper {
           '${Platform.environment['SystemDrive'] ?? 'C:'}\\FamalthLynxLocalServer',
           File(Platform.resolvedExecutable).parent.path,
         ];
-        final appDir = directories.cast<String?>().firstWhere(
-          (directory) => directory != null &&
-              File(path.join(directory, 'server.exe')).existsSync(),
-          orElse: () => null,
-        );
+        final port = Uri.parse(serverUrl).port;
+        final appDir = await findBackendForPort(directories, port);
         if (appDir == null) return false;
 
-        final portFile = File(path.join(appDir, 'server_port.txt'));
-        final port = await portFile.exists()
-            ? int.tryParse((await portFile.readAsString()).trim())
-            : null;
-        final installedUrl = port != null && port > 0 && port <= 65535
-            ? 'http://127.0.0.1:$port'
-            : serverUrl;
-
-        Future<bool> connect() async {
-          if (!await _pingServer(installedUrl)) return false;
-          if (installedUrl != serverUrl) {
-            await AppConfig.saveConfig(installedUrl, AppConfig.outlets);
-          }
-          return true;
-        }
-
-        if (installedUrl != serverUrl && await connect()) return true;
-        if (AppConfig.isStorePackage) return false;
+        if (await _pingServer(serverUrl)) return true;
 
         final vbsPath = path.join(appDir, 'run_hidden.vbs');
         final exePath = path.join(appDir, 'server.exe');
@@ -86,6 +87,7 @@ class ServerBootstrapper {
             exePath,
             [],
             workingDirectory: appDir,
+            environment: {'PORT': port.toString()},
             mode: ProcessStartMode.detached,
           );
         } else {
@@ -96,7 +98,7 @@ class ServerBootstrapper {
         final wait = Stopwatch()..start();
         while (wait.elapsed < const Duration(seconds: 45)) {
           await Future.delayed(const Duration(seconds: 1));
-          if (await connect()) return true;
+          if (await _pingServer(serverUrl)) return true;
         }
       } catch (e) {
         debugPrint("Failed to start local server: $e");

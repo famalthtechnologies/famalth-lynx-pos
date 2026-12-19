@@ -1,0 +1,32 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+function validPort(value: unknown): number | undefined {
+    if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return undefined;
+    const port = Number(value);
+    return port > 0 && port <= 65535 ? port : undefined;
+}
+
+export function resolveServerPort(dataDirectory: string, env = process.env): number {
+    const envPort = validPort(env.PORT);
+    if (envPort && (env.RENDER || env.IS_CLOUD === 'true' || env.CLOUD_MODE === 'true')) {
+        return envPort;
+    }
+
+    const portFile = path.join(dataDirectory, 'server_port.txt');
+    if (fs.existsSync(portFile)) {
+        const installedPort = validPort(fs.readFileSync(portFile, 'utf8'));
+        if (installedPort === undefined) throw new Error('Invalid API port in server_port.txt.');
+        return installedPort;
+    }
+    if (envPort !== undefined) return envPort;
+
+    try {
+        const { baseUrl } = JSON.parse(fs.readFileSync(path.join(dataDirectory, 'server_config.json'), 'utf8'));
+        const { hostname, port } = new URL(baseUrl);
+        if (['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(hostname)) {
+            return validPort(port) ?? 3000;
+        }
+    } catch (_) {}
+    return 3000;
+}

@@ -51,6 +51,7 @@ const fs_1 = __importDefault(require("fs"));
 const dotenv_1 = __importDefault(require("dotenv"));
 const rateLimit_middleware_1 = require("./middlewares/rateLimit.middleware");
 const context_middleware_1 = require("./middlewares/context.middleware");
+const serverPort_1 = require("./utils/serverPort");
 const rootDir = require('./utils/runtimeDataRoot')();
 dotenv_1.default.config({
     path: path_1.default.join(rootDir, '.env')
@@ -856,57 +857,8 @@ app.use((err, req, res, next) => {
     console.error(err);
     res.status(500).json({ success: false, message: err.message || 'Server error' });
 });
-// Dynamic server port resolution supporting Cloud environments, multi-instance setups, and custom local ports
-function resolveServerPort() {
-    // 1. Cloud environment or explicit process.env.PORT always takes top priority
-    if (process.env.PORT && !isNaN(Number(process.env.PORT))) {
-        const envPort = Number(process.env.PORT);
-        if (envPort > 0 && envPort < 65536) {
-            console.log(`🌐 [PORT_RESOLVER] Using environment/cloud PORT: ${envPort}`);
-            return envPort;
-        }
-    }
-    const appDir = process.cwd();
-    // 2. Check local server_port.txt in the application directory
-    const portFilePath = path_1.default.join(appDir, 'server_port.txt');
-    if (fs_1.default.existsSync(portFilePath)) {
-        try {
-            const raw = fs_1.default.readFileSync(portFilePath, 'utf8').trim();
-            const parsed = parseInt(raw, 10);
-            if (Number.isFinite(parsed) && parsed > 0 && parsed < 65536) {
-                console.log(`📄 [PORT_RESOLVER] Using port from server_port.txt: ${parsed}`);
-                return parsed;
-            }
-        }
-        catch (_) { }
-    }
-    // 3. Check local server_config.json in the application directory
-    const configFilePath = path_1.default.join(appDir, 'server_config.json');
-    if (fs_1.default.existsSync(configFilePath)) {
-        try {
-            const raw = fs_1.default.readFileSync(configFilePath, 'utf8').trim();
-            const json = JSON.parse(raw);
-            if (json && json.baseUrl) {
-                const parsedUrl = new URL(json.baseUrl);
-                const host = parsedUrl.hostname.toLowerCase();
-                const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0';
-                // Only infer local server port from baseUrl if it points to a local address with an explicit port
-                if (isLocalHost && parsedUrl.port) {
-                    const parsed = parseInt(parsedUrl.port, 10);
-                    if (Number.isFinite(parsed) && parsed > 0 && parsed < 65536) {
-                        console.log(`⚙️ [PORT_RESOLVER] Using port from server_config.json: ${parsed}`);
-                        return parsed;
-                    }
-                }
-            }
-        }
-        catch (_) { }
-    }
-    // 4. Default fallback port for local workstations
-    return 3000;
-}
 // server
-const PORT = resolveServerPort();
+const PORT = (0, serverPort_1.resolveServerPort)(rootDir);
 const HOST = process.env.HOST || (license.allowed_mode === 'ONLINE' ? '0.0.0.0' : '0.0.0.0');
 const server = app.listen(PORT, HOST, () => {
     console.log(`INV API running on http://${HOST}:${PORT}`);
