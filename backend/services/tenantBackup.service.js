@@ -19,6 +19,81 @@ const completeOutletBackup_service_1 = require("./completeOutletBackup.service")
 const rootDir = require('../utils/runtimeDataRoot')();
 const canonicalRootDir = path_1.default.basename(rootDir) === 'backend' ? path_1.default.dirname(rootDir) : rootDir;
 const BACKUP_BASE_DIR = path_1.default.join(canonicalRootDir, 'backups');
+async function readRestoreColumns(db) {
+    const columnTypes = new Map();
+    const requiredDefaults = new Map();
+    const columns = await db.query(`
+    SELECT table_name, column_name, data_type, is_nullable, column_default
+    FROM information_schema.columns WHERE table_schema = 'public'
+  `, { type: sequelize_1.QueryTypes.SELECT });
+    for (const column of columns) {
+        const { table_name: table, column_name: name, data_type: type } = column;
+        if (!columnTypes.has(table))
+            columnTypes.set(table, new Map());
+        columnTypes.get(table).set(name, type);
+        if (column.is_nullable === 'NO' && column.column_default != null) {
+            if (!requiredDefaults.has(table))
+                requiredDefaults.set(table, new Set());
+            requiredDefaults.get(table).add(name);
+        }
+    }
+    return { columnTypes, requiredDefaults };
+}
+function restoreRowValues(row, columns, columnTypes, requiredDefaults) {
+    const values = [];
+    const placeholders = columns.map(column => {
+        const value = row[column];
+        if (value == null && requiredDefaults?.has(column))
+            return 'DEFAULT';
+        const type = columnTypes?.get(column);
+        const json = type === 'json' || type === 'jsonb';
+        const jsonObject = value !== null && typeof value === 'object' &&
+            !(value instanceof Date) && !Buffer.isBuffer(value);
+        values.push(jsonObject || (json && value != null && typeof value !== 'string') ? JSON.stringify(value) : value);
+        return `$${values.length}`;
+    });
+    return { valPlaceholders: placeholders.join(', '), values };
+}
+const saleRevisionColumns = ['original_sale_id', 'previous_sale_id', 'replaced_by_sale_id'];
+function deferSaleRevisionLinks(row, columns) {
+    const links = {};
+    for (const column of saleRevisionColumns) {
+        if (row[column] == null || (columns && !columns.has(column)))
+            continue;
+        links[column] = Number(row[column]);
+        row[column] = null;
+    }
+    return links;
+}
+async function restoreSaleRevisionLinks(db, transaction, rows, saleIds, pending) {
+    if (!pending.length)
+        return;
+    const archivedSales = new Map(rows.map(row => [Number(row.id), row.sale_no]));
+    for (const { id, outletId, links } of pending) {
+        const bind = [id, outletId];
+        const assignments = [];
+        const guards = [];
+        for (const column of saleRevisionColumns) {
+            const sourceId = links[column];
+            if (sourceId == null)
+                continue;
+            const saleNo = archivedSales.get(sourceId);
+            if (saleNo == null)
+                throw new Error(`Cannot restore ${column}: the referenced sale is missing from the backup for this outlet.`);
+            bind.push(saleIds.get(sourceId) ?? sourceId, saleNo);
+            assignments.push(`"${column}" = $${bind.length - 1}`);
+            guards.push(`EXISTS (SELECT 1 FROM sales_headers ref
+        WHERE ref.id = $${bind.length - 1} AND ref.outlet_id = $2 AND ref.sale_no = $${bind.length})`);
+        }
+        const [updated] = await db.query(`
+      UPDATE sales_headers SET ${assignments.join(', ')}
+      WHERE id = $1 AND outlet_id = $2 AND ${guards.join(' AND ')}
+      RETURNING id
+    `, { bind, type: sequelize_1.QueryTypes.SELECT, transaction });
+        if (!updated)
+            throw new Error('Could not match a sale revision to its original sale in the destination outlet.');
+    }
+}
 const FAMBAK_MAGIC = Buffer.from('FAMBAK_SECURED_V3\n', 'utf8');
 function getFambakKey(secret = process.env.BACKUP_SECRET || 'my_super_secret_key') {
     return crypto_1.default.createHash('sha256').update(secret).digest();
@@ -530,23 +605,7 @@ class TenantBackupService {
         const tableKeys = Object.keys(tables);
         let totalRecordsRestored = 0;
         const tablesRestored = [];
-        // Cache valid table columns and types from information_schema
-        const colMap = new Map();
-        try {
-            const [tableCols] = await activeDb.query(`
-        SELECT table_name, column_name, data_type 
-        FROM information_schema.columns 
-        WHERE table_schema = 'public'
-      `);
-            for (const c of tableCols) {
-                if (!colMap.has(c.table_name))
-                    colMap.set(c.table_name, new Map());
-                colMap.get(c.table_name).set(c.column_name, c.data_type);
-            }
-        }
-        catch (schemaErr) {
-            console.warn('⚠️ Could not query information_schema for backup restore validation:', schemaErr.message);
-        }
+        const { columnTypes: colMap, requiredDefaults } = await readRestoreColumns(activeDb);
         // Execute restore inside transaction to ensure atomicity
         await activeDb.transaction(async (t) => {
             // If overwrite requested, clean target outlet data first
@@ -621,20 +680,7 @@ class TenantBackupService {
                     if (cols.length === 0)
                         continue;
                     const colList = cols.map((c) => `"${c}"`).join(', ');
-                    const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-                    const values = cols.map((c) => {
-                        const val = rowCopy[c];
-                        const dtype = validColMap ? validColMap.get(c) : null;
-                        if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-                            return JSON.stringify(val);
-                        }
-                        if (dtype === 'json' || dtype === 'jsonb') {
-                            if (typeof val === 'string')
-                                return val;
-                            return JSON.stringify(val);
-                        }
-                        return val;
-                    });
+                    const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
                     try {
                         await activeDb.query(`INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders}) ON CONFLICT DO NOTHING;`, { bind: values, transaction: t });
                         totalRecordsRestored++;
@@ -697,10 +743,8 @@ class TenantBackupService {
         }
         // 2. Direct Outlet Isolated Storage Check (storage/outlets/<outletCode>/backups)
         // Enterprise console downloads may have no outlet in the session.
-        const exportOutletCode = isSuperAdmin
-            ? /^(?:tenant_backup|outlet_backup)_([a-z0-9_-]+)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-complete-[0-9a-f]{8})?\.(?:posbak|fambak)$/i.exec(sanitized)?.[1]
-            : undefined;
-        for (const code of new Set([outletCode, exportOutletCode])) {
+        const exportOutletCode = /^(?:tenant_backup|outlet_backup)_([a-z0-9_-]+)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-(?:complete-)?[0-9a-f]{8})?\.(?:posbak|fambak)$/i.exec(sanitized)?.[1];
+        for (const code of new Set([outletCode, isSuperAdmin ? exportOutletCode : undefined])) {
             if (!code || code === 'ALL')
                 continue;
             try {
@@ -715,11 +759,8 @@ class TenantBackupService {
         const searchRoots = getBackupSearchRoots();
         for (const root of searchRoots) {
             const entCandidate = path_1.default.join(root, 'enterprise', sanitized);
-            if (fs_1.default.existsSync(entCandidate)) {
-                if (!isSuperAdmin && isEnterpriseFile)
-                    continue;
+            if (isSuperAdmin && fs_1.default.existsSync(entCandidate))
                 return entCandidate;
-            }
             if (outletCode && outletCode !== 'ALL') {
                 const outletBackupPath = path_1.default.join(root, 'outlets', outletCode, 'backups', sanitized);
                 if (fs_1.default.existsSync(outletBackupPath))
@@ -731,7 +772,7 @@ class TenantBackupService {
             const rootCandidate = path_1.default.join(root, sanitized);
             if (fs_1.default.existsSync(rootCandidate)) {
                 if (!isSuperAdmin && outletCode && outletCode !== 'ALL') {
-                    if (sanitized.includes(outletCode))
+                    if (exportOutletCode?.toUpperCase() === outletCode.toUpperCase())
                         return rootCandidate;
                 }
                 else if (isSuperAdmin) {
@@ -924,18 +965,10 @@ class TenantBackupService {
         if (isAll) {
             const adminPaths = StorageQuotaService.getAdminConsoleStoragePaths();
             targetDirectory = adminPaths.backupsDir;
-            filename = `enterprise_backup_all_${timestamp}.fambak`;
+            filename = `enterprise_backup_all_${timestamp}-${crypto_1.default.randomBytes(4).toString('hex')}.fambak`;
             // Read all records for each table
             for (const tbl of allPublicTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT * FROM "${tbl}";`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[tbl] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[tbl] = [];
-                }
+                backupData[tbl] = await activeDb.query(`SELECT * FROM "${tbl}";`, { type: sequelize_1.QueryTypes.SELECT });
             }
             // Build outlets manifest
             const allOutlets = backupData.outlets || [];
@@ -963,7 +996,7 @@ class TenantBackupService {
                     code: 'DEFAULT',
                     name: 'Primary Enterprise Store',
                     business_module: 'ALL',
-                    recordCount: totalRecords,
+                    recordCount: Object.values(backupData).reduce((sum, rows) => sum + rows.length, 0),
                 });
             }
         }
@@ -996,7 +1029,7 @@ class TenantBackupService {
                 outletCode = `OUT_${outletId}`;
             const tenantPaths = StorageQuotaService.getTenantStoragePaths(outletCode);
             targetDirectory = tenantPaths.backupsDir;
-            filename = `outlet_backup_${outletCode}_${timestamp}.fambak`;
+            filename = `outlet_backup_${outletCode}_${timestamp}-${crypto_1.default.randomBytes(4).toString('hex')}.fambak`;
             // Dynamically discover ALL outlet-scoped tables in public schema (not just a hardcoded list)
             let outletScopedTables = [];
             try {
@@ -1043,23 +1076,17 @@ class TenantBackupService {
                 tableColsMap.get(tn).add(cn);
             }
             for (const tbl of outletScopedTables) {
-                try {
-                    const cols = tableColsMap.get(tbl);
-                    const hasId = !cols || cols.has('outlet_id');
-                    const hasCode = Boolean(cols && cols.has('outlet_code'));
-                    const sql = hasId && hasCode
-                        ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR (outlet_id IS NULL AND UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode));`
-                        : (hasCode
-                            ? `SELECT * FROM "${tbl}" WHERE UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode);`
-                            : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`);
-                    const rows = await activeDb.query(sql, { replacements: { targetOutletId: outletId, targetOutletCode: outletCode }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[tbl] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[tbl] = [];
-                }
+                if (!allPublicTables.includes(tbl) || tbl === 'users' || /^(master_|control_plane_|platform_)/.test(tbl))
+                    continue;
+                const cols = tableColsMap.get(tbl);
+                const hasId = !cols || cols.has('outlet_id');
+                const hasCode = Boolean(cols && cols.has('outlet_code'));
+                const sql = hasId && hasCode
+                    ? `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId OR (outlet_id IS NULL AND UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode));`
+                    : (hasCode
+                        ? `SELECT * FROM "${tbl}" WHERE UPPER(TRIM(outlet_code::text)) = UPPER(:targetOutletCode);`
+                        : `SELECT * FROM "${tbl}" WHERE outlet_id = :targetOutletId;`);
+                backupData[tbl] = await activeDb.query(sql, { replacements: { targetOutletId: outletId, targetOutletCode: outletCode }, type: sequelize_1.QueryTypes.SELECT });
             }
             // Child tables
             const childTables = [
@@ -1076,32 +1103,15 @@ class TenantBackupService {
                 { name: 'tax_group_components', fk: 'tax_group_id', parentTable: 'tax_groups' },
             ];
             for (const child of childTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT c.* FROM "${child.name}" c 
-             JOIN "${child.parentTable}" p ON c."${child.fk}" = p.id 
-             WHERE p.outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    const rowList = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                    backupData[child.name] = rowList;
-                    totalRecords += rowList.length;
-                }
-                catch (_) {
-                    backupData[child.name] = [];
-                }
+                if (!allPublicTables.includes(child.name) || !tableColsMap.get(child.parentTable)?.has('outlet_id'))
+                    continue;
+                backupData[child.name] = await activeDb.query(`SELECT c.* FROM "${child.name}" c
+           JOIN "${child.parentTable}" p ON c."${child.fk}" = p.id
+           WHERE p.outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT });
             }
             // The users table stores the outlet association by ID, as sign-in does.
             const usersRows = await activeDb.query(`SELECT * FROM "users" WHERE outlet_id = :targetOutletId;`, { replacements: { targetOutletId: outletId }, type: sequelize_1.QueryTypes.SELECT });
             backupData['users'] = usersRows;
-            totalRecords += usersRows.length;
-            const refTables = ['system_settings', 'app_branding', 'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands', 'paymentMethod', 'saleSource'];
-            for (const rt of refTables) {
-                try {
-                    const rows = await activeDb.query(`SELECT * FROM "${rt}";`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-                    backupData[rt] = Array.isArray(rows) ? rows : (rows?.[0] || []);
-                }
-                catch (_) {
-                    backupData[rt] = [];
-                }
-            }
             // Read outlet record
             let outletRec = null;
             try {
@@ -1114,10 +1124,11 @@ class TenantBackupService {
                 code: outletCode,
                 name: outletRec?.outlet_name || options.outletMeta?.outlet_name || options.outletMeta?.name || `Outlet #${outletId}`,
                 business_module: outletRec?.business_module || options.outletMeta?.business_module || 'ALL',
-                recordCount: totalRecords,
+                recordCount: Object.values(backupData).reduce((sum, rows) => sum + rows.length, outletRec ? 1 : 0),
             });
             backupData['outlets'] = outletRec ? [outletRec] : [];
         }
+        totalRecords = Object.values(backupData).reduce((sum, rows) => sum + rows.length, 0);
         const payload = {
             format: 'FAMALTH_ENTERPRISE_BACKUP_V3',
             version: '3.0',
@@ -1142,7 +1153,7 @@ class TenantBackupService {
             ? (0, outletBackupKeys_1.sealPortableBackup)(compressedBuffer, portableOutlet, portableKey)
             : encryptFambakBuffer(compressedBuffer);
         const filePath = path_1.default.join(targetDirectory, filename);
-        await promises_1.default.writeFile(filePath, securedBuffer);
+        await promises_1.default.writeFile(filePath, securedBuffer, { flag: 'wx', mode: 0o600 });
         // Also place in root BACKUP_BASE_DIR for quick access
         const rootPath = path_1.default.join(BACKUP_BASE_DIR, filename);
         try {
@@ -1212,8 +1223,8 @@ class TenantBackupService {
         return {
             filename,
             filePath,
-            sizeBytes: compressedBuffer.length,
-            sizePretty: formatBytes(compressedBuffer.length),
+            sizeBytes: securedBuffer.length,
+            sizePretty: formatBytes(securedBuffer.length),
             totalRecords,
             scope: isAll ? 'ALL' : 'OUTLET',
             outlets: outletsList,
@@ -1251,6 +1262,29 @@ class TenantBackupService {
         }
         catch (e) {
             throw new Error(`Invalid or corrupted backup archive: ${e.message}`);
+        }
+        if (payload.format === completeOutletBackup_service_1.completeOutletFormat) {
+            const tables = Object.entries(payload.snapshot || {}).map(([name, entry]) => ({
+                name, count: entry.count,
+            }));
+            if (!payload.outletCode || !Number.isSafeInteger(payload.outletId) || !tables.length ||
+                tables.some(table => !Number.isSafeInteger(table.count) || table.count < 0) ||
+                (0, outletBackupKeys_1.portableArchiveOutlet)(fileBuffer) !== (0, outletBackupKeys_1.canonicalBackupOutlet)(payload.outletCode)) {
+                throw new Error('Invalid complete outlet backup manifest.');
+            }
+            const totalRecords = tables.reduce((sum, table) => sum + table.count, 0);
+            const outlet = JSON.parse(payload.snapshot.outlets?.rows || '[]')[0];
+            return {
+                format: completeOutletBackup_service_1.completeOutletFormat, version: '1', scope: 'OUTLET',
+                exportedAt: payload.exportedAt || '', sourceOutletCode: payload.outletCode, totalRecords, tables,
+                outlets: [{
+                        id: payload.outletId, code: payload.outletCode, name: outlet?.outlet_name || payload.outletCode,
+                        business_module: outlet?.business_module || 'ALL', recordCount: totalRecords,
+                    }],
+            };
+        }
+        if (!payload.tables || !Object.values(payload.tables).some(Array.isArray)) {
+            throw new Error('No outlet data was found. Restore a complete system ZIP from the Software Owner Console.');
         }
         const tables = payload.tables || {};
         const tableSummaries = [];
@@ -1332,23 +1366,7 @@ class TenantBackupService {
         const tables = payload.tables || {};
         let totalRecordsRestored = 0;
         const tablesRestored = [];
-        const colMap = new Map();
-        try {
-            const tableCols = await activeDb.query(`SELECT table_name, column_name, data_type 
-         FROM information_schema.columns 
-         WHERE table_schema = 'public'`, { type: sequelize_1.QueryTypes.SELECT }).catch(() => []);
-            for (const c of tableCols) {
-                const tName = Array.isArray(c) ? c[0] : (c.table_name || c.TABLE_NAME);
-                const colName = Array.isArray(c) ? c[1] : (c.column_name || c.COLUMN_NAME);
-                const dType = Array.isArray(c) ? c[2] : (c.data_type || c.DATA_TYPE);
-                if (!tName || !colName)
-                    continue;
-                if (!colMap.has(tName))
-                    colMap.set(tName, new Map());
-                colMap.get(tName).set(colName, dType);
-            }
-        }
-        catch (_) { }
+        const { columnTypes: colMap, requiredDefaults } = await readRestoreColumns(activeDb);
         // Dynamic discovery of existing base tables in public schema
         let existingTables = new Set();
         try {
@@ -1381,7 +1399,8 @@ class TenantBackupService {
             'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
             'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
             'stock_locations', 'item_master', 'item_modifiers', 'item_boms', 'product_templates', 'item_attributes',
-            'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors', 'kitchen_stations', 'kot_printers', 'table_reservations',
+            'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors',
+            'floors', 'dining_areas', 'table_types', 'kitchen_stations', 'kot_printers', 'table_reservations',
             'taxes_master', 'tax_profiles', 'document_sequences', 'bill_value_promos', 'sales_schemes',
             'clinic_doctors', 'clinic_services', 'clinic_patients',
             'transport_vehicles', 'transport_drivers',
@@ -1391,12 +1410,13 @@ class TenantBackupService {
         const restoreOrder = [
             // 1. Masters
             'users',
-            'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
+            'tax_profiles', 'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
             'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
             'stock_locations', 'item_master', 'item_modifiers', 'item_boms',
-            'customers', 'supplier_master', 'bank_accounts', 'restaurant_tables', 'table_reservations',
+            'customers', 'supplier_master', 'bank_accounts',
             'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
             'hr_pay_structures', 'hr_pay_structure_components', 'hr_employees', 'hr_biometric_devices',
+            'floors', 'dining_areas', 'table_types', 'kitchen_stations', 'restaurant_tables', 'table_reservations',
             // 2. Purchases & GRN
             'purchase_orders', 'purchase_order_items',
             'goods_receipts', 'goods_receipt_items', 'supplier_bills', 'supplier_payments',
@@ -1419,11 +1439,23 @@ class TenantBackupService {
         const isSelectiveOutlet = Boolean(options.selectedOutletCode) || options.scope === 'OUTLET' || manifest.scope === 'OUTLET';
         if (isSelectiveOutlet) {
             const selectedCode = (options.selectedOutletCode || manifest.sourceOutletCode || (manifest.outlets[0]?.code) || '').trim();
-            const matchedOutlet = manifest.outlets.find(o => String(o.code).toLowerCase() === selectedCode.toLowerCase()) || manifest.outlets[0];
+            const matchedOutlet = manifest.outlets.find(o => String(o.code).toLowerCase() === selectedCode.toLowerCase());
+            if (!matchedOutlet)
+                throw new Error('The selected source outlet is missing from the backup.');
             const sourceOutletId = matchedOutlet ? Number(matchedOutlet.id) : Number(manifest.outlets[0]?.id || 1);
             let destOutletCode = String(options.targetOutletCode || selectedCode || `OUT_${options.targetOutletId || 1}`).trim();
             let destOutletId;
             const targetById = !options.targetOutletCode && Boolean(options.targetOutletId);
+            const restaurantMasters = {
+                floor_id: new Map(),
+                dining_area_id: new Map(),
+                table_type_id: new Map(),
+            };
+            const restaurantMasterIds = {
+                floors: restaurantMasters.floor_id,
+                dining_areas: restaurantMasters.dining_area_id,
+                table_types: restaurantMasters.table_type_id,
+            };
             await activeDb.transaction(async (t) => {
                 const [existingOutlet] = await activeDb.query(`SELECT id, outlet_code FROM outlets WHERE ${targetById ? 'id = :targetOutletId' : 'UPPER(outlet_code) = UPPER(:destOutletCode)'} LIMIT 1 FOR UPDATE;`, { replacements: targetById ? { targetOutletId: options.targetOutletId } : { destOutletCode }, type: sequelize_1.QueryTypes.SELECT, transaction: t });
                 if (existingOutlet) {
@@ -1508,7 +1540,7 @@ class TenantBackupService {
                         { tbl: 'user_notes', q: `DELETE FROM "user_notes" WHERE outlet_id = :destOutletId` }
                     ];
                     for (const item of safeChildDeletes) {
-                        if (existingTables.size === 0 || existingTables.has(item.tbl)) {
+                        if (Array.isArray(tables[item.tbl]) && existingTables.has(item.tbl)) {
                             try {
                                 await activeDb.query('SAVEPOINT sp_del', { transaction: t });
                                 await activeDb.query(item.q, { replacements: { destOutletId }, transaction: t });
@@ -1581,10 +1613,12 @@ class TenantBackupService {
                             const allowedParents = getAllowedParentIds(childLink.parentTable);
                             return allowedParents.has(Number(row[childLink.fk]));
                         }
-                        return manifest.scope === 'OUTLET';
+                        return false;
                     });
                     if (scopedRows.length === 0)
                         continue;
+                    const saleIds = new Map();
+                    const pendingSaleLinks = [];
                     for (const row of scopedRows) {
                         if (tbl === 'users' && ['SUPER_ADMIN', 'ENTERPRISE_ADMIN'].includes(String(row.role || '').toUpperCase()))
                             continue;
@@ -1594,6 +1628,12 @@ class TenantBackupService {
                         }
                         if ('outlet_code' in rowCopy)
                             rowCopy.outlet_code = destOutletCode;
+                        if (tbl === 'restaurant_tables') {
+                            for (const [column, ids] of Object.entries(restaurantMasters)) {
+                                if (rowCopy[column] != null)
+                                    rowCopy[column] = ids.get(Number(rowCopy[column])) ?? null;
+                            }
+                        }
                         // If restoring employee, nullify dangling foreign keys to avoid PostgreSQL constraint violations
                         if (tbl === 'hr_employees') {
                             if (rowCopy.level1_approver_id)
@@ -1609,6 +1649,8 @@ class TenantBackupService {
                         if (masterDedupe_1.MASTER_NATURAL_KEYS[tbl]) {
                             const existingMasterId = await (0, masterDedupe_1.findExistingMasterByNaturalKey)(activeDb, tbl, rowCopy, validColMap, t);
                             if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                                if (tbl === 'sales_headers')
+                                    saleIds.set(Number(row.id), Number(existingMasterId));
                                 if (shouldUpsert && pks.includes('id')) {
                                     rowCopy.id = existingMasterId;
                                 }
@@ -1617,22 +1659,18 @@ class TenantBackupService {
                                 }
                             }
                         }
+                        const saleLinks = tbl === 'sales_headers' ? deferSaleRevisionLinks(rowCopy, validColMap) : {};
+                        const restaurantIds = restaurantMasterIds[tbl];
+                        if (restaurantIds && rowCopy.id != null) {
+                            const [occupied] = await activeDb.query(`SELECT outlet_id FROM "${tbl}" WHERE id = $1`, { bind: [rowCopy.id], type: sequelize_1.QueryTypes.SELECT, transaction: t });
+                            if (occupied && Number(occupied.outlet_id) !== destOutletId)
+                                delete rowCopy.id;
+                        }
                         const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
                         if (cols.length === 0)
                             continue;
                         const colList = cols.map(c => `"${c}"`).join(', ');
-                        const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-                        const values = cols.map(c => {
-                            const val = rowCopy[c];
-                            const dtype = validColMap ? validColMap.get(c) : null;
-                            if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-                                return JSON.stringify(val);
-                            }
-                            if (dtype === 'json' || dtype === 'jsonb') {
-                                return typeof val === 'string' ? val : JSON.stringify(val);
-                            }
-                            return val;
-                        });
+                        const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
                         // Upsert strategy: Overwrite on Rollback, or Merge upsert for Entity Masters
                         let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
                         if (shouldUpsert && pks.length > 0) {
@@ -1652,14 +1690,28 @@ class TenantBackupService {
                         let affected;
                         try {
                             await activeDb.query('SAVEPOINT sp_row', { transaction: t });
-                            const qRes = await activeDb.query(sql, { bind: values, transaction: t });
+                            const hasSaleLinks = Object.keys(saleLinks).length > 0;
+                            const returnId = restaurantIds || hasSaleLinks;
+                            const qRes = returnId
+                                ? await activeDb.query(sql.replace(/;$/, '') + ' RETURNING id', {
+                                    bind: values, transaction: t, type: sequelize_1.QueryTypes.SELECT,
+                                })
+                                : await activeDb.query(sql, { bind: values, transaction: t });
                             await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
-                            affected = Number(qRes?.[1]?.rowCount ?? 1);
+                            affected = returnId ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+                            if (affected > 0 && hasSaleLinks) {
+                                pendingSaleLinks.push({ id: Number(qRes[0].id), outletId: destOutletId, links: saleLinks });
+                            }
+                            if (restaurantIds && qRes[0]?.id != null) {
+                                restaurantIds.set(Number(row.id), Number(qRes[0].id));
+                            }
+                            else if (restaurantIds) {
+                                throw new Error('Could not match the archived restaurant setup to this outlet.');
+                            }
                             totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
-                        catch (_) {
-                            await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => { });
-                            continue;
+                        catch (error) {
+                            throw new Error(`Restore stopped in ${tbl}: ${error.message}`, { cause: error });
                         }
                         if (affected === 0 && ownerColumn && pks.length && pks.every(col => cols.includes(col))) {
                             const [conflict] = await activeDb.query(`SELECT 1 FROM "${tbl}" WHERE ${pks.map((col, index) => `"${col}" = $${index + 1}`).join(' AND ')}
@@ -1668,6 +1720,7 @@ class TenantBackupService {
                                 throw new Error(`Restore stopped because ${tbl} contains record IDs already used by another outlet.`);
                         }
                     }
+                    await restoreSaleRevisionLinks(activeDb, t, scopedRows, saleIds, pendingSaleLinks);
                     tablesRestored.push(tbl);
                 }
                 if (options.requireActiveUser) {
@@ -1727,12 +1780,16 @@ class TenantBackupService {
                     if (colMap.size > 0 && !validColMap)
                         continue;
                     const pks = pkMap.get(tbl) || [];
+                    const saleIds = new Map();
+                    const pendingSaleLinks = [];
                     for (const row of rows) {
                         const rowCopy = { ...row };
                         const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
                         if (masterDedupe_1.MASTER_NATURAL_KEYS[tbl]) {
                             const existingMasterId = await (0, masterDedupe_1.findExistingMasterByNaturalKey)(activeDb, tbl, rowCopy, validColMap, t);
                             if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                                if (tbl === 'sales_headers')
+                                    saleIds.set(Number(row.id), Number(existingMasterId));
                                 if (shouldUpsert && pks.includes('id')) {
                                     rowCopy.id = existingMasterId;
                                 }
@@ -1741,22 +1798,12 @@ class TenantBackupService {
                                 }
                             }
                         }
+                        const saleLinks = tbl === 'sales_headers' ? deferSaleRevisionLinks(rowCopy, validColMap) : {};
                         const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
                         if (cols.length === 0)
                             continue;
                         const colList = cols.map(c => `"${c}"`).join(', ');
-                        const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-                        const values = cols.map(c => {
-                            const val = rowCopy[c];
-                            const dtype = validColMap ? validColMap.get(c) : null;
-                            if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-                                return JSON.stringify(val);
-                            }
-                            if (dtype === 'json' || dtype === 'jsonb') {
-                                return typeof val === 'string' ? val : JSON.stringify(val);
-                            }
-                            return val;
-                        });
+                        const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
                         let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
                         if (shouldUpsert && pks.length > 0) {
                             const nonPkCols = cols.filter(c => !pks.includes(c));
@@ -1773,15 +1820,24 @@ class TenantBackupService {
                         }
                         try {
                             await activeDb.query('SAVEPOINT sp_row', { transaction: t });
-                            const qRes = await activeDb.query(sql, { bind: values, transaction: t });
+                            const hasSaleLinks = Object.keys(saleLinks).length > 0;
+                            const qRes = hasSaleLinks
+                                ? await activeDb.query(sql.replace(/;$/, '') + ' RETURNING id', {
+                                    bind: values, transaction: t, type: sequelize_1.QueryTypes.SELECT,
+                                })
+                                : await activeDb.query(sql, { bind: values, transaction: t });
                             await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
-                            const affected = Number(qRes?.[1]?.rowCount ?? 1);
+                            const affected = hasSaleLinks ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+                            if (affected > 0 && hasSaleLinks) {
+                                pendingSaleLinks.push({ id: Number(qRes[0].id), outletId: Number(rowCopy.outlet_id), links: saleLinks });
+                            }
                             totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
                         catch (_) {
                             await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => { });
                         }
                     }
+                    await restoreSaleRevisionLinks(activeDb, t, rows, saleIds, pendingSaleLinks);
                     tablesRestored.push(tbl);
                 }
                 try {

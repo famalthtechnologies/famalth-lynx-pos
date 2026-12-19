@@ -213,6 +213,7 @@ class _SaleScreenState extends State<SaleScreen> {
   String _cashierName = 'System';
   int _customerOutstandingRequestId = 0;
   int? _activeDraftId;
+  Future<bool>? _subscriptionDraftCoverage;
   int? _editingSaleId;
   bool _affectStockOnEdit = true;
   bool _schemeManuallyRemoved = false;
@@ -2368,7 +2369,7 @@ class _SaleScreenState extends State<SaleScreen> {
   void _syncCartRatesWithLatestCatalog() {
     for (var i = 0; i < _items.length; i++) {
       final line = _items[i];
-      if (line.isAdvanceFree || line.isSchemeFree) continue;
+      if (line.isAdvanceFree || line.isSchemeFree || line.grnItemId != null) continue;
       if ((line.modifierDetails != null && line.modifierDetails!.isNotEmpty) ||
           (line.modifierObjects != null && line.modifierObjects!.isNotEmpty)) {
         continue;
@@ -2389,11 +2390,14 @@ class _SaleScreenState extends State<SaleScreen> {
     required Item item,
     required double qty,
     SaleItem? seed,
+    int? grnItemId,
+    double? batchRate,
   }) {
     double defaultRate =
         item.retailSalePrice > 0 ? item.retailSalePrice : item.rate;
     return SaleItem(
       itemId: item.id,
+      grnItemId: grnItemId ?? seed?.grnItemId,
       itemCode: seed?.itemCode ?? item.itemCode,
       itemName: seed?.itemName ?? item.itemName,
       hsnSacCode: seed?.hsnSacCode ?? item.hsnSacCode,
@@ -2401,7 +2405,7 @@ class _SaleScreenState extends State<SaleScreen> {
       unit: seed?.unit ?? item.unit,
       qty: qty,
       originalQty: qty,
-      rate: seed?.rate ?? defaultRate,
+      rate: batchRate ?? seed?.rate ?? defaultRate,
       taxType: seed?.taxType ?? item.taxType,
       taxPercent: seed?.taxPercent ?? item.taxPercent,
       taxGroupId: seed?.taxGroupId ?? item.taxGroupId,
@@ -2440,6 +2444,7 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<void> _handleQuickEntry() async {
+    if (_isAutoScanProcessing) return;
     if (_skipNextSubmitAfterAutoScan) {
       _skipNextSubmitAfterAutoScan = false;
       return;
@@ -2463,7 +2468,8 @@ class _SaleScreenState extends State<SaleScreen> {
     if (_hasCustomerContext) {
       await _ensureItemAdvanceSummary(item);
     }
-    _addOrUpdateItem(item, qty: _entryQtyValue());
+    await _addOrUpdateItem(item, qty: _entryQtyValue());
+    if (!mounted) return;
     setState(() {
       _barcode.clear();
       _selectedManualItem = null;
@@ -2503,7 +2509,7 @@ class _SaleScreenState extends State<SaleScreen> {
       if (_hasCustomerContext) {
         await _ensureItemAdvanceSummary(item);
       }
-      _addOrUpdateItem(item, qty: 1);
+      await _addOrUpdateItem(item, qty: 1);
       _focusBarcodeField();
       _lastProcessedScanValue = normalized;
       _lastProcessedScanAt = now;
@@ -2628,10 +2634,10 @@ class _SaleScreenState extends State<SaleScreen> {
     return null;
   }
 
-  void _addOrUpdateItem(Item item, {required double qty}) {
+  Future<void> _addOrUpdateItem(Item item, {required double qty}) async {
     final expiry = _getItemExpiryDate(item);
     if (expiry != null && expiry.isBefore(DateTime.now())) {
-      showDialog(
+      await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Row(
@@ -2652,7 +2658,7 @@ class _SaleScreenState extends State<SaleScreen> {
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);
-                _addOrUpdateItemDirect(item, qty: qty);
+                _addWithBatchPrice(item, qty: qty);
               },
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
               child: const Text('PROCEED'),
@@ -2664,7 +2670,7 @@ class _SaleScreenState extends State<SaleScreen> {
     }
 
     if (expiry != null && expiry.isBefore(DateTime.now().add(const Duration(days: 60)))) {
-      showDialog(
+      await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Row(
@@ -2685,7 +2691,7 @@ class _SaleScreenState extends State<SaleScreen> {
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);
-                _addOrUpdateItemDirect(item, qty: qty);
+                _addWithBatchPrice(item, qty: qty);
               },
               child: const Text('PROCEED'),
             ),
@@ -2695,14 +2701,118 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
 
-    _addOrUpdateItemDirect(item, qty: qty);
+    await _addWithBatchPrice(item, qty: qty);
   }
 
   bool get _isKotOrderLocked {
     return _preloadedTableId != null || (_preloadedKotIds != null && _preloadedKotIds!.isNotEmpty);
   }
 
-  void _addOrUpdateItemDirect(Item item, {required double qty}) {
+  bool _matchingCartGroup(SaleItem a, SaleItem b) =>
+      a.itemId == b.itemId && a.grnItemId == b.grnItemId;
+
+  bool _checkingBatchPrice = false;
+
+  Future<void> _addWithBatchPrice(Item item, {required double qty}) async {
+    if (qty <= 0) return;
+    if (_isKotOrderLocked) {
+      _addOrUpdateItemDirect(item, qty: qty);
+      return;
+    }
+
+    if (_checkingBatchPrice) return;
+    _checkingBatchPrice = true;
+    try {
+      Map<String, dynamic> response;
+      try {
+        response = await ApiClient.get('/api/inventory/sale-batches/${item.id}');
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not check batch prices. Try adding the item again.')),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (response['tracked'] != true) {
+        _addOrUpdateItemDirect(item, qty: qty);
+        return;
+      }
+
+      final options = <double, List<({int id, double quantity, String description})>>{};
+      for (final row in response['data'] as List? ?? const []) {
+        final id = int.tryParse(row['id'].toString()) ?? 0;
+        final remaining = _num(row['available_qty']) -
+            _items.where((line) => line.itemId == item.id && (line.grnItemId ?? 0) == id)
+                .fold<double>(0, (total, line) => total + line.qty);
+        if (remaining <= 0.000001) continue;
+        final price = _num(row['sale_rate']);
+        final grn = row['grn_no']?.toString();
+        final expiry = row['expiry_date']?.toString();
+        options.putIfAbsent(price, () => []).add((
+          id: id,
+          quantity: remaining,
+          description: grn == null
+              ? 'Stock without a receipt batch'
+              : '$grn · ${expiry == null ? 'No expiry recorded' : 'Expires $expiry'}',
+        ));
+      }
+
+      double availableAt(double price) =>
+          options[price]!.fold<double>(0, (total, batch) => total + batch.quantity);
+      if (options.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No more batch stock is available for this item.')),
+        );
+        return;
+      }
+
+      final price = options.length == 1
+          ? options.keys.single
+          : await showDialog<double>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: Text('Select price for ${item.itemName}'),
+                children: [
+                  for (final entry in options.entries)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, entry.key),
+                      child: ListTile(
+                        title: Text(CurrencyService.format(entry.key)),
+                        subtitle: Text(
+                          '${availableAt(entry.key).toStringAsFixed(2)} available\n'
+                          '${entry.value.first.description}'
+                          '${entry.value.length > 1 ? ' + ${entry.value.length - 1} more' : ''}',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+      if (!mounted || price == null) return;
+
+      if (qty > availableAt(price) + 0.000001) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(
+            'Only ${availableAt(price).toStringAsFixed(2)} available at ${CurrencyService.format(price)}. Add each price separately.',
+          )),
+        );
+        return;
+      }
+      var remainingQty = qty;
+      for (final batch in options[price]!) {
+        final take = math.min(remainingQty, batch.quantity);
+        if (take <= 0.000001) break;
+        _addOrUpdateItemDirect(item, qty: take, grnItemId: batch.id, batchRate: price);
+        remainingQty -= take;
+      }
+    } finally {
+      _checkingBatchPrice = false;
+    }
+  }
+
+  void _addOrUpdateItemDirect(Item item, {required double qty, int? grnItemId, double? batchRate}) {
     if (_isKotOrderLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -2714,7 +2824,7 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     if (qty <= 0) return;
     final existingLines =
-        _items.where((line) => line.itemId == item.id).toList();
+        _items.where((line) => line.itemId == item.id && line.grnItemId == grnItemId).toList();
     final existingTotalQty =
         existingLines.fold<double>(0, (sum, line) => sum + line.qty);
     SaleItem? seed;
@@ -2730,10 +2840,10 @@ class _SaleScreenState extends State<SaleScreen> {
       _pendingPreviousAdjustment = 0;
       _pendingAdvanceApplied = 0;
       _pendingAdvanceCreated = 0;
-      _items.removeWhere((line) => line.itemId == item.id);
+      _items.removeWhere((line) => line.itemId == item.id && line.grnItemId == grnItemId);
       if (nextQty > 0) {
         _items.insert(
-            0, _buildBaseSaleItem(item: item, qty: nextQty, seed: seed));
+            0, _buildBaseSaleItem(item: item, qty: nextQty, seed: seed, grnItemId: grnItemId, batchRate: batchRate));
       }
       _syncSelectedSchemePointers();
       _rebuildItemAdvanceFreeLines();
@@ -3357,7 +3467,7 @@ class _SaleScreenState extends State<SaleScreen> {
       final currentTotalQty = _items
           .where(
             (row) =>
-                row.itemId == line.itemId && !row.isAdvanceFree,
+                _matchingCartGroup(row, line) && !row.isAdvanceFree,
           )
           .fold<double>(0, (sum, row) => sum + row.qty);
 
@@ -3371,13 +3481,13 @@ class _SaleScreenState extends State<SaleScreen> {
       }
 
       if (totalQty <= 0) {
-        _removeCartItemGroupById(line.itemId);
+        _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
         return;
       }
 
       final originalIndex = _items.indexWhere(
         (row) =>
-            row.itemId == line.itemId &&
+            _matchingCartGroup(row, line) &&
             !row.isAdvanceFree &&
             !row.isSchemeFree,
       );
@@ -3389,7 +3499,7 @@ class _SaleScreenState extends State<SaleScreen> {
         _pendingAdvanceApplied = 0;
         _pendingAdvanceCreated = 0;
         _items.removeWhere(
-          (row) => row.itemId == line.itemId && !row.isAdvanceFree,
+          (row) => _matchingCartGroup(row, line) && !row.isAdvanceFree,
         );
         _items.insert(
           insertAt,
@@ -3437,7 +3547,7 @@ class _SaleScreenState extends State<SaleScreen> {
     });
   }
 
-  void _removeCartItemGroupById(int itemId) {
+  void _removeCartItemGroupById(int itemId, {int? batchId, bool singleBatch = false}) {
     if (_isKotOrderLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -3452,7 +3562,7 @@ class _SaleScreenState extends State<SaleScreen> {
       _pendingPreviousAdjustment = 0;
       _pendingAdvanceApplied = 0;
       _pendingAdvanceCreated = 0;
-      _items.removeWhere((line) => line.itemId == itemId);
+      _items.removeWhere((line) => line.itemId == itemId && (!singleBatch || line.grnItemId == batchId));
       _syncSelectedSchemePointers();
       _rebuildItemAdvanceFreeLines();
       _rebuildItemSchemeFreeLines();
@@ -3490,7 +3600,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
   Future<void> _editQtyDialog(int index) async {
     final totalQtyForItem = _items
-        .where((row) => row.itemId == _items[index].itemId)
+        .where((row) => _matchingCartGroup(row, _items[index]))
         .fold<double>(0, (sum, row) => sum + row.qty);
     final controller = TextEditingController(
       text:
@@ -3857,10 +3967,10 @@ class _SaleScreenState extends State<SaleScreen> {
 
     final sourceItems =
         List<SaleItem>.from(_items.where((line) => !line.isAdvanceFree));
-    final sourceItemIds = sourceItems.map((line) => line.itemId).toSet();
+    final sourceGroups = sourceItems.map((line) => (line.itemId, line.grnItemId)).toSet();
     final existingAdvanceFreeOnly = _items
         .where((line) =>
-            line.isAdvanceFree && !sourceItemIds.contains(line.itemId))
+            line.isAdvanceFree && !sourceGroups.contains((line.itemId, line.grnItemId)))
         .toList(growable: false);
     if (sourceItems.isEmpty) {
       final hasAnyAdvanceCoverage = _customerSubscriptions.isNotEmpty ||
@@ -3932,6 +4042,7 @@ class _SaleScreenState extends State<SaleScreen> {
         rebuiltItems.add(
           SaleItem(
             itemId: source.itemId,
+            grnItemId: source.grnItemId,
             itemCode: source.itemCode,
             itemName: source.itemName,
             hsnSacCode: source.hsnSacCode,
@@ -4005,9 +4116,9 @@ class _SaleScreenState extends State<SaleScreen> {
     // 1. Gather all free lines (both scheme free and happy hour free) and normalize
     final freeLines = _items.where((it) => it.isSchemeFree || it.appliedSchemeId != null || (it.notes != null && it.notes!.startsWith('PROMO_'))).toList();
     if (freeLines.isNotEmpty) {
-      final itemIdsToRestore = freeLines.map((it) => it.itemId).toSet();
-      for (final itemId in itemIdsToRestore) {
-        final lines = _items.where((it) => it.itemId == itemId && !it.isAdvanceFree).toList();
+      final groupsToRestore = freeLines.map((it) => (it.itemId, it.grnItemId)).toSet();
+      for (final (itemId, batchId) in groupsToRestore) {
+        final lines = _items.where((it) => it.itemId == itemId && it.grnItemId == batchId && !it.isAdvanceFree).toList();
         if (lines.isEmpty) continue;
         
         final totalQty = lines.fold<double>(0.0, (sum, it) => sum + it.qty);
@@ -4017,7 +4128,7 @@ class _SaleScreenState extends State<SaleScreen> {
         final seed = paidLine ?? lines.first;
         final resolvedRate = seed.rate > 0 ? seed.rate : _defaultRateForItemId(itemId);
         
-        _items.removeWhere((it) => it.itemId == itemId && !it.isAdvanceFree);
+        _items.removeWhere((it) => it.itemId == itemId && it.grnItemId == batchId && !it.isAdvanceFree);
         _items.insert(0, seed.copyWith(
           qty: totalQty,
           originalQty: totalQty,
@@ -4152,6 +4263,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
               final freeLine = SaleItem(
                 itemId: it.itemId,
+                grnItemId: it.grnItemId,
                 itemCode: it.itemCode,
                 itemName: it.itemName,
                 hsnSacCode: it.hsnSacCode,
@@ -4299,6 +4411,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
           final freeLine = SaleItem(
             itemId: it.itemId,
+            grnItemId: it.grnItemId,
             itemCode: it.itemCode,
             itemName: it.itemName,
             hsnSacCode: it.hsnSacCode,
@@ -4375,6 +4488,7 @@ class _SaleScreenState extends State<SaleScreen> {
 
           final freeLine = SaleItem(
             itemId: it.itemId,
+            grnItemId: it.grnItemId,
             itemCode: it.itemCode,
             itemName: it.itemName,
             barcode: it.barcode,
@@ -5146,7 +5260,7 @@ class _SaleScreenState extends State<SaleScreen> {
     _syncAmountPaidWithInvoice();
   }
 
-  Future<void> _loadCustomerOutstanding() async {
+  Future<void> _loadCustomerOutstanding({bool requireSubscriptionCoverage = false}) async {
     final requestId = ++_customerOutstandingRequestId;
     final search = _customerPhone.text.trim().isNotEmpty
         ? _customerPhone.text.trim()
@@ -5175,7 +5289,8 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
     try {
-      final summary = await ctrl.getCustomerCreditSummary(search);
+      final summary = await ctrl.getCustomerCreditSummary(search)
+          .catchError((Object _) => <String, dynamic>{});
       final latestSearch = _customerPhone.text.trim().isNotEmpty
           ? _customerPhone.text.trim()
           : _customerName.text.trim();
@@ -5205,7 +5320,7 @@ class _SaleScreenState extends State<SaleScreen> {
         customerName: _customerName.text.trim(),
         customerPhone: _customerPhone.text.trim(),
         customerGstin: _customerGstin.text.trim(),
-      );
+      ).catchError((Object _) => <Map<String, dynamic>>[]);
       if (!mounted || requestId != _customerOutstandingRequestId) return;
       final advanceSummaryByItem = <int, Map<String, dynamic>>{};
       for (final row in advances) {
@@ -5244,7 +5359,9 @@ class _SaleScreenState extends State<SaleScreen> {
         _rebuildItemAdvanceFreeLines();
       });
       await _loadCustomerLoyaltySummary(requestId: requestId);
-    } catch (_) {}
+    } catch (_) {
+      if (requireSubscriptionCoverage) rethrow;
+    }
   }
 
   Future<void> _loadCustomerLoyaltySummary({required int requestId}) async {
@@ -6096,7 +6213,14 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     if (!_validateSchemeCustomerRequirement()) return;
 
+    if (!await _waitForSubscriptionDraftCoverage()) return;
     if (!await _prepareCheckoutTax() || !mounted) return;
+    if (_activeDraftId != null && _subscriptionDraftCoverage != null &&
+        _items.any((item) => item.isAdvanceFree) &&
+        _payableInvoiceTotal <= 0.009) {
+      await _persistSale(status: 'COMPLETED', printAfterSave: printAfterSave);
+      return;
+    }
     final result = await _showPaymentDialog();
     if (result == null) {
       if (mounted) setState(() {
@@ -6118,6 +6242,7 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<_NormalizedPaymentEntries?> _showPaymentDialog() async {
+    if (!await _waitForSubscriptionDraftCoverage()) return null;
     final previousOutstanding = _previousOutstandingAmount;
     final availableAdvance = _availableAdvanceAmount;
     final seed = _paymentDialogSeedEntries();
@@ -7708,6 +7833,11 @@ class _SaleScreenState extends State<SaleScreen> {
   }) async {
     // Prevent double-press: if already saving/printing, ignore.
     if (_isBillProcessing) return;
+    if (status == 'PRINTED' && _activeDraftId != null &&
+        _subscriptionDraftCoverage != null) {
+      await _openPaymentSheet(printAfterSave: printAfterSave);
+      return;
+    }
     setState(() {
       _isBillProcessing = true;
       _processingStopwatch
@@ -7727,6 +7857,7 @@ class _SaleScreenState extends State<SaleScreen> {
       });
     }
     try {
+      if (status == 'COMPLETED' && !await _waitForSubscriptionDraftCoverage()) return;
       if (status == 'COMPLETED' && _checkoutTaxRules == null && !await _prepareCheckoutTax()) return;
       await _persistSaleInternal(status: status, printAfterSave: printAfterSave);
     } finally {
@@ -8433,6 +8564,10 @@ class _SaleScreenState extends State<SaleScreen> {
 
     final notes = details['notes']?.toString() ?? '';
     final isSubscriptionDraft = notes.startsWith('[SUBSCRIPTION_AUTO]');
+    final storedSaleDate = details['sale_date']?.toString();
+    final deliveryDay = isSubscriptionDraft
+        ? RegExp(r'^\d{4}-\d{2}-\d{2}').stringMatch(storedSaleDate ?? '')
+        : null;
     final loadedSaleNo = details['sale_no']?.toString() ?? '';
     final isDraftNo = loadedSaleNo.trim().toUpperCase().startsWith('DRAFT-');
     String displaySaleNo = loadedSaleNo;
@@ -8454,10 +8589,10 @@ class _SaleScreenState extends State<SaleScreen> {
     }
     setState(() {
       _activeDraftId = draftId;
+      _subscriptionDraftCoverage = null;
       _saleNo.text = displaySaleNo;
-      _saleDate = DateTimeService.instance.parseToConfiguredTimeZone(
-        details['sale_date']?.toString(),
-      );
+      _saleDate = DateTime.tryParse(deliveryDay ?? '') ??
+          DateTimeService.instance.parseToConfiguredTimeZone(storedSaleDate);
       _saleDateCtrl.text = TimeZoneUtils.formatInTimeZone(
         _saleDate,
         DateTimeService.instance.currentTimeZone,
@@ -8492,6 +8627,13 @@ class _SaleScreenState extends State<SaleScreen> {
         ..addAll(items);
       _charges = charges.isEmpty && !isSubscriptionDraft ? _charges : charges;
       if (isSubscriptionDraft) {
+        _selectedCustomer = null;
+        _checkoutSummary = null;
+        _paymentEntries = [];
+        _paymentMode = 'CASH';
+        _pendingPreviousAdjustment = 0;
+        _pendingAdvanceApplied = 0;
+        _pendingAdvanceCreated = 0;
         _customerItemAdvances = const [];
         _customerSubscriptions = const [];
         _itemAdvanceSummaries.clear();
@@ -8505,7 +8647,27 @@ class _SaleScreenState extends State<SaleScreen> {
       _voucherUsageMode = 'APPLY_NOW';
       _voucherCode.clear();
     });
-    if (isSubscriptionDraft) await _loadCustomerOutstanding();
+    if (isSubscriptionDraft) {
+      _subscriptionDraftCoverage = _loadCustomerOutstanding(requireSubscriptionCoverage: true)
+          .then((_) => true, onError: (Object _) => false);
+      await _subscriptionDraftCoverage;
+      if (mounted && _activeDraftId == draftId) _syncAmountPaidWithInvoice();
+    }
+  }
+
+  Future<bool> _waitForSubscriptionDraftCoverage() async {
+    final draftId = _activeDraftId;
+    final coverage = _subscriptionDraftCoverage;
+    if (draftId == null || coverage == null) return mounted;
+    final ready = await coverage;
+    if (!mounted || _activeDraftId != draftId ||
+        _subscriptionDraftCoverage != coverage) return false;
+    if (!ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load subscription coverage. Reload the draft before checkout.')),
+      );
+    }
+    return ready;
   }
 
   Future<void> _showCashierShiftCloseDialog() async {
@@ -11751,6 +11913,12 @@ class _SaleScreenState extends State<SaleScreen> {
       return;
     }
 
+    final batchIndex = _items.indexWhere((line) => line.itemId == item.id && line.grnItemId != null && !line.isAdvanceFree);
+    if (batchIndex >= 0) {
+      _updateLineQty(batchIndex, _items[batchIndex].qty + delta);
+      return;
+    }
+
     final existingLines =
         _items.where((line) => line.itemId == item.id).toList();
     SaleItem? seed;
@@ -12702,7 +12870,7 @@ class _SaleScreenState extends State<SaleScreen> {
                           ),
                         ),
                         onDismissed: (_) {
-                          _removeCartItemGroupById(line.itemId);
+                          _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                         },
                         child: _buildCartLineTile(line, index),
                       );
@@ -12890,6 +13058,11 @@ class _SaleScreenState extends State<SaleScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 8),
                                   ),
+                                  if (line.grnItemId != null)
+                                    Text(
+                                      '${CurrencyService.format(line.rate)} / ${line.unit}',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
                                   if (_isRestaurantActive ||
                                       (line.modifierDetails != null &&
                                           line.modifierDetails!.isNotEmpty) ||
@@ -13752,7 +13925,7 @@ class _SaleScreenState extends State<SaleScreen> {
                                     color: Colors.white),
                               ),
                               onDismissed: (_) {
-                                _removeCartItemGroupById(line.itemId);
+                                _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                               },
                               child: _buildCartLineTile(line, index),
                             );
@@ -14265,6 +14438,11 @@ class _SaleScreenState extends State<SaleScreen> {
                     style:
                         const TextStyle(color: Color(0xFF64748B), fontSize: 12),
                   ),
+                  if (line.grnItemId != null)
+                    Text(
+                      '${CurrencyService.format(line.rate)} / ${line.unit}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
                   if (_isRestaurantActive ||
                       (line.modifierDetails != null &&
                           line.modifierDetails!.isNotEmpty) ||
@@ -17160,7 +17338,7 @@ class _SaleScreenState extends State<SaleScreen> {
                 IconButton(
                   tooltip: 'Remove item',
                   onPressed: () {
-                    _removeCartItemGroupById(line.itemId);
+                    _removeCartItemGroupById(line.itemId, batchId: line.grnItemId, singleBatch: true);
                   },
                   icon: const Icon(Icons.delete_outline, color: Colors.red),
                 ),

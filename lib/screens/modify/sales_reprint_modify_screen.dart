@@ -825,22 +825,27 @@ class _SalesReprintModifyScreenState extends State<SalesReprintModifyScreen> {
   Future<void> _showReturnDialog() async {
     if (_selectedOrder == null) return;
 
-    final itemsState = <int, Map<String, dynamic>>{};
+    final itemsState = <String, Map<String, dynamic>>{};
     final rawItems = _selectedDetails?['items'] as List? ?? const [];
     for (final rawItem in rawItems) {
       final itemId = int.tryParse(rawItem['item_id']?.toString() ?? '') ?? 0;
+      final batchLineId = rawItem['grn_item_id'] == null
+          ? null : int.tryParse(rawItem['id']?.toString() ?? '');
       final originalQty = double.tryParse(rawItem['qty']?.toString() ?? '') ?? 0.0;
       final returnedQty = double.tryParse(rawItem['returned_qty']?.toString() ?? '') ?? 0.0;
       final remainingQty = originalQty - returnedQty;
       if (remainingQty <= 0) continue;
 
       final brand = rawItem['item']?['brand']?.toString() ?? '';
-      itemsState[itemId] = {
+      itemsState[batchLineId == null ? 'item:$itemId' : 'line:$batchLineId'] = {
+        'itemId': itemId,
+        'saleItemId': batchLineId,
         'selected': true,
         'qty': remainingQty,
         'maxQty': remainingQty,
         'name': '${rawItem['item_name']?.toString() ?? ''}${brand.isNotEmpty ? ' ($brand)' : ''}',
         'code': rawItem['item_code']?.toString() ?? '',
+        'rate': double.tryParse(rawItem['rate']?.toString() ?? ''),
       };
     }
 
@@ -909,7 +914,11 @@ class _SalesReprintModifyScreenState extends State<SalesReprintModifyScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(state['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-                                    Text('${state['code']} • Max: ${state['maxQty']}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                                    Text(
+                                      '${state['code']} • Max: ${state['maxQty']}'
+                                      '${state['saleItemId'] == null ? '' : ' • ${CurrencyService.format(state['rate'] as double? ?? 0)}'}',
+                                      style: const TextStyle(fontSize: 12, color: Colors.black54),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -961,7 +970,11 @@ class _SalesReprintModifyScreenState extends State<SalesReprintModifyScreen> {
 
     final selectedItems = itemsState.entries
         .where((e) => e.value['selected'] == true && e.value['qty'] > 0)
-        .map((e) => {'item_id': e.key, 'qty_to_return': e.value['qty']})
+        .map((e) => {
+          'item_id': e.value['itemId'],
+          if (e.value['saleItemId'] != null) 'sale_item_id': e.value['saleItemId'],
+          'qty_to_return': e.value['qty'],
+        })
         .toList();
 
     setState(() => _loading = true);

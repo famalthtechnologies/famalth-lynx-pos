@@ -94,7 +94,7 @@ router.post('/migration/ping', migrationCtrl.ping);
 router.post('/migration/request-otp', migrationCtrl.requestMigrationOtp);
 router.post('/migration/verify-otp', migrationCtrl.verifyMigrationOtp);
 router.post('/migration/export-bundle', migrationCtrl.exportBundle);
-router.post('/migration/import-bundle', migrationCtrl.importBundle);
+router.post('/migration/import-bundle', migrationCtrl.importVerifiedBundle);
 router.post('/migration/sync-online-to-offline', migrationCtrl.syncOnlineToOffline);
 
 // Table QR Customer Self-Ordering Dining Endpoints

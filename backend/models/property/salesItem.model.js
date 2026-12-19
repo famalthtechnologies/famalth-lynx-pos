@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 module.exports = (sequelize, DataTypes) => {
     const salesItem = sequelize.define('sales_items', {
         sale_id: DataTypes.INTEGER,
+        grn_item_id: DataTypes.INTEGER,
         item_id: DataTypes.INTEGER,
         item_code: DataTypes.STRING,
         item_name: DataTypes.STRING,

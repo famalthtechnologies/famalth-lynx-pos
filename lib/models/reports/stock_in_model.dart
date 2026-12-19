@@ -14,6 +14,8 @@ class StockInModel {
   final String brand;
   final String unit;
   final double rate;
+  final double? saleRate;
+  final DateTime? expiryDate;
   final double qty;
   final double gst;
   final double taxAmount;
@@ -35,6 +37,8 @@ class StockInModel {
     required this.brand,
     required this.unit,
     required this.rate,
+    this.saleRate,
+    this.expiryDate,
     required this.qty,
     required this.gst,
     required this.taxAmount,
@@ -60,6 +64,8 @@ class StockInModel {
       brand: json['brand'] ?? '',
       unit: json['unit'] ?? '',
       rate: double.tryParse((json['rate'] ?? 0).toString()) ?? 0,
+      saleRate: double.tryParse(json['sale_rate']?.toString() ?? ''),
+      expiryDate: DateTime.tryParse(json['expiry_date']?.toString() ?? ''),
       qty: double.tryParse((json['qty'] ?? 0).toString()) ?? 0,
       gst: double.tryParse((json['gst'] ?? 0).toString()) ?? 0,
       taxAmount: double.tryParse((json['tax_amount'] ?? 0).toString()) ?? 0,

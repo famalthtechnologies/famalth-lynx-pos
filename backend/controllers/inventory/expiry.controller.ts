@@ -1,29 +1,45 @@
 import { Request, Response } from 'express';
 import { Op, Sequelize } from 'sequelize';
+import { loadSaleBatchStock } from '../../services/saleBatchStock.service';
+
+export const getSaleBatches = async (req: Request, res: Response) => {
+    const itemId = Number(req.params.itemId);
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid item ID' });
+    }
+    try {
+        const { propertyDb, user } = req as any;
+        const batches = await loadSaleBatchStock(propertyDb, user.outlet_id, itemId);
+        return res.json({
+            success: true,
+            tracked: batches.length > 0,
+            data: batches.filter(batch => batch.available_qty > 0)
+        });
+    } catch (error) {
+        console.error('[SALE BATCH STOCK]', error.message);
+        return res.status(500).json({ success: false, message: 'Unable to load batch stock.' });
+    }
+};
 
 export const getExpiryTracker = async (req: Request, res: Response) => {
     try {
         const outlet_id = (req as any).user.outlet_id;
         const { search, status_filter } = req.query as any;
 
-        // Fetch all goods receipt items that have expiry_date set
+        // Undated receipts are still batches, but never trigger expiry alerts.
         const receiptItems = await (req as any).propertyDb.models.goods_receipt_items.findAll({
-            where: {
-                expiry_date: {
-                    [Op.ne]: null
-                }
-            },
             include: [
                 {
                     model: (req as any).propertyDb.models.goods_receipts,
                     as: 'grn',
-                    where: { outlet_id },
+                    where: { outlet_id, status: { [Op.ne]: 'CANCELLED' } },
                     attributes: ['id', 'grn_no', 'receipt_date', 'supplier_id', 'supplier_bill_no']
                 }
             ],
             order: [
                 ['expiry_date', 'ASC'],
-                ['id', 'DESC']
+                [{ model: (req as any).propertyDb.models.goods_receipts, as: 'grn' }, 'receipt_date', 'ASC'],
+                ['id', 'ASC']
             ]
         });
 
@@ -31,7 +47,7 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
         const itemMap: Record<string, any> = {};
 
         for (const item of receiptItems) {
-            const key = item.item_id ? String(item.item_id) : String(item.item_code || item.item_name);
+            const key = item.item_code || String(item.item_id || item.item_name);
             if (!itemMap[key]) {
                 itemMap[key] = {
                     item_id: item.item_id,
@@ -46,6 +62,7 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
 
             itemMap[key].total_received_qty += Number(item.qty || 0);
             itemMap[key].batches.push({
+                grn_item_id: item.id,
                 grn_id: item.grn_id,
                 grn_no: item.grn?.grn_no || '--',
                 receipt_date: item.grn?.receipt_date,
@@ -53,6 +70,7 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
                 supplier_bill_no: item.grn?.supplier_bill_no,
                 qty: Number(item.qty || 0),
                 rate: Number(item.rate || 0),
+                sale_rate: Number(item.sale_rate) > 0 ? Number(item.sale_rate) : null,
                 expiry_date: item.expiry_date
             });
         }
@@ -67,10 +85,12 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
 
             // 1. Get live stock balance from item_master or stock_ledger
             let currentStock = data.total_received_qty;
-            if (data.item_id) {
-                const itemMaster = await (req as any).propertyDb.models.item_master.findByPk(data.item_id, {
-                    attributes: ['opening_balance']
+            if (data.item_code || data.item_id) {
+                const itemMaster = await (req as any).propertyDb.models.item_master.findOne({
+                    where: { outlet_id, ...(data.item_code ? { item_code: data.item_code } : { id: data.item_id }) },
+                    attributes: ['id', 'opening_balance']
                 });
+                if (itemMaster) data.item_id = itemMaster.id;
                 const lastLedger = await (req as any).propertyDb.models.stock_ledger.findOne({
                     where: { outlet_id, item_code: data.item_code },
                     order: [['id', 'DESC']],
@@ -88,22 +108,25 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
             const totalReceived = data.total_received_qty;
             let totalSold = Math.max(0, totalReceived - currentStock);
 
-            // Sort batches by expiry_date ASC
-            const sortedByExpiryAsc = [...batches].sort((a: any, b: any) => new Date(a.expiry_date).getTime() - new Date(b.expiry_date).getTime());
+            const selectedBatchStock = data.item_id
+                ? await loadSaleBatchStock((req as any).propertyDb, outlet_id, Number(data.item_id), undefined, undefined, true)
+                : [];
+            const availability = new Map(selectedBatchStock.map(batch => [batch.id, batch.available_qty]));
 
             let remainingSold = totalSold;
-            for (const b of sortedByExpiryAsc) {
+            for (const b of batches) {
                 const bQty = Number(b.qty || 0);
-                if (remainingSold >= bQty) {
-                    b.qty_sold = bQty;
-                    b.available_qty = 0;
+                const qtyAvailable = availability.get(Number(b.grn_item_id)) ?? Math.max(0, bQty - remainingSold);
+                b.qty_sold = bQty - qtyAvailable;
+                b.available_qty = qtyAvailable;
+                remainingSold = Math.max(0, remainingSold - b.qty_sold);
+                if (qtyAvailable <= 0) {
                     b.status = 'SOLD_OUT';
-                    remainingSold -= bQty;
+                    b.days_left = null;
+                } else if (!b.expiry_date) {
+                    b.status = 'NO_EXPIRY';
+                    b.days_left = null;
                 } else {
-                    b.qty_sold = remainingSold;
-                    b.available_qty = Math.max(0, bQty - remainingSold);
-                    remainingSold = 0;
-
                     const expDate = new Date(b.expiry_date);
                     const diffTime = expDate.getTime() - today.getTime();
                     const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -113,12 +136,12 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
             }
 
             // 3. Identify active batch with remaining available stock
-            const activeBatches = sortedByExpiryAsc.filter(b => b.available_qty > 0);
-            const nearestActiveBatch = activeBatches.length > 0 ? activeBatches[0] : (sortedByExpiryAsc.length > 0 ? sortedByExpiryAsc[sortedByExpiryAsc.length - 1] : null);
+            const activeBatches = batches.filter(b => b.available_qty > 0);
+            const nearestActiveBatch = activeBatches.find(b => b.expiry_date);
 
-            let status = 'HEALTHY';
+            let status = 'NO_EXPIRY';
             let daysRemaining = 999;
-            let nearestExpiryDate = nearestActiveBatch ? nearestActiveBatch.expiry_date : 'N/A';
+            const nearestExpiryDate = nearestActiveBatch?.expiry_date ?? null;
 
             if (currentStock <= 0) {
                 status = 'SOLD_OUT';
@@ -139,15 +162,17 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
                 }
             }
 
-            // Sort batches by receipt_date descending for comparison (newest vs older active)
-            const batchesByReceipt = [...batches].sort((a: any, b: any) => new Date(b.receipt_date).getTime() - new Date(a.receipt_date).getTime());
+            // Compare shelf life only between receipts that have expiry dates.
+            const batchesByReceipt = batches.filter(b => b.expiry_date)
+                .sort((a, b) => new Date(b.receipt_date).getTime() - new Date(a.receipt_date).getTime()
+                    || b.grn_item_id - a.grn_item_id);
             const newestBatch = batchesByReceipt[0];
             const olderBatches = batchesByReceipt.slice(1);
             const oldestBatchWithStock = olderBatches.find(b => b.available_qty > 0) || (olderBatches.length > 0 ? olderBatches[olderBatches.length - 1] : null);
 
             let expiryComparison = 'NORMAL';
             let daysDifference = 0;
-            if (oldestBatchWithStock) {
+            if (oldestBatchWithStock && newestBatch) {
                 const newExpTime = new Date(newestBatch.expiry_date).getTime();
                 const oldExpTime = new Date(oldestBatchWithStock.expiry_date).getTime();
                 const diffDays = Math.round((newExpTime - oldExpTime) / (1000 * 60 * 60 * 24));
@@ -172,14 +197,14 @@ export const getExpiryTracker = async (req: Request, res: Response) => {
                 nearest_expiry_date: nearestExpiryDate,
                 days_remaining: daysRemaining,
                 status,
-                active_batch_available_qty: nearestActiveBatch ? nearestActiveBatch.available_qty : 0,
+                active_batch_available_qty: (nearestActiveBatch ?? activeBatches[0])?.available_qty ?? 0,
                 active_batches_count: activeBatches.length,
-                newest_batch_expiry: newestBatch.expiry_date,
+                newest_batch_expiry: newestBatch?.expiry_date ?? null,
                 old_batch_expiry: oldestBatchWithStock ? oldestBatchWithStock.expiry_date : null,
                 expiry_comparison: expiryComparison,
                 days_difference: daysDifference,
                 batches_count: batches.length,
-                batches: sortedByExpiryAsc
+                batches
             };
 
             allEntries.push(itemEntry);
@@ -242,7 +267,8 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
 
         // Fetch corresponding item from item_master to get both item_id and item_code
         if (targetItemId) {
-            const im = await (req as any).propertyDb.models.item_master.findByPk(targetItemId, {
+            const im = await (req as any).propertyDb.models.item_master.findOne({
+                where: { id: targetItemId, outlet_id },
                 attributes: ['id', 'item_code']
             });
             if (im?.item_code) {
@@ -250,7 +276,7 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
             }
         } else if (targetItemCode) {
             const im = await (req as any).propertyDb.models.item_master.findOne({
-                where: { item_code: targetItemCode },
+                where: { item_code: targetItemCode, outlet_id },
                 attributes: ['id', 'item_code']
             });
             if (im?.id) {
@@ -261,7 +287,14 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
         const whereItem: any = {};
         if (targetItemId && targetItemCode) {
             whereItem[Op.or] = [
-                { item_id: targetItemId },
+                {
+                    item_id: targetItemId,
+                    [Op.and]: Sequelize.literal(`NOT EXISTS (
+                        SELECT 1 FROM item_master receipt_item
+                        WHERE receipt_item.outlet_id = "grn"."outlet_id"
+                          AND receipt_item.item_code = "goods_receipt_items"."item_code"
+                    )`)
+                },
                 { item_code: targetItemCode }
             ];
         } else if (targetItemId) {
@@ -271,19 +304,20 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
         }
 
         const items = await (req as any).propertyDb.models.goods_receipt_items.findAll({
-            where: {
-                ...whereItem,
-                expiry_date: { [Op.ne]: null }
-            },
+            where: whereItem,
             include: [
                 {
                     model: (req as any).propertyDb.models.goods_receipts,
                     as: 'grn',
-                    where: { outlet_id },
+                    where: { outlet_id, status: { [Op.ne]: 'CANCELLED' } },
                     attributes: ['id', 'grn_no', 'receipt_date', 'supplier_id', 'supplier_bill_no']
                 }
             ],
-            order: [['expiry_date', 'ASC'], ['id', 'ASC']]
+            order: [
+                ['expiry_date', 'ASC'],
+                [{ model: (req as any).propertyDb.models.goods_receipts, as: 'grn' }, 'receipt_date', 'ASC'],
+                ['id', 'ASC']
+            ]
         });
 
         // Supplier names lookup
@@ -302,10 +336,11 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
         let currentStock = 0;
         const sample = items[0];
         if (sample) {
-            const itemCode = sample.item_code;
-            const itemIdNum = sample.item_id;
+            const itemCode = targetItemCode ?? sample.item_code;
+            const itemIdNum = targetItemId;
             if (itemIdNum) {
-                const itemMaster = await (req as any).propertyDb.models.item_master.findByPk(itemIdNum, {
+                const itemMaster = await (req as any).propertyDb.models.item_master.findOne({
+                    where: { id: itemIdNum, outlet_id },
                     attributes: ['opening_balance']
                 });
                 if (itemMaster && itemMaster.opening_balance !== null) {
@@ -326,30 +361,27 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
 
         const totalReceived = items.reduce((sum: number, i: any) => sum + Number(i.qty || 0), 0);
         let remainingSold = Math.max(0, totalReceived - currentStock);
+        const selectedBatchStock = targetItemId
+            ? await loadSaleBatchStock((req as any).propertyDb, outlet_id, targetItemId, undefined, undefined, true)
+            : [];
+        const availability = new Map(selectedBatchStock.map(batch => [batch.id, batch.available_qty]));
 
         // Calculate FEFO stock depletion per batch
         const ledger = items.map((i: any, index: number) => {
-            const expDate = new Date(i.expiry_date);
-            const diffTime = expDate.getTime() - today.getTime();
-            const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            const daysLeft = i.expiry_date
+                ? Math.ceil((new Date(i.expiry_date).getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
+                : null;
             const batchQty = Number(i.qty || 0);
 
-            let qtySold = 0;
-            let qtyAvailable = 0;
-
-            if (remainingSold >= batchQty) {
-                qtySold = batchQty;
-                qtyAvailable = 0;
-                remainingSold -= batchQty;
-            } else {
-                qtySold = remainingSold;
-                qtyAvailable = Math.max(0, batchQty - remainingSold);
-                remainingSold = 0;
-            }
+            const qtyAvailable = availability.get(Number(i.id)) ?? Math.max(0, batchQty - remainingSold);
+            const qtySold = batchQty - qtyAvailable;
+            remainingSold = Math.max(0, remainingSold - qtySold);
 
             let status = 'ACTIVE';
             if (qtyAvailable <= 0) {
                 status = 'SOLD OUT';
+            } else if (daysLeft === null) {
+                status = 'NO_EXPIRY';
             } else if (daysLeft < 0) {
                 status = 'EXPIRED';
             } else if (daysLeft <= 30) {
@@ -370,6 +402,7 @@ export const getExpiryLedgerByItem = async (req: Request, res: Response) => {
                 qty_sold: qtySold,
                 qty_available: qtyAvailable,
                 purchase_rate: Number(i.rate || 0),
+                sale_rate: Number(i.sale_rate) > 0 ? Number(i.sale_rate) : null,
                 expiry_date: i.expiry_date,
                 days_left: daysLeft,
                 status: status,

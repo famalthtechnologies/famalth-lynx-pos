@@ -27,7 +27,7 @@ exports.MASTER_NATURAL_KEYS = {
     item_groups: [['outlet_id', 'name'], ['outlet_id', 'group_name']],
     subcategories: [['outlet_id', 'name']],
     brands: [['outlet_id', 'name']],
-    customers: [['outlet_id', 'phone'], ['outlet_id', 'email']],
+    customers: [['outlet_id', 'customer_phone'], ['outlet_id', 'phone'], ['outlet_id', 'email']],
     suppliers: [['outlet_id', 'phone'], ['outlet_id', 'name']],
     supplier_master: [['outlet_id', 'phone'], ['outlet_id', 'supplier_name'], ['outlet_id', 'name']],
     taxes_master: [['outlet_id', 'name']],
@@ -35,6 +35,9 @@ exports.MASTER_NATURAL_KEYS = {
     tax_profiles: [['outlet_id', 'name']],
     stock_locations: [['outlet_id', 'location_code'], ['outlet_id', 'name'], ['outlet_id', 'location_name']],
     restaurant_floors: [['outlet_id', 'name'], ['outlet_id', 'floor_name']],
+    floors: [['outlet_id', 'name']],
+    dining_areas: [['outlet_id', 'name']],
+    table_types: [['outlet_id', 'name']],
     restaurant_tables: [['outlet_id', 'table_number'], ['outlet_id', 'table_name']],
     kitchen_stations: [['outlet_id', 'name'], ['outlet_id', 'station_name']],
     kot_printers: [['outlet_id', 'name'], ['outlet_id', 'printer_name']],
@@ -90,7 +93,8 @@ async function findExistingMasterByNaturalKey(db, tableName, row, validCols, tra
             if (!hasCol(c))
                 return false;
             const v = row[c];
-            return v !== undefined && v !== null && String(v).trim() !== '';
+            return v != null && (tableName === 'customers' && c === 'customer_phone'
+                ? String(v) !== '' : String(v).trim() !== '');
         });
         if (!allPresent)
             continue;
@@ -101,6 +105,11 @@ async function findExistingMasterByNaturalKey(db, tableName, row, validCols, tra
             if (typeof val === 'number' || col === 'outlet_id') {
                 whereParts.push(`"${col}" = $${idx + 1}`);
                 bind.push(Number(val));
+            }
+            else if (tableName === 'customers' && col === 'customer_phone') {
+                // Match the exact value used by idx_customers_outlet_phone.
+                whereParts.push(`"${col}" = $${idx + 1}`);
+                bind.push(String(val));
             }
             else {
                 whereParts.push(`LOWER(TRIM("${col}"::text)) = LOWER(TRIM($${idx + 1}::text))`);

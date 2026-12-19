@@ -155,7 +155,10 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> with SingleTi
           exc.TextCellValue(it['unit']?.toString() ?? 'PCS'),
           exc.DoubleCellValue(double.tryParse('${it['current_stock'] ?? 0}') ?? 0.0),
           exc.TextCellValue(it['nearest_expiry_date']?.toString() ?? ''),
-          exc.IntCellValue(int.tryParse('${it['days_remaining'] ?? 0}') ?? 0),
+          if (it['nearest_expiry_date'] != null)
+            exc.IntCellValue(int.tryParse('${it['days_remaining']}') ?? 0)
+          else
+            exc.TextCellValue(''),
           exc.TextCellValue(it['status']?.toString() ?? 'HEALTHY'),
           exc.IntCellValue(int.tryParse('${it['batches_count'] ?? 1}') ?? 1),
           exc.TextCellValue(it['expiry_comparison']?.toString() ?? 'NORMAL'),
@@ -581,6 +584,8 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> with SingleTi
                 _filterChip('WARNING', 'Warning (<90d)'),
                 const SizedBox(width: 6),
                 _filterChip('HEALTHY', 'Safe (>90d)'),
+                const SizedBox(width: 6),
+                _filterChip('NO_EXPIRY', 'No Expiry'),
               ],
             ),
           ),
@@ -696,7 +701,7 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> with SingleTi
                       border: Border.all(color: statusColor.withOpacity(0.3)),
                     ),
                     child: Text(
-                      status,
+                      status == 'NO_EXPIRY' ? 'NO EXPIRY' : status,
                       style: TextStyle(
                         color: statusColor,
                         fontWeight: FontWeight.w800,
@@ -720,11 +725,13 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> with SingleTi
                     Icon(Icons.calendar_month_outlined, size: 15, color: const Color(0xFF475569)),
                     const SizedBox(width: 6),
                     Text(
-                      'Nearest Expiry: ${it['nearest_expiry_date'] ?? 'N/A'}',
+                      it['nearest_expiry_date'] == null
+                          ? 'No active expiry date'
+                          : 'Nearest Expiry: ${it['nearest_expiry_date']}',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                     ),
                     const SizedBox(width: 12),
-                    Container(
+                    if (it['nearest_expiry_date'] != null) Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
                         color: statusColor.withOpacity(0.1),
@@ -839,7 +846,8 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> with SingleTi
     ].where((p) => p.count > 0).toList();
 
     // Top items approaching expiry
-    final itemsSortedByDays = [..._items]..sort((a, b) => ((a['days_remaining'] ?? 0) as num).compareTo((b['days_remaining'] ?? 0) as num));
+    final itemsSortedByDays = _items.where((item) => item['nearest_expiry_date'] != null).toList()
+      ..sort((a, b) => (a['days_remaining'] as num).compareTo(b['days_remaining'] as num));
     final topApproaching = itemsSortedByDays.take(7).toList();
 
     return SingleChildScrollView(
@@ -1150,13 +1158,15 @@ class _ReceivingBatchLedgerDialogState extends State<_ReceivingBatchLedgerDialog
                             DataColumn(label: Text('Recv Qty', style: TextStyle(fontWeight: FontWeight.bold))),
                             DataColumn(label: Text('Sold Qty', style: TextStyle(fontWeight: FontWeight.bold))),
                             DataColumn(label: Text('Available', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Rate', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Purchase Rate', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Selling Rate', style: TextStyle(fontWeight: FontWeight.bold))),
                             DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
                           ],
                           rows: _ledger.map((row) {
                             final status = row['status'] ?? 'ACTIVE';
                             final color = _getStatusColor(status);
-                            final daysLeft = row['days_left'] ?? 0;
+                            final daysLeft = row['days_left'] as num?;
+                            final saleRate = num.tryParse('${row['sale_rate']}');
                             final available = NumberFormat.decimalPattern().format(row['qty_available'] ?? 0);
                             final sold = NumberFormat.decimalPattern().format(row['qty_sold'] ?? 0);
                             final recv = NumberFormat.decimalPattern().format(row['qty_received'] ?? 0);
@@ -1168,10 +1178,10 @@ class _ReceivingBatchLedgerDialogState extends State<_ReceivingBatchLedgerDialog
                                 DataCell(Text(row['receipt_date'] ?? '--')),
                                 DataCell(Text(row['supplier_name'] ?? '--')),
                                 DataCell(Text(row['batch_no'] ?? '--')),
-                                DataCell(Text(row['expiry_date'] ?? '--', style: const TextStyle(fontWeight: FontWeight.w600))),
+                                DataCell(Text(row['expiry_date'] ?? 'No expiry recorded', style: const TextStyle(fontWeight: FontWeight.w600))),
                                 DataCell(
                                   Text(
-                                    isSoldOut ? 'Sold Out' : (daysLeft < 0 ? 'Expired' : '$daysLeft d'),
+                                    daysLeft == null ? '—' : (daysLeft < 0 ? 'Expired' : '$daysLeft d'),
                                     style: TextStyle(fontWeight: FontWeight.bold, color: color),
                                   ),
                                 ),
@@ -1186,7 +1196,8 @@ class _ReceivingBatchLedgerDialogState extends State<_ReceivingBatchLedgerDialog
                                     ),
                                   ),
                                 ),
-                                DataCell(Text('${CurrencyService.symbol}${row['purchase_rate'] ?? 0}')),
+                                DataCell(Text(CurrencyService.format(num.tryParse('${row['purchase_rate']}') ?? 0))),
+                                DataCell(Text(saleRate == null ? 'Not recorded' : CurrencyService.format(saleRate))),
                                 DataCell(
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1195,7 +1206,7 @@ class _ReceivingBatchLedgerDialogState extends State<_ReceivingBatchLedgerDialog
                                       borderRadius: BorderRadius.circular(4),
                                     ),
                                     child: Text(
-                                      status,
+                                      status == 'NO_EXPIRY' ? 'NO EXPIRY' : status,
                                       style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 10),
                                     ),
                                   ),

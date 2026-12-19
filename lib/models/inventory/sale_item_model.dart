@@ -4,6 +4,7 @@ import 'tax_group_model.dart';
 
 class SaleItem {
   final int itemId;
+  final int? grnItemId;
   final String itemCode;
   final String itemName;
   final String hsnSacCode;
@@ -41,6 +42,7 @@ class SaleItem {
 
   SaleItem({
     required this.itemId,
+    this.grnItemId,
     required this.itemCode,
     required this.itemName,
     this.hsnSacCode = '',
@@ -134,6 +136,7 @@ class SaleItem {
 
     return SaleItem(
       itemId: itemId,
+      grnItemId: grnItemId,
       itemCode: itemCode,
       itemName: itemName,
       hsnSacCode: hsnSacCode ?? this.hsnSacCode,
@@ -174,6 +177,7 @@ class SaleItem {
   Map<String, dynamic> toJson() {
     return {
       'item_id': itemId,
+      if (grnItemId != null) 'grn_item_id': grnItemId,
       'item_code': itemCode,
       'item_name': itemName,
       'hsn_sac_code': hsnSacCode,
@@ -226,6 +230,7 @@ class SaleItem {
 
     return SaleItem(
       itemId: json['item_id'] ?? 0,
+      grnItemId: int.tryParse(json['grn_item_id']?.toString() ?? ''),
       itemCode: json['item_code'] ?? '',
       itemName: json['item_name'] ?? '',
       hsnSacCode: json['hsn_sac_code'] ?? json['hsn_code'] ?? json['hsn'] ?? '',

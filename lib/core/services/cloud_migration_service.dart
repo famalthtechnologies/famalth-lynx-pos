@@ -46,6 +46,7 @@ class CloudMigrationService {
     required String serverUrl,
     required String outletCode,
     String scope = 'OUTLET',
+    bool forCloudUpload = false,
   }) async {
     String cleanUrl = serverUrl.trim();
     if (cleanUrl.endsWith('/')) {
@@ -60,6 +61,7 @@ class CloudMigrationService {
         body: jsonEncode({
           'outlet_code': outletCode,
           'scope': 'OUTLET',
+          if (forCloudUpload) 'purpose': 'IMPORT',
         }),
       ).timeout(const Duration(seconds: 15));
 
@@ -190,12 +192,19 @@ class CloudMigrationService {
         body: bodyPayload,
       ).timeout(const Duration(minutes: 5));
 
+      if (response.statusCode == 413) {
+        return {
+          'success': false,
+          'message': 'The upload exceeds the cloud server’s size limit.',
+        };
+      }
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 200 && data['success'] == true) {
         return {
           'success': true,
           'message': data['message'] ?? 'Migration completed successfully!',
+          'deferred_stock_transfers': data['deferred_stock_transfers'] ?? [],
           'outlet_code': data['outlet_code'],
           'token': data['token'],
           'user': data['user'],
@@ -243,18 +252,14 @@ class CloudMigrationService {
       }
     }
 
-    // Keep existing baseUrl in server_config.json untouched across migration
-    final existingBaseUrl = AppConfig.baseUrl.trim().isNotEmpty
-        ? AppConfig.baseUrl
-        : cleanUrl;
-
     await AppConfig.saveConfig(
-      existingBaseUrl,
+      cleanUrl,
       currentOutlets.isNotEmpty ? currentOutlets : (outletCode.isNotEmpty ? [outletCode] : []),
     );
 
+    await TokenStorage.clear();
     if (token != null && token.isNotEmpty) {
-      await TokenStorage.save(token);
+      await TokenStorage.save(token, cleanUrl);
     }
     if (user != null) {
       await TokenStorage.saveUser(user);
@@ -265,27 +270,45 @@ class CloudMigrationService {
     }
   }
 
-  /// Pull store data from online cloud server into this local offline instance (Clean Wipe & Restore)
+  /// The active offline server, or this workstation when the app is on cloud.
+  static String get offlineDestinationUrl {
+    final host = Uri.tryParse(AppConfig.baseUrl)?.host.toLowerCase();
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1' ||
+        AppConfig.isClientPc) {
+      return AppConfig.baseUrl;
+    }
+    return 'http://127.0.0.1:3000';
+  }
+
+  /// Pull the cloud outlet into the offline backend.
   static Future<Map<String, dynamic>> pullOnlineToOffline({
     required String cloudUrl,
+    required String offlineUrl,
     required String outletCode,
     String? adminPassword,
     String scope = 'OUTLET',
     String? otp,
   }) async {
     try {
-      final res = await ApiClient.post('/api/public/migration/sync-online-to-offline', {
-        'cloud_url': cloudUrl,
-        'outlet_code': outletCode,
-        'admin_password': adminPassword,
-        'scope': 'OUTLET',
-        if (otp != null && otp.isNotEmpty) 'otp': otp,
-      });
+      final uri = Uri.parse(offlineUrl).resolve('/api/public/migration/sync-online-to-offline');
+      final response = await http.post(
+        uri,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'cloud_url': cloudUrl,
+          'outlet_code': outletCode,
+          'admin_password': adminPassword,
+          'scope': scope,
+          if (otp != null && otp.isNotEmpty) 'otp': otp,
+        }),
+      ).timeout(const Duration(minutes: 5));
+      final res = jsonDecode(response.body);
 
-      if (res['success'] == true) {
+      if (response.statusCode == 200 && res['success'] == true) {
         return {
           'success': true,
           'message': res['message'] ?? 'Online data downloaded and restored offline successfully!',
+          'deferred_stock_transfers': res['deferred_stock_transfers'] ?? [],
           'outlet_code': res['outlet_code'] ?? outletCode,
           'token': res['token'],
           'user': res['user'],
@@ -294,14 +317,14 @@ class CloudMigrationService {
       } else {
         return {
           'success': false,
-          'message': res['message'] ?? 'Failed to restore online data to offline system.',
+          'message': res['message'] ?? 'Offline server returned HTTP ${response.statusCode}.',
         };
       }
     } catch (e) {
       debugPrint('[MIGRATION] Pull online to offline failed: $e');
       return {
         'success': false,
-        'message': 'Migration failed: $e',
+        'message': 'Could not complete the restore at $offlineUrl: $e',
       };
     }
   }

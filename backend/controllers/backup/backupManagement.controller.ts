@@ -11,14 +11,14 @@ import os from 'os';
 import { pipeline } from 'stream/promises';
 import { createCompleteBackup, restoreCompleteBackup } from '../../services/enterpriseBackup.service';
 import { downloadVerifiedOutletBackup } from '../../modules/restore';
-import { sendToGoogleScript } from '../../modules/driveService';
+import { sendToGoogleScript, uploadFambakToDrive } from '../../modules/driveService';
 import sysConfig from '../../utils/configManager';
 import { findRecoveryOutlet, usesControlPlaneRecovery } from '../public/recoveryDirectory';
 import { captureCompleteOutlet, completeOutletFormat, restoreCompleteOutlet } from '../../services/completeOutletBackup.service';
 import { canonicalBackupOutlet, getOutletBackupKey, portableArchiveOutlet, sealPortableBackup } from '../../services/outletBackupKeys';
 import { gzip } from 'zlib';
 import { promisify } from 'util';
-const { sendMail } = require('../../services/email.service');
+import { sendMail } from '../../services/email.service';
 const jwtUtil = require('../../utils/jwt.util');
 const { isCloudEnvironment } = require('../../utils/backupTracker');
 const { getBaseUrl } = require('../../utils/urlHelper');
@@ -31,9 +31,18 @@ const gzipArchive = promisify(gzip);
 const completeOutletUploadLimit = 100 * 1024 * 1024;
 const completeOutletDecodedLimit = 256 * 1024 * 1024;
 
+function isSoftwareOwner(req: Request): boolean {
+  return req.user?.is_control_plane === true && req.user.role === 'SUPER_ADMIN' && req.user.reseller_id == null;
+}
+
+function canManageOutletBackup(req: Request): boolean {
+  return isSoftwareOwner(req) || (['ADMIN', 'OWNER'].includes(String(req.user?.role).toUpperCase()) &&
+    Number(req.outlet?.id) > 0 && Number(req.user?.outlet_id) === Number(req.outlet?.id));
+}
+
 async function consoleOutlet(req: Request, res: Response) {
-  if (!['SUPER_ADMIN', 'ENTERPRISE_ADMIN'].includes(String(req.user?.role || '').toUpperCase())) {
-    res.status(403).json({ success: false, message: 'Enterprise administrator access required.' });
+  if (!isSoftwareOwner(req)) {
+    res.status(403).json({ success: false, message: 'Software Owner Console access is required.' });
     return null;
   }
   const id = Number(req.params.outletId);
@@ -42,12 +51,12 @@ async function consoleOutlet(req: Request, res: Response) {
     return null;
   }
   const db = req.propertyDb.sequelize || req.propertyDb;
-  const [outlet] = await db.query('SELECT id, outlet_code FROM public.outlets WHERE id = $1', { bind: [id], type: QueryTypes.SELECT });
+  const [outlet] = await db.query('SELECT id, outlet_code, contact_email FROM public.outlets WHERE id = $1', { bind: [id], type: QueryTypes.SELECT });
   if (!outlet?.outlet_code) {
     res.status(404).json({ success: false, message: 'The selected outlet was not found.' });
     return null;
   }
-  return { db, id, code: String(outlet.outlet_code) };
+  return { db, id, code: String(outlet.outlet_code), email: String(outlet.contact_email || '').trim() };
 }
 
 function formatBytes(bytes: number, decimals: number = 2): string {
@@ -80,7 +89,8 @@ export class BackupManagementController {
       const snapshot = await captureCompleteOutlet(outlet.db, outlet.id, outlet.code);
       const totalRecords = Object.values(snapshot).reduce((sum, entry) => sum + entry.count, 0);
       const json = JSON.stringify({
-        format: completeOutletFormat, outletId: outlet.id, outletCode: outlet.code, snapshot,
+        format: completeOutletFormat, outletId: outlet.id, outletCode: outlet.code,
+        exportedAt: new Date().toISOString(), snapshot,
       });
       if (Buffer.byteLength(json) > completeOutletDecodedLimit) {
         return res.status(413).json({ success: false, message: 'This outlet exceeds the console archive data limit.' });
@@ -93,10 +103,29 @@ export class BackupManagementController {
       const timestamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
       const filename = `outlet_backup_${outlet.code}_${timestamp}-complete-${crypto.randomBytes(4).toString('hex')}.fambak`;
       const { backupsDir } = StorageQuotaService.getTenantStoragePaths(outlet.code);
-      await fsPromises.writeFile(path.join(backupsDir, filename), bytes, { flag: 'wx', mode: 0o600 });
+      const filePath = path.join(backupsDir, filename);
+      await fsPromises.writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+      const driveStatus = req.body?.saveToDrive === true
+        ? await uploadFambakToDrive(filePath, filename, outlet.code)
+        : undefined;
+      let emailStatus: { success: boolean; message: string } | undefined;
+      if (req.body?.sendEmailLink === true) {
+        emailStatus = { success: false, message: 'No registered outlet email is available.' };
+        if (outlet.email) {
+          try {
+            const sent = await BackupManagementController.sendDisasterRecoveryEmail({
+              activeDb: outlet.db, filePath, filename, recipientEmail: outlet.email,
+              outletId: outlet.id, outletCode: outlet.code, scope: 'OUTLET', req,
+            });
+            emailStatus = { success: sent.success, message: sent.message };
+          } catch (_) {
+            emailStatus = { success: false, message: 'The backup is ready, but its email link could not be sent.' };
+          }
+        }
+      }
       storageStatsCache.clear();
       return res.json({ success: true, message: `Exported ${totalRecords} outlet records.`, data: {
-        filename, totalRecords, downloadUrl: `/api/backup/download/${encodeURIComponent(filename)}`,
+        filename, totalRecords, driveStatus, emailStatus, downloadUrl: `/api/backup/download/${encodeURIComponent(filename)}`,
       } });
     } catch (err: any) {
       console.error('exportCompleteOutlet error:', err);
@@ -252,8 +281,7 @@ export class BackupManagementController {
       const outletMeta = req.outlet;
       const outletId = Number(outletMeta?.id);
       const outletCode = String(outletMeta?.outlet_code || outletMeta?.code || `OUT_${outletId}`);
-      const role = String(req.user?.role || '').toUpperCase();
-      if (!outletId || (!['SUPER_ADMIN', 'ENTERPRISE_ADMIN'].includes(role) && outletId !== Number(req.user?.outlet_id))) {
+      if (!outletId || !canManageOutletBackup(req)) {
         return res.status(403).json({ success: false, message: 'You can only back up your own outlet.' });
       }
 
@@ -288,8 +316,10 @@ export class BackupManagementController {
       }
 
       const activeDb = (req as any).propertyDb;
-      const isSuperAdmin = req.user?.is_control_plane === true &&
-        req.user.role === 'SUPER_ADMIN' && req.user.reseller_id == null;
+      const isSuperAdmin = isSoftwareOwner(req);
+      if (!isSuperAdmin && !['ADMIN', 'OWNER'].includes(String(req.user?.role).toUpperCase())) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       if (enterpriseZipName.test(filename)) {
         if (!isSuperAdmin) return res.status(403).json({ success: false, message: 'Enterprise administrator access required.' });
         const file = path.join(enterpriseBackupDir, filename);
@@ -321,10 +351,12 @@ export class BackupManagementController {
    */
   public static async restoreTenantBackup(req: Request, res: Response) {
     try {
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const activeDb = (req as any).propertyDb;
       let targetOutletId = Number(req.body?.targetOutletId || (req as any).outlet_id || req.user?.outlet_id || 1);
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = isSoftwareOwner(req);
       const outletCode = String((req as any).outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
 
       if (!isSuperAdmin && req.user?.outlet_id) {
@@ -376,9 +408,11 @@ export class BackupManagementController {
    */
   public static async deleteBackup(req: Request, res: Response) {
     try {
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const filename = String(req.params.filename || '');
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = isSoftwareOwner(req);
       const outletCode = String((req as any).outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
 
       BackupManagementController.invalidateStatsCache();
@@ -403,8 +437,7 @@ export class BackupManagementController {
    */
   public static async createSystemBackup(req: Request, res: Response) {
     try {
-      const userRole = String(req.user?.role || '').toUpperCase();
-      if (userRole !== 'SUPER_ADMIN' && userRole !== 'ENTERPRISE_ADMIN') {
+      if (!isSoftwareOwner(req)) {
         return res.status(403).json({ success: false, message: 'Only Super Admins can take full system backups.' });
       }
 
@@ -432,8 +465,7 @@ export class BackupManagementController {
   public static async restoreSystemBackup(req: Request, res: Response) {
     let temp: string | undefined;
     try {
-      const userRole = String(req.user?.role || '').toUpperCase();
-      if (userRole !== 'SUPER_ADMIN' && userRole !== 'ENTERPRISE_ADMIN') {
+      if (!isSoftwareOwner(req)) {
         return res.status(403).json({ success: false, message: 'Only Super Admins can restore full system backups.' });
       }
 
@@ -471,6 +503,9 @@ export class BackupManagementController {
    */
   public static async createFambakBackup(req: Request, res: Response) {
     try {
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const activeDb = (req as any).propertyDb;
       const ip = req.ip || req.socket?.remoteAddress || '';
       const isLoopback =
@@ -479,8 +514,7 @@ export class BackupManagementController {
         ip.includes('localhost') ||
         req.hostname === 'localhost' ||
         req.hostname === '127.0.0.1';
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isMasterAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isMasterAdmin = isSoftwareOwner(req);
 
       const isCloud = isCloudEnvironment();
       const scope: 'ALL' | 'OUTLET' = (String(req.body?.scope || 'OUTLET').toUpperCase() === 'ALL') ? 'ALL' : 'OUTLET';
@@ -517,8 +551,11 @@ export class BackupManagementController {
         saveToDrive,
       });
 
-      let emailResult: any = null;
-      const recipientEmail = String(req.body?.recipientEmail || (req.body?.sendEmailLink ? (req.user?.email || process.env.ADMIN_EMAIL) : '') || '').trim();
+      let emailResult: { success: boolean; message: string } | null = req.body?.sendEmailLink
+        ? { success: false, message: 'No recipient email is available for this backup.' }
+        : null;
+      const recipientEmail = String(req.body?.recipientEmail ||
+        (req.body?.sendEmailLink ? (req.outlet?.contact_email || req.user?.email || process.env.ADMIN_EMAIL) : '') || '').trim();
       if (recipientEmail && recipientEmail.includes('@')) {
         try {
           emailResult = await BackupManagementController.sendDisasterRecoveryEmail({
@@ -532,6 +569,7 @@ export class BackupManagementController {
             scope,
           });
         } catch (eErr: any) {
+          emailResult = { success: false, message: 'Backup created, but its email link could not be sent.' };
           console.warn('Auto-email backup link failed:', eErr.message);
         }
       }
@@ -541,7 +579,7 @@ export class BackupManagementController {
         message: scope === 'ALL'
           ? `Complete Enterprise backup (.fambak) secured successfully (${result.totalRecords} records across all outlets).`
           : `Granular outlet backup (.fambak) for ${outletCode} secured successfully (${result.totalRecords} records).`,
-        data: result,
+        data: { ...result, emailStatus: emailResult && { success: emailResult.success, message: emailResult.message } },
       });
     } catch (err: any) {
       console.error('createFambakBackup error:', err);
@@ -558,8 +596,10 @@ export class BackupManagementController {
    */
   public static async inspectBackupManifest(req: Request, res: Response) {
     try {
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = isSoftwareOwner(req);
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const outletCode = String((req as any).outlet_code || req.user?.outlet_code || req.outlet?.outlet_code || req.outlet?.code || '');
 
       const { base64, filename } = req.body;
@@ -579,6 +619,10 @@ export class BackupManagementController {
       }
 
       const manifest = await TenantBackupService.inspectBackupManifest(fileBuffer);
+      if (!isSuperAdmin && (manifest.scope !== 'OUTLET' || manifest.outlets.length !== 1 ||
+          canonicalBackupOutlet(manifest.outlets[0].code) !== canonicalBackupOutlet(outletCode))) {
+        return res.status(403).json({ success: false, message: 'Select a backup of your own outlet.' });
+      }
 
       return res.json({
         success: true,
@@ -595,11 +639,7 @@ export class BackupManagementController {
 
   public static async downloadOutletDriveBackup(req: Request, res: Response) {
     const outletCode = String(req.outlet?.outlet_code || '').trim();
-    const role = String(req.user?.role || '').toUpperCase();
-    const isEnterprise = role === 'SUPER_ADMIN' || role === 'ENTERPRISE_ADMIN';
-    const isOwnOutletAdmin = ['ADMIN', 'OWNER'].includes(role) &&
-      Number(req.user?.outlet_id) === Number(req.outlet?.id);
-    if (!outletCode || (!isEnterprise && !isOwnOutletAdmin)) {
+    if (!outletCode || !canManageOutletBackup(req)) {
       return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
     }
     try {
@@ -624,9 +664,11 @@ export class BackupManagementController {
    */
   public static async restoreFambakBackup(req: Request, res: Response) {
     try {
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const activeDb = (req as any).propertyDb;
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = isSoftwareOwner(req);
       const ip = req.ip || req.socket?.remoteAddress || '';
       const isLoopback =
         ip.includes('127.0.0.1') ||
@@ -634,7 +676,7 @@ export class BackupManagementController {
         ip.includes('localhost') ||
         req.hostname === 'localhost' ||
         req.hostname === '127.0.0.1';
-      const isMasterAdmin = (userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN');
+      const isMasterAdmin = isSuperAdmin;
       const isLocalServerSuperAdmin = isMasterAdmin && isLoopback;
 
       const isCloud = isCloudEnvironment();
@@ -762,7 +804,9 @@ export class BackupManagementController {
    */
   public static async listCloudBackups(req: Request, res: Response) {
     try {
-      const userRole = String(req.user?.role || '').toUpperCase();
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const ip = req.ip || req.socket?.remoteAddress || '';
       const isLoopback =
         ip.includes('127.0.0.1') ||
@@ -772,11 +816,11 @@ export class BackupManagementController {
         req.hostname === '127.0.0.1';
 
       // Enterprise super-admin visibility only applies to local server loopback:
-      const isLocalServerSuperAdmin = (userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN') && isLoopback;
+      const isLocalServerSuperAdmin = isSoftwareOwner(req) && isLoopback;
 
       const requestedScope = String(req.query?.scope || '').toUpperCase();
       const outletCode = String(
-        req.query?.outlet_code ||
+        (isSoftwareOwner(req) ? req.query?.outlet_code : req.outlet?.outlet_code) ||
         (req as any).outlet_code ||
         req.user?.outlet_code ||
         req.outlet?.outlet_code ||
@@ -865,19 +909,11 @@ export class BackupManagementController {
     const downloadUrl = `${baseUrl}/api/backup/email-download?token=${encodeURIComponent(downloadToken)}`;
 
     let offsiteS3Status = false;
-    let offsiteDriveStatus: any = null;
 
     try {
       const { isS3Configured, uploadBackupToS3 } = require('../../modules/s3BackupService');
       if (filePath && isS3Configured()) {
         offsiteS3Status = await uploadBackupToS3(filePath, path.basename(filename));
-      }
-    } catch (_) {}
-
-    try {
-      const { uploadFambakToDrive } = require('../../modules/driveService');
-      if (filePath) {
-        offsiteDriveStatus = await uploadFambakToDrive(filePath, path.basename(filename), outletCode);
       }
     } catch (_) {}
 
@@ -946,10 +982,6 @@ export class BackupManagementController {
           <td class="value">${offsiteS3Status ? '✅ Uploaded & Redundant' : 'Not configured'}</td>
         </tr>
         <tr>
-          <td class="label">Google Drive Cloud</td>
-          <td class="value">${offsiteDriveStatus?.success ? '✅ Redundant Copy Stored' : (offsiteDriveStatus?.message || 'Offline / Skipped')}</td>
-        </tr>
-        <tr>
           <td class="label">Token Validity</td>
           <td class="value">Expires in 7 days (JWT Signed)</td>
         </tr>
@@ -1002,9 +1034,11 @@ export class BackupManagementController {
    */
   public static async emailBackupLink(req: Request, res: Response) {
     try {
+      if (!canManageOutletBackup(req)) {
+        return res.status(403).json({ success: false, message: 'Outlet administrator access is required.' });
+      }
       const activeDb = (req as any).propertyDb;
-      const userRole = String(req.user?.role || '').toUpperCase();
-      const isSuperAdmin = userRole === 'SUPER_ADMIN' || userRole === 'ENTERPRISE_ADMIN';
+      const isSuperAdmin = isSoftwareOwner(req);
       const outletCode = String(
         (isSuperAdmin ? req.body?.outletCode : undefined) ||
         (req as any).outlet_code ||
@@ -1017,6 +1051,7 @@ export class BackupManagementController {
       const filename = String(req.body?.filename || '').trim();
       const recipientEmail = String(
         req.body?.recipientEmail ||
+        req.outlet?.contact_email ||
         req.user?.email ||
         process.env.ADMIN_EMAIL ||
         process.env.EMAIL_USER ||
@@ -1051,7 +1086,7 @@ export class BackupManagementController {
       });
 
       return res.json({
-        success: true,
+        success: emailResult.success,
         message: emailResult.message,
         downloadUrl: emailResult.downloadUrl,
         expiresAt: emailResult.expiresAt,
@@ -1110,8 +1145,13 @@ export class BackupManagementController {
         (req as any).propertyDb, filename, payload.outletCode, true
       );
 
-      if (!filePath && (!fileBuffer?.length ||
-          crypto.createHash('sha256').update(fileBuffer).digest('hex') !== payload.checksum)) {
+      const hash = crypto.createHash('sha256');
+      if (filePath) {
+        for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+      } else if (fileBuffer) {
+        hash.update(fileBuffer);
+      }
+      if ((!filePath && !fileBuffer?.length) || hash.digest('hex') !== payload.checksum) {
         return res.status(404).send(`
           <div style="font-family: sans-serif; padding: 40px; text-align: center;">
             <h2 style="color: #dc2626;">Backup Archive Not Found</h2>

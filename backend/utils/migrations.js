@@ -6593,6 +6593,47 @@ COMMIT;
         ALTER TABLE payment_methods ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN updated_at SET NOT NULL;
       `);
         }
+    },
+    {
+        version: 173,
+        description: 'Track the receiving batch selected for a sale line',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE sales_items ADD COLUMN IF NOT EXISTS grn_item_id INTEGER
+            REFERENCES goods_receipt_items(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_sales_items_grn_item
+            ON sales_items(grn_item_id) WHERE grn_item_id IS NOT NULL;
+      `);
+        }
+    },
+    {
+        version: 174,
+        description: 'Align stock ledger identifier lengths with the property model',
+        up: async (db) => {
+            await db.query(`
+        ALTER TABLE stock_ledger
+          ALTER COLUMN item_code TYPE VARCHAR(255),
+          ALTER COLUMN txn_type TYPE VARCHAR(255),
+          ALTER COLUMN ref_no TYPE VARCHAR(255);
+      `);
+        }
+    },
+    {
+        version: 175,
+        description: 'Preserve stock transfers with an unresolved destination link during outlet migration',
+        up: async (db) => {
+            await db.query(`
+        CREATE TABLE IF NOT EXISTS deferred_migration_stock_transfers (
+          outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+          transfer_no VARCHAR(50) NOT NULL,
+          peer_outlet_code VARCHAR(64),
+          header JSONB NOT NULL,
+          items JSONB NOT NULL,
+          captured_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (outlet_id, transfer_no)
+        );
+      `);
+        }
     }
 ];
 exports.default = exports.migrations;

@@ -491,7 +491,9 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                             const DataColumn(label: Text('Item')),
                             const DataColumn(label: Text('Unit')),
                             const DataColumn(label: Text('Qty')),
-                            const DataColumn(label: Text('Rate')),
+                            const DataColumn(label: Text('Purchase Rate')),
+                            const DataColumn(label: Text('Selling Rate')),
+                            const DataColumn(label: Text('Expiry')),
                             const DataColumn(label: Text('Amount')),
                             DataColumn(label: Text(CountryTaxHelper.taxPercentLabel(country, taxMode))),
                             DataColumn(label: Text(CountryTaxHelper.taxAmountLabel(country, taxMode))),
@@ -504,6 +506,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                                 DataCell(Text(e.unit)),
                                 DataCell(Text(e.qty.toString())),
                                 DataCell(Text(CurrencyService.format(e.rate))),
+                                DataCell(Text(e.saleRate == null ? 'Not recorded' : CurrencyService.format(e.saleRate!))),
+                                DataCell(Text(e.expiryDate == null ? '—' : DateFormat('dd-MMM-yyyy').format(e.expiryDate!))),
                                 DataCell(Text(CurrencyService.format(e.amount))),
                                 DataCell(Text(e.gst.toString())),
                                 DataCell(Text(CurrencyService.format(e.taxAmount))),
@@ -669,6 +673,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
         DataCell(Text(e.unit)),
         DataCell(Text(e.qty.toString())),
         DataCell(Text(CurrencyService.format(e.rate))),
+                                DataCell(Text(e.saleRate == null ? 'Not recorded' : CurrencyService.format(e.saleRate!))),
+                                DataCell(Text(e.expiryDate == null ? '—' : DateFormat('dd-MMM-yyyy').format(e.expiryDate!))),
         DataCell(Text(e.gst.toStringAsFixed(0))),
         DataCell(Text(
           CurrencyService.format(e.netAmount),
@@ -756,6 +762,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
     sheet.setColumnWidth(5, 15);
     sheet.setColumnWidth(6, 15);
     sheet.setColumnWidth(7, 15);
+    sheet.setColumnWidth(8, 15);
+    sheet.setColumnWidth(9, 15);
     // ================= GROUP LOOP =================
     for (final entry in ctrl.groupFilteredByInvoice.entries) {
       final invNo = entry.key;
@@ -791,7 +799,9 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
         "Item",
         "Unit",
         "Qty",
-        "Rate",
+        "Purchase Rate",
+        "Selling Rate",
+        "Expiry",
         "Amount",
         CountryTaxHelper.taxPercentLabel(sysCountry, sysTaxMode),
         CountryTaxHelper.taxAmountLabel(sysCountry, sysTaxMode),
@@ -830,10 +840,14 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
         setCell(1, exc.TextCellValue(e.unit));
         setCell(2, exc.DoubleCellValue(e.qty));
         setCell(3, exc.DoubleCellValue(e.rate));
-        setCell(4, exc.DoubleCellValue(e.amount));
-        setCell(5, exc.DoubleCellValue(e.gst));
-        setCell(6, exc.DoubleCellValue(e.taxAmount));
-        setCell(7, exc.DoubleCellValue(e.netAmount));
+        setCell(4, e.saleRate == null
+            ? exc.TextCellValue('Not recorded') : exc.DoubleCellValue(e.saleRate!));
+        setCell(5, exc.TextCellValue(e.expiryDate == null
+            ? '' : DateFormat('dd-MMM-yyyy').format(e.expiryDate!)));
+        setCell(6, exc.DoubleCellValue(e.amount));
+        setCell(7, exc.DoubleCellValue(e.gst));
+        setCell(8, exc.DoubleCellValue(e.taxAmount));
+        setCell(9, exc.DoubleCellValue(e.netAmount));
 
         invoiceTotal += e.netAmount;
         row++;
@@ -844,21 +858,21 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
 
       if (invRoundOff.abs() > 0.001) {
         sheet
-            .cell(exc.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: row))
+            .cell(exc.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: row))
             .value = exc.TextCellValue('Round Off');
         sheet
-            .cell(exc.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: row))
+            .cell(exc.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: row))
             .value = exc.DoubleCellValue(invRoundOff);
         row++;
       }
 
       // Invoice Total
       sheet
-          .cell(exc.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: row))
+          .cell(exc.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: row))
           .value = exc.TextCellValue('Invoice Total');
 
       sheet
-          .cell(exc.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: row))
+          .cell(exc.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: row))
           .value = exc.DoubleCellValue(finalInvTotal);
       row += 2;
     }
@@ -1036,7 +1050,9 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
               "Item",
               "Unit",
               "Qty",
-              "Rate",
+              "Purchase Rate",
+              "Selling Rate",
+              "Expiry",
               "Amount",
               CountryTaxHelper.taxPercentLabel(sysCountry, sysTaxMode),
               CountryTaxHelper.taxAmountLabel(sysCountry, sysTaxMode),
@@ -1049,6 +1065,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                 e.unit,
                 e.qty.toString(),
                 e.rate.toStringAsFixed(2),
+                e.saleRate?.toStringAsFixed(2) ?? 'Not recorded',
+                e.expiryDate == null ? '-' : DateFormat('dd-MMM-yyyy').format(e.expiryDate!),
                 PosInvoicePrinter.formatMoney(e.amount),
                 '${e.gst.toStringAsFixed(0)}%',
                 PosInvoicePrinter.formatMoney(e.taxAmount),
@@ -1073,6 +1091,8 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                   5: pw.Alignment.centerRight,
                   6: pw.Alignment.centerRight,
                   7: pw.Alignment.centerRight,
+                  8: pw.Alignment.centerRight,
+                  9: pw.Alignment.centerRight,
                 },
                 rowDecoration: const pw.BoxDecoration(color: PdfColors.white),
                 oddRowDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#F8FAFC')),
@@ -1086,7 +1106,9 @@ class _StockInReportScreenState extends State<StockInReportScreen> {
                   4: pw.FlexColumnWidth(1.2),
                   5: pw.FlexColumnWidth(0.8),
                   6: pw.FlexColumnWidth(1.0),
-                  7: pw.FlexColumnWidth(1.2),
+                  7: pw.FlexColumnWidth(0.8),
+                  8: pw.FlexColumnWidth(1.0),
+                  9: pw.FlexColumnWidth(1.2),
                 },
               ),
             );

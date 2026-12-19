@@ -219,9 +219,20 @@ async function uploadFambakToDrive(filePath, fileName, outletCode) {
             mimeType: 'application/octet-stream',
             base64: base64Data
         }, 5 * 60_000);
-        await cleanOldBackups(folderId).catch(() => { });
         log('Fambak archive ' + fileName + ' stored on Google Drive (File ID: ' + (res?.fileId || 'ok') + ')');
-        return { success: true, message: 'Backup successfully stored on Google Drive!', fileId: res?.fileId };
+        let verified = false;
+        try {
+            const stored = await sendToGoogleScript({ action: 'download_latest_backup', folderId, format: 'fambak' });
+            verified = stored.filename === fileName && typeof stored.base64 === 'string' &&
+                Buffer.from(stored.base64, 'base64').toString('base64') === base64Data;
+        }
+        catch (_) { }
+        if (verified)
+            await cleanOldBackups(folderId).catch(() => { });
+        return {
+            success: true, verified, fileId: res?.fileId,
+            message: verified ? 'Google Drive copy verified.' : 'Uploaded to Google Drive. The uploaded file could not be verified.',
+        };
     }
     catch (err) {
         console.warn('[DRIVE_SERVICE] uploadFambakToDrive error:', err.message);

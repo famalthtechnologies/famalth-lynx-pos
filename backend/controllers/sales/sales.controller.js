@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const subscriptionUsage_service_1 = require("../../services/subscriptionUsage.service");
+const saleBatchStock_service_1 = require("../../services/saleBatchStock.service");
 const outletCountry_1 = require("../../utils/outletCountry");
 const localTax_service_1 = require("../../services/localTax.service");
 const currency_1 = require("../../utils/currency");
@@ -771,6 +772,7 @@ INNER JOIN sales_items si
     ON si.sale_id = sh.id
 WHERE sh.outlet_id = :outlet_id
   AND sh.sale_date >= :start_date AND sh.sale_date <= :end_date
+  AND sh.status = 'COMPLETED'
   AND COALESCE(sh.is_deleted, FALSE) = FALSE
   AND sh.notes LIKE :subscription_note
   AND si.item_id = :item_id
@@ -796,9 +798,10 @@ async function loadSubscriptionConsumptionRows(req, subscription, transaction = 
     const autoSales = await req.propertyDb.models.sales_headers.findAll({
         where: {
             outlet_id: req.user.outlet_id,
+            status: 'COMPLETED',
             is_deleted: false,
             notes: {
-                [Op.iLike]: `%[SUBSCRIPTION_AUTO] subscription_id=${subscription.id}%`
+                [Op.iLike]: `[SUBSCRIPTION_AUTO] subscription_id=${subscription.id} | %`
             }
         },
         include: [
@@ -1001,7 +1004,7 @@ async function allocateMilkSubscriptionCoverage({ req, header, items, transactio
         isFreeAllocation: false
     };
 }
-async function collectPreSplitSubscriptionAllocation({ req, header, items, transaction }) {
+async function collectPreSplitSubscriptionAllocation({ req, header, items, transaction, requireFullCoverage = false }) {
     const identity = normalizeCustomerIdentity(header);
     const saleDate = header.sale_date || new Date();
     const saleDateKey = formatDateLocalYmd(saleDate);
@@ -1134,6 +1137,11 @@ async function collectPreSplitSubscriptionAllocation({ req, header, items, trans
             const left = '0.00';
             const err = new Error(`${bucket.itemName || 'Subscription item'} daily free limit already used. Remaining free qty today: ${left}`);
             err.status = 400;
+            throw err;
+        }
+        if (requireFullCoverage && toRoundedAmount(coveredQty) < toRoundedAmount(bucket.freeQty)) {
+            const err = new Error('Subscription coverage changed. Reload the draft before checkout.');
+            err.status = 409;
             throw err;
         }
         const excessQty = Math.max(bucket.cartQty - coveredQty, 0);
@@ -1496,6 +1504,9 @@ async function getSubscriptionSchemeTotals(subscription) {
 async function persistMilkSubscriptionConsumptions({ req, transaction, sale, consumptions }) {
     if (!Array.isArray(consumptions) || consumptions.length === 0) {
         return;
+    }
+    if (sale.status !== 'COMPLETED') {
+        throw new Error('Subscription usage requires a completed bill.');
     }
     for (const row of consumptions) {
         await req.propertyDb.models.milk_subscription_consumptions.create({
@@ -2331,6 +2342,9 @@ async function createSaleVersion({ req, transaction, header, items, overrides = 
         }) : [];
         itemMasterMap = new Map(itemMasters.map(item => [item.id, item]));
     }
+    if (status === 'COMPLETED') {
+        await (0, saleBatchStock_service_1.validateSaleBatchStock)(req.propertyDb, outlet_id, saleItems, transaction, overrides.previous_sale_id);
+    }
     let totalQty = 0;
     let subTotal = 0;
     let itemsTaxableTotal = 0;
@@ -2611,6 +2625,7 @@ async function createSaleVersion({ req, transaction, header, items, overrides = 
         const schemeDiscountPerUnit = toAmount(row.scheme_discount_per_unit ?? (lineDiscount / (qty || 1)));
         salesItemRows.push({
             sale_id: null,
+            grn_item_id: Number(row.grn_item_id) || null,
             item_id: row.item_id,
             item_code: row.item_code,
             item_name: row.item_name,
@@ -3957,7 +3972,7 @@ async function recordSubscriptionCheckout({ req, transaction, sale, header, allo
         sale: sale,
         consumptions: allocation.consumptions
     });
-    if (allocation.totalCoveredAmount > 0) {
+    if (allocation.consumptions.length > 0) {
         const coverages = Array.isArray(allocation.subscriptionCoverages)
             ? allocation.subscriptionCoverages
             : [{
@@ -4064,7 +4079,16 @@ exports.modifySale = async (req, res) => {
                 message: 'This bill has already been modified. Open the latest version to edit again.'
             });
         }
-        const isDraftConversion = (currentSale.status || '').toUpperCase() === 'DRAFT' && status === 'COMPLETED';
+        const isDraft = (currentSale.status || '').toUpperCase() === 'DRAFT';
+        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
+        if (isDraft && subscriptionMarker && status !== 'DRAFT' && status !== 'COMPLETED') {
+            await t.rollback();
+            return res.status(409).json({
+                success: false,
+                message: 'Complete checkout to issue a subscription delivery bill.'
+            });
+        }
+        const isDraftConversion = isDraft && status === 'COMPLETED';
         if (isDraftConversion) {
             const resolved = await numberingHelper.resolveNextNumber({
                 req,
@@ -4102,7 +4126,6 @@ exports.modifySale = async (req, res) => {
         if (currentSale.notes && currentSale.notes.includes('Auto-generated from delivery order #')) {
             headerForModify.notes = currentSale.notes;
         }
-        const subscriptionMarker = String(currentSale.notes || '').match(/^\[SUBSCRIPTION_AUTO\] subscription_id=\d+ \| /)?.[0];
         if (subscriptionMarker && !String(headerForModify.notes || '').startsWith(subscriptionMarker)) {
             headerForModify.notes = subscriptionMarker + (headerForModify.notes || '');
         }
@@ -4111,7 +4134,8 @@ exports.modifySale = async (req, res) => {
                 req,
                 header: headerForModify,
                 items: saleItemsRaw,
-                transaction: t
+                transaction: t,
+                requireFullCoverage: true
             })
             : null;
         const saleItems = status === 'COMPLETED' && !itemsPreSplit
@@ -5305,7 +5329,8 @@ exports.getSaleDetails = async (req, res) => {
         creditNotes.forEach(cn => {
             if (Array.isArray(cn.items)) {
                 cn.items.forEach(it => {
-                    alreadyReturned[it.item_id] = (alreadyReturned[it.item_id] || 0) + Number(it.qty);
+                    const key = it.sale_item_id ? `line:${it.sale_item_id}` : it.item_id;
+                    alreadyReturned[key] = (alreadyReturned[key] || 0) + Number(it.qty);
                 });
             }
         });
@@ -5353,7 +5378,7 @@ exports.getSaleDetails = async (req, res) => {
                 brand: item.brand || (item.item ? item.item.brand : null),
                 modifier_details: Array.isArray(modDetails) ? modDetails : (item.modifier_details || []),
                 modifier_objects: Array.isArray(modObjs) ? modObjs : (item.modifier_objects || []),
-                returned_qty: alreadyReturned[item.item_id] || 0
+                returned_qty: alreadyReturned[item.grn_item_id ? `line:${item.id}` : item.item_id] || 0
             };
         });
         // Resolve scheme name and details if missing
@@ -7315,7 +7340,8 @@ exports.returnSale = async (req, res) => {
         for (const cn of existingCNs) {
             if (Array.isArray(cn.items)) {
                 for (const it of cn.items) {
-                    alreadyReturned[it.item_id] = (alreadyReturned[it.item_id] || 0) + Number(it.qty);
+                    const key = it.sale_item_id ? `line:${it.sale_item_id}` : it.item_id;
+                    alreadyReturned[key] = (alreadyReturned[key] || 0) + Number(it.qty);
                 }
             }
         }
@@ -7330,14 +7356,17 @@ exports.returnSale = async (req, res) => {
         let cnNetAmount = 0;
         // Revert stock for selected return items and build credit note items
         for (const returnItem of items) {
-            const saleItem = sale.items.find(it => it.item_id === returnItem.item_id);
+            const saleItem = returnItem.sale_item_id
+                ? sale.items.find(it => Number(it.id) === Number(returnItem.sale_item_id))
+                : sale.items.find(it => it.item_id === returnItem.item_id);
             if (!saleItem)
                 continue;
             const qtyToReturn = Number(returnItem.qty_to_return || 0);
             if (!Number.isFinite(qtyToReturn) || qtyToReturn <= 0)
                 continue;
-            const prevReturned = alreadyReturned[saleItem.item_id] || 0;
-            const acceptedInRequest = cnItems.filter(item => item.item_id === saleItem.item_id)
+            const returnKey = saleItem.grn_item_id ? `line:${saleItem.id}` : saleItem.item_id;
+            const prevReturned = alreadyReturned[returnKey] || 0;
+            const acceptedInRequest = cnItems.filter(item => (item.sale_item_id ? `line:${item.sale_item_id}` : item.item_id) === returnKey)
                 .reduce((total, item) => total + item.qty, 0);
             const previousQuantity = prevReturned + acceptedInRequest;
             const originalQuantity = Number(saleItem.qty);
@@ -7451,6 +7480,7 @@ exports.returnSale = async (req, res) => {
                 }
             }
             cnItems.push({
+                ...(saleItem.grn_item_id && { sale_item_id: saleItem.id, grn_item_id: saleItem.grn_item_id }),
                 item_id: saleItem.item_id,
                 item_code: saleItem.item_code,
                 item_name: saleItem.item_name,
@@ -7556,8 +7586,11 @@ exports.returnSale = async (req, res) => {
         // Update sale status to RETURNED only if all items are fully returned
         let allFullyReturned = true;
         for (const saleItem of sale.items) {
-            const prevRet = alreadyReturned[saleItem.item_id] || 0;
-            const returnedThisTime = cnItems.find(it => it.item_id === saleItem.item_id)?.qty || 0;
+            const returnKey = saleItem.grn_item_id ? `line:${saleItem.id}` : saleItem.item_id;
+            const prevRet = alreadyReturned[returnKey] || 0;
+            const returnedThisTime = cnItems
+                .filter(item => (item.sale_item_id ? `line:${item.sale_item_id}` : item.item_id) === returnKey)
+                .reduce((total, item) => total + item.qty, 0);
             if (prevRet + returnedThisTime < Number(saleItem.qty) - 0.009) {
                 allFullyReturned = false;
                 break;

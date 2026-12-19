@@ -32,6 +32,8 @@ exports.getStockInReport = async (req, res) => {
         im.unit,
 
         gri.rate,
+        NULLIF(gri.sale_rate, 0) AS sale_rate,
+        gri.expiry_date,
         gri.qty,
         gri.tax AS gst,
         COALESCE(gri.tax_amount, gri.gst_amount, 0) AS tax_amount,

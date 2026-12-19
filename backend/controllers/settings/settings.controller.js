@@ -541,7 +541,8 @@ exports.getOnboardingStatus = async (req, res) => {
                 where: { outlet_id: outletId },
                 attributes: [
                     'property_name',
-                    'business_type',
+                    'business_module',
+                    'outlet_module',
                     'legal_name',
                     'address',
                     'city',
@@ -565,12 +566,12 @@ exports.getOnboardingStatus = async (req, res) => {
             db.models.users ? db.models.users.count({ where: { outlet_id: outletId } }).catch(() => 0) : 0,
             db.models.outlets ? db.models.outlets.findByPk(outletId).catch(() => null) : null
         ]);
-        const businessType = resolveBusinessModule(outletObj?.business_module || req.user?.business_module, propInfo?.business_type || req.user?.outlet_type || outletObj?.outlet_type);
+        const businessType = resolveBusinessModule(outletObj?.business_module || propInfo?.business_module || req.user?.business_module, req.user?.outlet_type || outletObj?.outlet_type || propInfo?.outlet_module);
         const hasVal = (v) => !!(v && v.toString().trim().length > 0);
         const propConfigured = !!(propInfo &&
             hasVal(propInfo.property_name || outletObj?.outlet_name) &&
             hasVal(propInfo.legal_name || outletObj?.outlet_name) &&
-            hasVal(propInfo.business_type || outletObj?.outlet_type) &&
+            hasVal(outletObj?.outlet_type || propInfo.business_module || businessType) &&
             hasVal(businessType) &&
             hasVal(propInfo.address) &&
             hasVal(propInfo.city) &&
