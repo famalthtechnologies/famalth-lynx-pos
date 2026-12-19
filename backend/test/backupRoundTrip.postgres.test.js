@@ -200,6 +200,23 @@ test('outlet archives round-trip through storage, verified Drive bytes and signe
           id SERIAL PRIMARY KEY, outlet_id INT REFERENCES outlets,
           floor_id INT REFERENCES floors ON DELETE SET NULL, table_name TEXT
         );
+        CREATE TABLE sales_headers (
+          id SERIAL PRIMARY KEY, outlet_id INT REFERENCES outlets,
+          sale_no TEXT, loyalty_points_earned INTEGER, payment_mode TEXT DEFAULT 'CASH',
+          original_sale_id INT REFERENCES sales_headers,
+          previous_sale_id INT REFERENCES sales_headers,
+          replaced_by_sale_id INT REFERENCES sales_headers
+        );
+        CREATE TABLE customers (
+          id SERIAL PRIMARY KEY, outlet_id INT REFERENCES outlets, customer_phone TEXT, customer_name TEXT
+        );
+        CREATE UNIQUE INDEX idx_customers_outlet_phone ON customers(outlet_id, customer_phone)
+          WHERE customer_phone IS NOT NULL AND customer_phone <> '';
+        INSERT INTO customers VALUES (31, 1, '5550001', 'Archived customer');
+        INSERT INTO sales_headers(outlet_id, sale_no, loyalty_points_earned, payment_mode)
+        VALUES (1, 'LEGACY-NULL', NULL, NULL), (1, 'EARNED', 18, 'CARD');
+        UPDATE sales_headers SET original_sale_id = 1, replaced_by_sale_id = 2 WHERE id = 1;
+        UPDATE sales_headers SET original_sale_id = 1, previous_sale_id = 1 WHERE id = 2;
         INSERT INTO floors VALUES (10, 1, 'Main Floor'), (11, 1, 'Terrace');
         INSERT INTO restaurant_tables VALUES (12, 1, 10, 'Table A'), (13, 1, 11, 'Outside');
     `);
@@ -210,13 +227,24 @@ test('outlet archives round-trip through storage, verified Drive bytes and signe
     await pg.exec(`
         DELETE FROM restaurant_tables WHERE outlet_id = 1;
         DELETE FROM floors WHERE outlet_id = 1;
+        DELETE FROM sales_headers WHERE outlet_id = 1;
+        ALTER TABLE sales_headers ALTER COLUMN loyalty_points_earned SET DEFAULT 0,
+            ALTER COLUMN loyalty_points_earned SET NOT NULL;
         INSERT INTO floors VALUES (10, 2, 'Other outlet'), (11, 2, 'Other terrace'), (24, 1, 'Main Floor');
+        DELETE FROM customers WHERE outlet_id = 1;
+        INSERT INTO customers VALUES (41, 1, '5550001', 'Existing customer'), (42, 2, '5550001', 'Other outlet customer');
     `);
     const restaurantRestore = response();
     await BackupManagementController.restoreFambakBackup({
         ...request, body: { base64: restaurantArchive.toString('base64'), scope: 'OUTLET' },
     }, restaurantRestore);
     assert.equal(restaurantRestore.code, 200, restaurantRestore.data.message);
+    const customers = await db.query('SELECT id, outlet_id, customer_name FROM customers ORDER BY id',
+        { type: QueryTypes.SELECT });
+    assert.deepEqual(customers, [
+        { id: 41, outlet_id: 1, customer_name: 'Archived customer' },
+        { id: 42, outlet_id: 2, customer_name: 'Other outlet customer' },
+    ]);
     const restoredTables = await db.query(`
         SELECT t.table_name, f.id, f.name, f.outlet_id FROM restaurant_tables t
         JOIN floors f ON f.id = t.floor_id WHERE t.outlet_id = 1 ORDER BY t.table_name
@@ -226,4 +254,36 @@ test('outlet archives round-trip through storage, verified Drive bytes and signe
     assert.equal(restoredTables[1].id, 24);
     const [foreignFloor] = await db.query('SELECT outlet_id, name FROM floors WHERE id = 10', { type: QueryTypes.SELECT });
     assert.deepEqual(foreignFloor, { outlet_id: 2, name: 'Other outlet' });
+    const restoredSales = await db.query(`
+        SELECT sale_no, loyalty_points_earned, payment_mode FROM sales_headers WHERE outlet_id = 1 ORDER BY id
+    `, { type: QueryTypes.SELECT });
+    assert.deepEqual(restoredSales, [
+        { sale_no: 'LEGACY-NULL', loyalty_points_earned: 0, payment_mode: null },
+        { sale_no: 'EARNED', loyalty_points_earned: 18, payment_mode: 'CARD' },
+    ]);
+    const revisions = await db.query(`
+        SELECT original_sale_id, previous_sale_id, replaced_by_sale_id
+        FROM sales_headers WHERE outlet_id = 1 ORDER BY id
+    `, { type: QueryTypes.SELECT });
+    assert.deepEqual(revisions, [
+        { original_sale_id: 1, previous_sale_id: null, replaced_by_sale_id: 2 },
+        { original_sale_id: 1, previous_sale_id: 1, replaced_by_sale_id: null },
+    ]);
+
+    await pg.exec(`
+        INSERT INTO sales_headers(id, outlet_id, sale_no) VALUES (99, 2, 'OTHER-OUTLET');
+        UPDATE sales_headers SET replaced_by_sale_id = 99 WHERE id = 1;
+    `);
+    const invalidBackup = await TenantBackup.default.createFambakBackup(db, {
+        scope: 'OUTLET', outletId: 1, outletCode: 'TEST_A',
+    });
+    await pg.exec('UPDATE sales_headers SET replaced_by_sale_id = 2 WHERE id = 1');
+    const invalidArchive = await fs.readFile(invalidBackup.filePath);
+    await assert.rejects(TenantBackup.default.restoreFambakBackup(db, invalidArchive, {
+        scope: 'OUTLET', targetOutletId: 1, overwriteExisting: true,
+    }), /referenced sale is missing from the backup for this outlet/);
+    const [originalSale] = await db.query(
+        'SELECT replaced_by_sale_id FROM sales_headers WHERE id = 1', { type: QueryTypes.SELECT }
+    );
+    assert.equal(originalSale.replaced_by_sale_id, 2);
 });

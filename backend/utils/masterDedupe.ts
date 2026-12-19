@@ -24,7 +24,7 @@ export const MASTER_NATURAL_KEYS: Record<string, string[][]> = {
   item_groups: [['outlet_id', 'name'], ['outlet_id', 'group_name']],
   subcategories: [['outlet_id', 'name']],
   brands: [['outlet_id', 'name']],
-  customers: [['outlet_id', 'phone'], ['outlet_id', 'email']],
+  customers: [['outlet_id', 'customer_phone'], ['outlet_id', 'phone'], ['outlet_id', 'email']],
   suppliers: [['outlet_id', 'phone'], ['outlet_id', 'name']],
   supplier_master: [['outlet_id', 'phone'], ['outlet_id', 'supplier_name'], ['outlet_id', 'name']],
   taxes_master: [['outlet_id', 'name']],
@@ -96,7 +96,8 @@ export async function findExistingMasterByNaturalKey(
     const allPresent = keyCols.every((c) => {
       if (!hasCol(c)) return false;
       const v = row[c];
-      return v !== undefined && v !== null && String(v).trim() !== '';
+      return v != null && (tableName === 'customers' && c === 'customer_phone'
+        ? String(v) !== '' : String(v).trim() !== '');
     });
     if (!allPresent) continue;
 
@@ -107,6 +108,10 @@ export async function findExistingMasterByNaturalKey(
       if (typeof val === 'number' || col === 'outlet_id') {
         whereParts.push(`"${col}" = $${idx + 1}`);
         bind.push(Number(val));
+      } else if (tableName === 'customers' && col === 'customer_phone') {
+        // Match the exact value used by idx_customers_outlet_phone.
+        whereParts.push(`"${col}" = $${idx + 1}`);
+        bind.push(String(val));
       } else {
         whereParts.push(`LOWER(TRIM("${col}"::text)) = LOWER(TRIM($${idx + 1}::text))`);
         bind.push(String(val));

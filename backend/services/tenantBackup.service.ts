@@ -13,6 +13,85 @@ const rootDir = require('../utils/runtimeDataRoot')();
 const canonicalRootDir = path.basename(rootDir) === 'backend' ? path.dirname(rootDir) : rootDir;
 const BACKUP_BASE_DIR = path.join(canonicalRootDir, 'backups');
 
+async function readRestoreColumns(db: any) {
+  const columnTypes = new Map<string, Map<string, string>>();
+  const requiredDefaults = new Map<string, Set<string>>();
+  const columns = await db.query(`
+    SELECT table_name, column_name, data_type, is_nullable, column_default
+    FROM information_schema.columns WHERE table_schema = 'public'
+  `, { type: QueryTypes.SELECT });
+  for (const column of columns) {
+    const { table_name: table, column_name: name, data_type: type } = column;
+    if (!columnTypes.has(table)) columnTypes.set(table, new Map());
+    columnTypes.get(table)!.set(name, type);
+    if (column.is_nullable === 'NO' && column.column_default != null) {
+      if (!requiredDefaults.has(table)) requiredDefaults.set(table, new Set());
+      requiredDefaults.get(table)!.add(name);
+    }
+  }
+  return { columnTypes, requiredDefaults };
+}
+
+function restoreRowValues(
+  row: Record<string, any>,
+  columns: string[],
+  columnTypes?: Map<string, string>,
+  requiredDefaults?: Set<string>,
+) {
+  const values: any[] = [];
+  const placeholders = columns.map(column => {
+    const value = row[column];
+    if (value == null && requiredDefaults?.has(column)) return 'DEFAULT';
+    const type = columnTypes?.get(column);
+    const json = type === 'json' || type === 'jsonb';
+    const jsonObject = value !== null && typeof value === 'object' &&
+      !(value instanceof Date) && !Buffer.isBuffer(value);
+    values.push(jsonObject || (json && value != null && typeof value !== 'string') ? JSON.stringify(value) : value);
+    return `$${values.length}`;
+  });
+  return { valPlaceholders: placeholders.join(', '), values };
+}
+
+const saleRevisionColumns = ['original_sale_id', 'previous_sale_id', 'replaced_by_sale_id'] as const;
+type SaleRevisionLinks = Partial<Record<typeof saleRevisionColumns[number], number>>;
+
+function deferSaleRevisionLinks(row: any, columns?: Map<string, string>): SaleRevisionLinks {
+  const links: SaleRevisionLinks = {};
+  for (const column of saleRevisionColumns) {
+    if (row[column] == null || (columns && !columns.has(column))) continue;
+    links[column] = Number(row[column]);
+    row[column] = null;
+  }
+  return links;
+}
+
+async function restoreSaleRevisionLinks(db: any, transaction: any, rows: any[], saleIds: Map<number, number>,
+  pending: { id: number; outletId: number; links: SaleRevisionLinks }[]) {
+  if (!pending.length) return;
+  const archivedSales = new Map(rows.map(row => [Number(row.id), row.sale_no]));
+  for (const { id, outletId, links } of pending) {
+    const bind: any[] = [id, outletId];
+    const assignments: string[] = [];
+    const guards: string[] = [];
+    for (const column of saleRevisionColumns) {
+      const sourceId = links[column];
+      if (sourceId == null) continue;
+      const saleNo = archivedSales.get(sourceId);
+      if (saleNo == null) throw new Error(`Cannot restore ${column}: the referenced sale is missing from the backup for this outlet.`);
+      bind.push(saleIds.get(sourceId) ?? sourceId, saleNo);
+      assignments.push(`"${column}" = $${bind.length - 1}`);
+      guards.push(`EXISTS (SELECT 1 FROM sales_headers ref
+        WHERE ref.id = $${bind.length - 1} AND ref.outlet_id = $2 AND ref.sale_no = $${bind.length})`);
+    }
+    const [updated] = await db.query(`
+      UPDATE sales_headers SET ${assignments.join(', ')}
+      WHERE id = $1 AND outlet_id = $2 AND ${guards.join(' AND ')}
+      RETURNING id
+    `, { bind, type: QueryTypes.SELECT, transaction });
+    if (!updated) throw new Error('Could not match a sale revision to its original sale in the destination outlet.');
+  }
+}
+
 const FAMBAK_MAGIC = Buffer.from('FAMBAK_SECURED_V3\n', 'utf8');
 function getFambakKey(secret = process.env.BACKUP_SECRET || 'my_super_secret_key'): Buffer {
   return crypto.createHash('sha256').update(secret).digest();
@@ -648,21 +727,7 @@ export class TenantBackupService {
     let totalRecordsRestored = 0;
     const tablesRestored: string[] = [];
 
-    // Cache valid table columns and types from information_schema
-    const colMap = new Map<string, Map<string, string>>();
-    try {
-      const [tableCols]: any = await activeDb.query(`
-        SELECT table_name, column_name, data_type 
-        FROM information_schema.columns 
-        WHERE table_schema = 'public'
-      `);
-      for (const c of tableCols) {
-        if (!colMap.has(c.table_name)) colMap.set(c.table_name, new Map());
-        colMap.get(c.table_name)!.set(c.column_name, c.data_type);
-      }
-    } catch (schemaErr: any) {
-      console.warn('⚠️ Could not query information_schema for backup restore validation:', schemaErr.message);
-    }
+    const { columnTypes: colMap, requiredDefaults } = await readRestoreColumns(activeDb);
 
     // Execute restore inside transaction to ensure atomicity
     await activeDb.transaction(async (t: any) => {
@@ -739,19 +804,7 @@ export class TenantBackupService {
           if (cols.length === 0) continue;
 
           const colList = cols.map((c) => `"${c}"`).join(', ');
-          const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-          const values = cols.map((c) => {
-            const val = rowCopy[c];
-            const dtype = validColMap ? validColMap.get(c) : null;
-            if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-              return JSON.stringify(val);
-            }
-            if (dtype === 'json' || dtype === 'jsonb') {
-              if (typeof val === 'string') return val;
-              return JSON.stringify(val);
-            }
-            return val;
-          });
+          const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
 
           try {
             await activeDb.query(
@@ -1556,23 +1609,7 @@ export class TenantBackupService {
     let totalRecordsRestored = 0;
     const tablesRestored: string[] = [];
 
-    const colMap = new Map<string, Map<string, string>>();
-    try {
-      const tableCols: any[] = await activeDb.query(
-        `SELECT table_name, column_name, data_type 
-         FROM information_schema.columns 
-         WHERE table_schema = 'public'`,
-        { type: QueryTypes.SELECT }
-      ).catch(() => []);
-      for (const c of tableCols) {
-        const tName = Array.isArray(c) ? c[0] : (c.table_name || c.TABLE_NAME);
-        const colName = Array.isArray(c) ? c[1] : (c.column_name || c.COLUMN_NAME);
-        const dType = Array.isArray(c) ? c[2] : (c.data_type || c.DATA_TYPE);
-        if (!tName || !colName) continue;
-        if (!colMap.has(tName)) colMap.set(tName, new Map());
-        colMap.get(tName)!.set(colName, dType);
-      }
-    } catch (_) {}
+    const { columnTypes: colMap, requiredDefaults } = await readRestoreColumns(activeDb);
 
     // Dynamic discovery of existing base tables in public schema
     let existingTables = new Set<string>();
@@ -1849,6 +1886,8 @@ export class TenantBackupService {
 
           if (scopedRows.length === 0) continue;
 
+          const saleIds = new Map<number, number>();
+          const pendingSaleLinks: { id: number; outletId: number; links: SaleRevisionLinks }[] = [];
           for (const row of scopedRows) {
             if (tbl === 'users' && ['SUPER_ADMIN', 'ENTERPRISE_ADMIN'].includes(String(row.role || '').toUpperCase())) continue;
             const rowCopy = { ...row };
@@ -1876,6 +1915,7 @@ export class TenantBackupService {
             if (MASTER_NATURAL_KEYS[tbl]) {
               const existingMasterId = await findExistingMasterByNaturalKey(activeDb, tbl, rowCopy, validColMap, t);
               if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                if (tbl === 'sales_headers') saleIds.set(Number(row.id), Number(existingMasterId));
                 if (shouldUpsert && pks.includes('id')) {
                   rowCopy.id = existingMasterId;
                 } else {
@@ -1883,6 +1923,7 @@ export class TenantBackupService {
                 }
               }
             }
+            const saleLinks = tbl === 'sales_headers' ? deferSaleRevisionLinks(rowCopy, validColMap) : {};
             const restaurantIds = restaurantMasterIds[tbl];
             if (restaurantIds && rowCopy.id != null) {
               const [occupied] = await activeDb.query(
@@ -1896,18 +1937,7 @@ export class TenantBackupService {
             if (cols.length === 0) continue;
 
             const colList = cols.map(c => `"${c}"`).join(', ');
-            const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-            const values = cols.map(c => {
-              const val = rowCopy[c];
-              const dtype = validColMap ? validColMap.get(c) : null;
-              if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-                return JSON.stringify(val);
-              }
-              if (dtype === 'json' || dtype === 'jsonb') {
-                return typeof val === 'string' ? val : JSON.stringify(val);
-              }
-              return val;
-            });
+            const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
 
             // Upsert strategy: Overwrite on Rollback, or Merge upsert for Entity Masters
             let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
@@ -1928,13 +1958,18 @@ export class TenantBackupService {
             let affected: number;
             try {
               await activeDb.query('SAVEPOINT sp_row', { transaction: t });
-              const qRes: any = restaurantIds
+              const hasSaleLinks = Object.keys(saleLinks).length > 0;
+              const returnId = restaurantIds || hasSaleLinks;
+              const qRes: any = returnId
                 ? await activeDb.query(sql.replace(/;$/, '') + ' RETURNING id', {
                     bind: values, transaction: t, type: QueryTypes.SELECT,
                   })
                 : await activeDb.query(sql, { bind: values, transaction: t });
               await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
-              affected = restaurantIds ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+              affected = returnId ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+              if (affected > 0 && hasSaleLinks) {
+                pendingSaleLinks.push({ id: Number(qRes[0].id), outletId: destOutletId, links: saleLinks });
+              }
               if (restaurantIds && qRes[0]?.id != null) {
                 restaurantIds.set(Number(row.id), Number(qRes[0].id));
               } else if (restaurantIds) {
@@ -1954,6 +1989,7 @@ export class TenantBackupService {
             }
           }
 
+          await restoreSaleRevisionLinks(activeDb, t, scopedRows, saleIds, pendingSaleLinks);
           tablesRestored.push(tbl);
         }
 
@@ -2020,12 +2056,15 @@ export class TenantBackupService {
           if (colMap.size > 0 && !validColMap) continue;
           const pks = pkMap.get(tbl) || [];
 
+          const saleIds = new Map<number, number>();
+          const pendingSaleLinks: { id: number; outletId: number; links: SaleRevisionLinks }[] = [];
           for (const row of rows as any[]) {
             const rowCopy = { ...row };
             const shouldUpsert = options.overwriteExisting === true || masterEntityTables.has(tbl);
             if (MASTER_NATURAL_KEYS[tbl]) {
               const existingMasterId = await findExistingMasterByNaturalKey(activeDb, tbl, rowCopy, validColMap, t);
               if (existingMasterId !== null && existingMasterId !== rowCopy.id) {
+                if (tbl === 'sales_headers') saleIds.set(Number(row.id), Number(existingMasterId));
                 if (shouldUpsert && pks.includes('id')) {
                   rowCopy.id = existingMasterId;
                 } else {
@@ -2033,23 +2072,13 @@ export class TenantBackupService {
                 }
               }
             }
+            const saleLinks = tbl === 'sales_headers' ? deferSaleRevisionLinks(rowCopy, validColMap) : {};
 
             const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
             if (cols.length === 0) continue;
 
             const colList = cols.map(c => `"${c}"`).join(', ');
-            const valPlaceholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-            const values = cols.map(c => {
-              const val = rowCopy[c];
-              const dtype = validColMap ? validColMap.get(c) : null;
-              if (val !== null && typeof val === 'object' && !(val instanceof Date) && !Buffer.isBuffer(val)) {
-                return JSON.stringify(val);
-              }
-              if (dtype === 'json' || dtype === 'jsonb') {
-                return typeof val === 'string' ? val : JSON.stringify(val);
-              }
-              return val;
-            });
+            const { valPlaceholders, values } = restoreRowValues(rowCopy, cols, validColMap, requiredDefaults.get(tbl));
 
             let sql = `INSERT INTO "${tbl}" (${colList}) VALUES (${valPlaceholders})`;
 
@@ -2067,14 +2096,23 @@ export class TenantBackupService {
 
             try {
               await activeDb.query('SAVEPOINT sp_row', { transaction: t });
-              const qRes: any = await activeDb.query(sql, { bind: values, transaction: t });
+              const hasSaleLinks = Object.keys(saleLinks).length > 0;
+              const qRes: any = hasSaleLinks
+                ? await activeDb.query(sql.replace(/;$/, '') + ' RETURNING id', {
+                    bind: values, transaction: t, type: QueryTypes.SELECT,
+                  })
+                : await activeDb.query(sql, { bind: values, transaction: t });
               await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
-              const affected = Number(qRes?.[1]?.rowCount ?? 1);
+              const affected = hasSaleLinks ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+              if (affected > 0 && hasSaleLinks) {
+                pendingSaleLinks.push({ id: Number(qRes[0].id), outletId: Number(rowCopy.outlet_id), links: saleLinks });
+              }
               totalRecordsRestored += (affected > 0 ? affected : 0);
             } catch (_) {
               await activeDb.query('ROLLBACK TO SAVEPOINT sp_row', { transaction: t }).catch(() => {});
             }
           }
+          await restoreSaleRevisionLinks(activeDb, t, rows, saleIds, pendingSaleLinks);
           tablesRestored.push(tbl);
         }
 
