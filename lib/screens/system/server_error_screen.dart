@@ -17,6 +17,7 @@ class ServerErrorScreen extends StatefulWidget {
 
 class _ServerErrorScreenState extends State<ServerErrorScreen> {
   bool _isRetrying = false;
+  bool _retryFailed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +43,16 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
             if (AppConfig.isLocalServer) ...[
               const SizedBox(height: 12),
               const Text(
-                'Open Famalth Lynx Local Server and start it, then retry the connection.',
+                'Retry checks the installed Local Server and its configured port.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+            if (_retryFailed) ...[
+              const SizedBox(height: 12),
+              Text(
+                AppConfig.isLocalServer
+                    ? 'The local server did not respond. Open Famalth Lynx Local Server to check its startup status.'
+                    : 'The server did not respond. Check the server address and connection.',
                 textAlign: TextAlign.center,
               ),
             ],
@@ -96,10 +106,12 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
                       : () async {
                           setState(() {
                             _isRetrying = true;
+                            _retryFailed = false;
                           });
 
-                          await ServerBootstrapper.ensureServerIsRunning();
-                          if (context.mounted) {
+                          final connected = await ServerBootstrapper.ensureServerIsRunning();
+                          if (!context.mounted) return;
+                          if (connected) {
                             Navigator.pushAndRemoveUntil(
                               context,
                               MaterialPageRoute(
@@ -107,13 +119,12 @@ class _ServerErrorScreenState extends State<ServerErrorScreen> {
                               ),
                               (Route<dynamic> route) => false,
                             );
+                            return;
                           }
-
-                          if (mounted) {
-                            setState(() {
-                              _isRetrying = false;
-                            });
-                          }
+                          setState(() {
+                            _isRetrying = false;
+                            _retryFailed = true;
+                          });
                         },
                   icon: _isRetrying
                       ? const SizedBox(

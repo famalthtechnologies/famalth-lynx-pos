@@ -193,4 +193,37 @@ test('outlet archives round-trip through storage, verified Drive bytes and signe
     await Promise.all([zip.finalize(), finished(file)]);
     const { restoreCompleteBackup } = require('../services/enterpriseBackup.service');
     await assert.rejects(restoreCompleteBackup(db, systemZip, runtime), /checksum does not match/);
+
+    await pg.exec(`
+        CREATE TABLE floors (id SERIAL PRIMARY KEY, outlet_id INT REFERENCES outlets, name TEXT);
+        CREATE TABLE restaurant_tables (
+          id SERIAL PRIMARY KEY, outlet_id INT REFERENCES outlets,
+          floor_id INT REFERENCES floors ON DELETE SET NULL, table_name TEXT
+        );
+        INSERT INTO floors VALUES (10, 1, 'Main Floor'), (11, 1, 'Terrace');
+        INSERT INTO restaurant_tables VALUES (12, 1, 10, 'Table A'), (13, 1, 11, 'Outside');
+    `);
+    const restaurantBackup = await TenantBackup.default.createFambakBackup(db, {
+        scope: 'OUTLET', outletId: 1, outletCode: 'TEST_A',
+    });
+    const restaurantArchive = await fs.readFile(restaurantBackup.filePath);
+    await pg.exec(`
+        DELETE FROM restaurant_tables WHERE outlet_id = 1;
+        DELETE FROM floors WHERE outlet_id = 1;
+        INSERT INTO floors VALUES (10, 2, 'Other outlet'), (11, 2, 'Other terrace'), (24, 1, 'Main Floor');
+    `);
+    const restaurantRestore = response();
+    await BackupManagementController.restoreFambakBackup({
+        ...request, body: { base64: restaurantArchive.toString('base64'), scope: 'OUTLET' },
+    }, restaurantRestore);
+    assert.equal(restaurantRestore.code, 200, restaurantRestore.data.message);
+    const restoredTables = await db.query(`
+        SELECT t.table_name, f.id, f.name, f.outlet_id FROM restaurant_tables t
+        JOIN floors f ON f.id = t.floor_id WHERE t.outlet_id = 1 ORDER BY t.table_name
+    `, { type: QueryTypes.SELECT });
+    assert.deepEqual(restoredTables.map(row => [row.table_name, row.name, row.outlet_id]),
+        [['Outside', 'Terrace', 1], ['Table A', 'Main Floor', 1]]);
+    assert.equal(restoredTables[1].id, 24);
+    const [foreignFloor] = await db.query('SELECT outlet_id, name FROM floors WHERE id = 10', { type: QueryTypes.SELECT });
+    assert.deepEqual(foreignFloor, { outlet_id: 2, name: 'Other outlet' });
 });

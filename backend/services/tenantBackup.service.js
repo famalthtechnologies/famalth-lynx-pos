@@ -1369,7 +1369,8 @@ class TenantBackupService {
             'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
             'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
             'stock_locations', 'item_master', 'item_modifiers', 'item_boms', 'product_templates', 'item_attributes',
-            'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors', 'kitchen_stations', 'kot_printers', 'table_reservations',
+            'customers', 'suppliers', 'supplier_master', 'restaurant_tables', 'restaurant_floors',
+            'floors', 'dining_areas', 'table_types', 'kitchen_stations', 'kot_printers', 'table_reservations',
             'taxes_master', 'tax_profiles', 'document_sequences', 'bill_value_promos', 'sales_schemes',
             'clinic_doctors', 'clinic_services', 'clinic_patients',
             'transport_vehicles', 'transport_drivers',
@@ -1379,12 +1380,13 @@ class TenantBackupService {
         const restoreOrder = [
             // 1. Masters
             'users',
-            'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
+            'tax_profiles', 'tax_groups', 'tax_group_components', 'item_groups', 'subcategories', 'brands',
             'system_settings', 'app_branding', 'payment_methods', 'sale_sources', 'numbering_settings',
             'stock_locations', 'item_master', 'item_modifiers', 'item_boms',
-            'customers', 'supplier_master', 'bank_accounts', 'restaurant_tables', 'table_reservations',
+            'customers', 'supplier_master', 'bank_accounts',
             'hr_offices', 'hr_designations', 'hr_shifts', 'hr_holidays', 'hr_leave_types', 'hr_salary_components',
             'hr_pay_structures', 'hr_pay_structure_components', 'hr_employees', 'hr_biometric_devices',
+            'floors', 'dining_areas', 'table_types', 'kitchen_stations', 'restaurant_tables', 'table_reservations',
             // 2. Purchases & GRN
             'purchase_orders', 'purchase_order_items',
             'goods_receipts', 'goods_receipt_items', 'supplier_bills', 'supplier_payments',
@@ -1414,6 +1416,16 @@ class TenantBackupService {
             let destOutletCode = String(options.targetOutletCode || selectedCode || `OUT_${options.targetOutletId || 1}`).trim();
             let destOutletId;
             const targetById = !options.targetOutletCode && Boolean(options.targetOutletId);
+            const restaurantMasters = {
+                floor_id: new Map(),
+                dining_area_id: new Map(),
+                table_type_id: new Map(),
+            };
+            const restaurantMasterIds = {
+                floors: restaurantMasters.floor_id,
+                dining_areas: restaurantMasters.dining_area_id,
+                table_types: restaurantMasters.table_type_id,
+            };
             await activeDb.transaction(async (t) => {
                 const [existingOutlet] = await activeDb.query(`SELECT id, outlet_code FROM outlets WHERE ${targetById ? 'id = :targetOutletId' : 'UPPER(outlet_code) = UPPER(:destOutletCode)'} LIMIT 1 FOR UPDATE;`, { replacements: targetById ? { targetOutletId: options.targetOutletId } : { destOutletCode }, type: sequelize_1.QueryTypes.SELECT, transaction: t });
                 if (existingOutlet) {
@@ -1584,6 +1596,12 @@ class TenantBackupService {
                         }
                         if ('outlet_code' in rowCopy)
                             rowCopy.outlet_code = destOutletCode;
+                        if (tbl === 'restaurant_tables') {
+                            for (const [column, ids] of Object.entries(restaurantMasters)) {
+                                if (rowCopy[column] != null)
+                                    rowCopy[column] = ids.get(Number(rowCopy[column])) ?? null;
+                            }
+                        }
                         // If restoring employee, nullify dangling foreign keys to avoid PostgreSQL constraint violations
                         if (tbl === 'hr_employees') {
                             if (rowCopy.level1_approver_id)
@@ -1606,6 +1624,12 @@ class TenantBackupService {
                                     continue;
                                 }
                             }
+                        }
+                        const restaurantIds = restaurantMasterIds[tbl];
+                        if (restaurantIds && rowCopy.id != null) {
+                            const [occupied] = await activeDb.query(`SELECT outlet_id FROM "${tbl}" WHERE id = $1`, { bind: [rowCopy.id], type: sequelize_1.QueryTypes.SELECT, transaction: t });
+                            if (occupied && Number(occupied.outlet_id) !== destOutletId)
+                                delete rowCopy.id;
                         }
                         const cols = Object.keys(rowCopy).filter(c => !validColMap || validColMap.has(c));
                         if (cols.length === 0)
@@ -1642,9 +1666,19 @@ class TenantBackupService {
                         let affected;
                         try {
                             await activeDb.query('SAVEPOINT sp_row', { transaction: t });
-                            const qRes = await activeDb.query(sql, { bind: values, transaction: t });
+                            const qRes = restaurantIds
+                                ? await activeDb.query(sql.replace(/;$/, '') + ' RETURNING id', {
+                                    bind: values, transaction: t, type: sequelize_1.QueryTypes.SELECT,
+                                })
+                                : await activeDb.query(sql, { bind: values, transaction: t });
                             await activeDb.query('RELEASE SAVEPOINT sp_row', { transaction: t });
-                            affected = Number(qRes?.[1]?.rowCount ?? 1);
+                            affected = restaurantIds ? qRes.length : Number(qRes?.[1]?.rowCount ?? 1);
+                            if (restaurantIds && qRes[0]?.id != null) {
+                                restaurantIds.set(Number(row.id), Number(qRes[0].id));
+                            }
+                            else if (restaurantIds) {
+                                throw new Error('Could not match the archived restaurant setup to this outlet.');
+                            }
                             totalRecordsRestored += (affected > 0 ? affected : 0);
                         }
                         catch (error) {
